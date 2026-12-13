@@ -105,12 +105,13 @@ the OAuth callback for `/auth/callback`.
 
 For the Play Along practice coach, optionally add `ANTHROPIC_API_KEY` to
 `.env.local` (server-only) and set a monthly spend limit in the Anthropic
-Console. Without a key, quick tips come from the built-in rules. Quick tips use
-Claude Haiku 5.5. The coach sends Anthropic derived performance data (scores,
-timing, the notes you struggled with), the song's title, artist, tempo and
-tuning, and your optional About me profile. It never sends audio or account
-details. Claude only rewrites a tip's text: the buttons a tip shows always come
-from the app's own rules.
+Console. Without a key, quick tips come from the built-in rules and "Ask the
+coach" is unavailable. Quick tips use Claude Haiku 5.5; chat uses Claude Sonnet
+5.5. The coach sends Anthropic derived performance data (scores, timing, the
+notes you struggled with), the song's title, artist, tempo and tuning, your
+optional About me profile, and what you type into the chat. It never sends
+audio or account details, and per-run chats are not saved. Claude only writes
+text: the buttons a tip shows always come from the app's own rules.
 
 For DTW alignment, set up the Python environment in `align/README.md` and point
 `ALIGN_PYTHON` at that interpreter. The `/api/align` route is intentionally

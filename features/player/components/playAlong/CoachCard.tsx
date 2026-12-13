@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, Repeat } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronUp, Repeat } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import {
@@ -21,7 +21,9 @@ import {
   type ReportContext,
 } from "@/features/player/data/playAlong/report";
 import type { ScoredNote, StopInfo, TrackInfo } from "@/features/player/data/playAlong/usePlayAlong";
-import { useQuickTip, type TipSource } from "@/features/player/data/playAlong/useQuickTip";
+import { recentBefore, useQuickTip, type TipSource } from "@/features/player/data/playAlong/useQuickTip";
+import { CHAT_LIMITS, type ChatMessage } from "@/features/player/data/playAlong/chat";
+import { useCoachChat } from "@/features/player/data/playAlong/useCoachChat";
 
 /** What the coach tells Claude about the song and setup, beyond the attempt. */
 export interface CoachContext {
@@ -119,6 +121,24 @@ export function CoachCard({
     buildReport,
   });
 
+  const coachChat = useCoachChat();
+  /** A chat with messages stays on screen as new runs come in. */
+  const pinned = coachChat.chat !== null && coachChat.chat.messages.length > 0 ? coachChat.chat : null;
+  const askAbout = () => {
+    if (!attempt || !tip) return null;
+    const report = buildReport(attempt, recentBefore(coach.songId, attempt.id));
+    return report ? { attemptId: attempt.id, tip, report } : null;
+  };
+  const canAsk = pinned !== null || (tip !== null && coach.track !== null);
+
+  // Keep the newest chat text in view while it streams.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const lastText = pinned?.messages[pinned.messages.length - 1]?.text;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && pinned) el.scrollTop = el.scrollHeight;
+  }, [pinned, lastText]);
+
   // Open on desktop; on a phone it starts as a pill so the score stays visible.
   const [collapsed, setCollapsed] = useState(
     () => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches,
@@ -144,17 +164,27 @@ export function CoachCard({
     }
   }, [stop]);
 
-  const view: "stop" | "song_end" | "loop_pass" | null = stop
+  const view: "stop" | "song_end" | "loop_pass" | "chat" | null = stop
     ? "stop"
     : attempt?.context === "song_end"
       ? "song_end"
-      : attempt?.context === "loop_pass" && tip
-        ? "loop_pass"
-        : null;
+      : pinned
+        ? "chat"
+        : attempt?.context === "loop_pass" && tip
+          ? "loop_pass"
+          : null;
   if (!view) return null;
 
   const title =
-    view === "stop" ? "Stopped" : view === "song_end" ? "Results" : "Last loop";
+    view === "stop"
+      ? "Stopped"
+      : view === "song_end"
+        ? "Results"
+        : view === "chat"
+          ? "Coach"
+          : "Last loop";
+  /** A newer tip arrived while a chat is pinned. */
+  const newerTip = pinned !== null && tip !== null && attempt !== null && attempt.id !== pinned.attemptId;
   const expand = () => {
     setCollapsed(false);
     setUnseen(false);
@@ -205,27 +235,69 @@ export function CoachCard({
               <ChevronDown className="h-4 w-4" strokeWidth={2} />
             </button>
           </header>
-          <div className="flex flex-col gap-4 overflow-y-auto px-4 pb-4 pt-2" aria-live="polite">
-            {view === "stop" && stop && (
-              <StopView info={stop} actions={stopActions} onOpenSetup={onOpenSetup} />
-            )}
-            {view === "song_end" && attempt && (
-              <ResultsView
-                summary={attempt.summary}
-                showLegacyAdvice={!tip}
-                onAction={onAction}
+          <div ref={scrollRef} className="flex flex-col gap-4 overflow-y-auto px-4 pb-4 pt-2">
+            <div className="flex flex-col gap-4" aria-live="polite">
+              {view === "stop" && stop && (
+                <StopView info={stop} actions={stopActions} onOpenSetup={onOpenSetup} />
+              )}
+              {view === "song_end" && attempt && (
+                <ResultsView
+                  summary={attempt.summary}
+                  showLegacyAdvice={!tip}
+                  onAction={onAction}
+                />
+              )}
+              {newerTip && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={coachChat.reset}
+                  className="press flex items-center justify-between gap-2 self-stretch rounded-xl bg-accent/[0.1] px-3 py-2 text-left text-[14px] font-semibold text-accent"
+                >
+                  New tip for your latest run
+                  <span className="text-[13px] font-medium">End chat and show it</span>
+                </button>
+              )}
+              {pinned ? (
+                <TipView tip={pinned.tip} source="rules" pending={false} onAction={onAction} compact />
+              ) : (
+                tip && (
+                  <TipView
+                    tip={tip}
+                    source={source}
+                    pending={pending}
+                    onAction={onAction}
+                    compact={view === "loop_pass"}
+                  />
+                )
+              )}
+            </div>
+            {pinned && (
+              <ChatLog
+                messages={pinned.messages}
+                streaming={coachChat.streaming}
+                onEnd={coachChat.reset}
               />
             )}
-            {tip && (
-              <TipView
-                tip={tip}
-                source={source}
-                pending={pending}
-                onAction={onAction}
-                compact={view === "loop_pass"}
-              />
+            {coachChat.error && (
+              <p role="status" className="text-[13px] leading-[18px] text-mark-pink">
+                {coachChat.error}
+              </p>
             )}
           </div>
+          {canAsk && (
+            <ChatInput
+              disabled={coachChat.streaming}
+              full={coachChat.full}
+              first={!pinned}
+              onSend={(text) => {
+                const about = pinned
+                  ? { attemptId: pinned.attemptId, tip: pinned.tip, report: pinned.report }
+                  : askAbout();
+                return about ? coachChat.send(text, about) : Promise.resolve("failed" as const);
+              }}
+            />
+          )}
         </section>
       )}
     </div>
@@ -475,5 +547,112 @@ function StopView({
       <div className="flex flex-wrap gap-2">{buttons}</div>
       <p className="text-[12px] leading-[16px] text-ink-muted">Press play to keep going.</p>
     </div>
+  );
+}
+
+// --- chat ----------------------------------------------------------------------
+
+function ChatLog({
+  messages,
+  streaming,
+  onEnd,
+}: {
+  messages: ChatMessage[];
+  streaming: boolean;
+  onEnd: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2 border-t border-rule pt-3">
+      <div className="flex items-center justify-between">
+        <span className="text-[12px] font-semibold uppercase tracking-[0.04em] text-ink-muted">
+          Ask the coach
+        </span>
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={onEnd}
+          className="press rounded-full px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-ink/[0.06]"
+        >
+          End chat
+        </button>
+      </div>
+      {/* Read out once a reply is complete, not word by word. */}
+      <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-live="polite" aria-busy={streaming}>
+        {messages.map((m, i) => (
+          <li
+            key={i}
+            className={cn(
+              "whitespace-pre-wrap text-[14px] leading-[20px]",
+              m.role === "user"
+                ? "max-w-[85%] self-end rounded-2xl bg-ink/[0.07] px-3 py-2 text-ink"
+                : "text-ink",
+            )}
+          >
+            {m.role === "assistant" && m.text === "" ? (
+              <span className="text-ink-muted">Thinking…</span>
+            ) : (
+              m.text
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function ChatInput({
+  disabled,
+  full,
+  first,
+  onSend,
+}: {
+  disabled: boolean;
+  full: boolean;
+  /** No chat yet: the first question starts one. */
+  first: boolean;
+  onSend: (text: string) => Promise<"sent" | "failed">;
+}) {
+  const [text, setText] = useState("");
+  if (full) {
+    return (
+      <p className="border-t border-rule px-4 py-3 text-[13px] leading-[18px] text-ink-muted">
+        That&rsquo;s the limit for one chat. End it to ask about your latest run.
+      </p>
+    );
+  }
+  const submit = async () => {
+    const question = text.trim();
+    if (!question || disabled) return;
+    setText("");
+    if ((await onSend(question)) === "failed") setText((t) => t || question);
+  };
+  return (
+    <form
+      className="flex items-center gap-2 border-t border-rule px-3 py-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <input
+        aria-label="Ask the coach"
+        placeholder={first ? "Ask the coach about this run…" : "Ask a follow-up…"}
+        value={text}
+        maxLength={CHAT_LIMITS.userChars}
+        onChange={(e) => setText(e.target.value)}
+        // Read-only rather than disabled while a reply streams, so it keeps focus.
+        readOnly={disabled}
+        aria-disabled={disabled}
+        className="h-10 min-w-0 flex-1 rounded-full bg-ink/[0.06] px-4 text-[15px] text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent read-only:opacity-60 dark:bg-ink/10"
+      />
+      <button
+        type="submit"
+        disabled={disabled || !text.trim()}
+        aria-label="Send"
+        className="press flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink text-paper disabled:opacity-35"
+      >
+        <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
+      </button>
+    </form>
   );
 }

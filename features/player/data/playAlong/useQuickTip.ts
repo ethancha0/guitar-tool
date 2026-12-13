@@ -19,7 +19,14 @@ const RECENT_MAX = 10;
  * Earlier attempts per song for this page visit. Module scope, so turning Play
  * Along off and on keeps them, and a reload clears them.
  */
-const recentBySong = new Map<string, RecentAttempt[]>();
+const recentBySong = new Map<string, Array<RecentAttempt & { attemptId: number }>>();
+
+/** The attempts on this song before `attemptId`, oldest first. */
+export function recentBefore(songId: string, attemptId: number): RecentAttempt[] {
+  return (recentBySong.get(songId) ?? [])
+    .filter((a) => a.attemptId < attemptId)
+    .map(({ attemptId: _id, ...rest }) => rest);
+}
 
 /**
  * Where the shown text came from. "local" means the coach asked and fell back
@@ -67,7 +74,10 @@ export function useQuickTip({
       const recent = recentBySong.get(songId) ?? [];
       history.current = { id: attempt.id, before: recent };
       if (attempt.summary.judged > 0) {
-        recentBySong.set(songId, [...recent, toRecentAttempt(attempt)].slice(-RECENT_MAX));
+        recentBySong.set(
+          songId,
+          [...recent, { ...toRecentAttempt(attempt), attemptId: attempt.id }].slice(-RECENT_MAX),
+        );
       }
     }
     const before = history.current.before;

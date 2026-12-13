@@ -600,3 +600,35 @@ export function pickTipText(t: TipText): TipText {
     encouragement: t.encouragement.trim(),
   };
 }
+
+const ACTION_TYPES = ["set_speed", "loop_bars", "enable_count_in", "adjust_timing", "retry"];
+
+function isAction(x: unknown, barCount: number): boolean {
+  if (!isObj(x) || !ACTION_TYPES.includes(x.type as string) || !isStr(x.label, 40)) return false;
+  switch (x.type) {
+    case "set_speed":
+      return hasOnly(x, ["type", "label", "speedPercent"]) && isInt(x.speedPercent, 10, 400);
+    case "loop_bars":
+      return (
+        hasOnly(x, ["type", "label", "fromBar", "toBar"]) &&
+        isInt(x.fromBar, 1, barCount) &&
+        isInt(x.toBar, 1, barCount) &&
+        x.fromBar <= x.toBar
+      );
+    case "adjust_timing":
+      return hasOnly(x, ["type", "label", "offsetMs"]) && isNum(x.offsetMs, -1000, 1000);
+    default:
+      return hasOnly(x, ["type", "label"]);
+  }
+}
+
+/** A whole tip as the browser showed it, for chat context. */
+export function isQuickTip(x: unknown, patternIds: ReadonlySet<string>, barCount: number): x is QuickTip {
+  if (!isTipDraft(x, patternIds)) return false;
+  const actions = (x as unknown as Obj).actions;
+  return (
+    Array.isArray(actions) &&
+    actions.length <= 3 &&
+    actions.every((a) => isAction(a, barCount))
+  );
+}
