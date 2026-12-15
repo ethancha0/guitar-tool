@@ -103,6 +103,16 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=...
 Then run `supabase/schema.sql` in Supabase, enable Google Auth, and configure
 the OAuth callback for `/auth/callback`.
 
+For the Play Along practice coach, optionally add `ANTHROPIC_API_KEY` to
+`.env.local` (server-only) and set a monthly spend limit in the Anthropic
+Console. Without a key, quick tips come from the built-in rules and "Ask the
+coach" is unavailable. Quick tips use Claude Haiku 5.5; chat uses Claude Sonnet
+5.5. The coach sends Anthropic derived performance data (scores, timing, the
+notes you struggled with), the song's title, artist, tempo and tuning, your
+optional About me profile, and what you type into the chat. It never sends
+audio or account details, and per-run chats are not saved. Claude only writes
+text: the buttons a tip shows always come from the app's own rules.
+
 For DTW alignment, set up the Python environment in `align/README.md` and point
 `ALIGN_PYTHON` at that interpreter. The `/api/align` route is intentionally
 disabled in production because alignment is treated as an offline preprocessing
@@ -118,6 +128,7 @@ features/player/data/        sync maps, audio clock, DTW queue, waveform/onset l
 lib/songsterr/               Songsterr lookup, revision parsing, GP conversion
 lib/youtube/                 yt-dlp/ffmpeg wrappers and media validation
 lib/supabase/                browser/server Supabase clients
+lib/coach/                   server-only Claude calls and prompts for the coach
 align/                       offline score-to-recording DTW alignment tools
 docs/                        implementation notes and sync audits
 supabase/schema.sql          account storage schema, bucket, and RLS policies

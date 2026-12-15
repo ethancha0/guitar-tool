@@ -34,6 +34,7 @@ import { Select } from "@/components/ui/Select";
 import type { YouTubeSearchResult } from "@/lib/youtube/types";
 import type { SongsterrSong, SongsterrTrack } from "@/lib/songsterr/types";
 import { tuningLabel } from "@/lib/songsterr/tuning";
+import { readScoreTempo } from "@/features/player/data/trackSynth";
 import type { Song } from "../types/song";
 import { formatDuration } from "./formatDuration";
 
@@ -582,6 +583,8 @@ export function ImportSongDialog() {
         readAudioDuration(audioFiles[0]),
         tabFile.arrayBuffer().then((buf) => new Uint8Array(buf)),
       ]);
+      // The tab's own tempo, so the library shows it instead of a placeholder.
+      const bpm = (await readScoreTempo(tabBytes)) ?? 120;
       const tabData = bytesToBase64(tabBytes);
       // Songsterr's catalogue metadata beats a YouTube uploader's video title.
       const title =
@@ -613,7 +616,7 @@ export function ImportSongDialog() {
             ? decodeHtmlEntities(selectedYoutube.channelTitle)
             : "Imported"),
         durationSec: durationSec || selectedYoutube?.durationSec || 0,
-        bpm: 120,
+        bpm,
         difficulty:
           difficultyFromSongsterr(songsterrTrack?.difficulty) ?? "intermediate",
         hasAudio: true,

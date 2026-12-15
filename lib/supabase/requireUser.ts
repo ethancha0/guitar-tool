@@ -9,7 +9,7 @@ import { createClient } from "./server";
  * project has no accounts to require, so it stays open; that is local
  * development, where songs live in the browser.
  */
-export async function requireUser(): Promise<Response | null> {
+export async function requireUser(message = "Sign in to import songs."): Promise<Response | null> {
   if (
     !process.env.NEXT_PUBLIC_SUPABASE_URL ||
     !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
@@ -22,5 +22,5 @@ export async function requireUser(): Promise<Response | null> {
     data: { user },
   } = await supabase.auth.getUser();
   if (user) return null;
-  return Response.json({ error: "Sign in to import songs." }, { status: 401 });
+  return Response.json({ error: message }, { status: 401 });
 }

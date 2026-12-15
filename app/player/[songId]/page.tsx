@@ -109,6 +109,7 @@ export default function PlayerPage({
   }
 
   const tempo = song.bpm ? `${song.bpm} bpm` : undefined;
+  const songInfo = { title: song.title, artist: song.artist ?? "" };
   const join = (...parts: (string | null | undefined)[]) =>
     parts.filter(Boolean).join(" · ");
   const heading = {
@@ -128,6 +129,7 @@ export default function PlayerPage({
           tabData={song.tabData}
           onScoreMeta={handleScoreMeta}
           heading={heading}
+          songInfo={songInfo}
           initialLoopRange={initialLoopRange}
         />
       ) : accountLoadError ? (

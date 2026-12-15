@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
 import {
   Dialog,
   DialogContent,
@@ -13,7 +14,14 @@ import {
 } from "@/components/ui/Dialog";
 import { runCalibration } from "@/features/player/data/playAlong/calibrate";
 import { centsText, midiName } from "@/features/player/data/playAlong/describe";
-import type { InputChannel } from "@/features/player/data/playAlong/playAlongSettings";
+import {
+  GOAL_MAX,
+  PLAY_STYLES,
+  PLAYER_LEVELS,
+  type InputChannel,
+  type PlayerLevel,
+  type PlayStyle,
+} from "@/features/player/data/playAlong/playAlongSettings";
 import {
   TIMING_WINDOW_CONFIG,
   TIMING_WINDOWS,
@@ -66,6 +74,48 @@ function timingHelp(w: TimingWindow): string {
   return `Perfect within ${ms(c.perfectSec)} ms of the beat, good within ${ms(c.goodSec)} ms, and counted up to ${ms(c.hitWindowSec)} ms off.`;
 }
 const METER_BARS = 24;
+
+const LEVEL_LABEL: Record<PlayerLevel, string> = {
+  beginner: "Beginner",
+  intermediate: "Intermediate",
+  advanced: "Advanced",
+};
+const STYLE_LABEL: Record<PlayStyle, string> = { fingers: "Fingers", pick: "Pick", slap: "Slap" };
+
+/** Like `Segmented`, but any number can be on (or none). */
+function Toggles<T extends string>({
+  label,
+  values,
+  options,
+  onChange,
+}: {
+  label: string;
+  values: readonly T[];
+  options: { id: T; label: string }[];
+  onChange: (v: T[]) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="inline-flex flex-wrap gap-2">
+      {options.map((o) => {
+        const on = values.includes(o.id);
+        return (
+          <button
+            key={o.id}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(on ? values.filter((v) => v !== o.id) : [...values, o.id])}
+            className={cn(
+              "h-[38px] rounded-full px-4 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent",
+              on ? "bg-ink text-paper" : "bg-fill text-ink-muted",
+            )}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function Segmented<T extends string>({
   label,
@@ -355,6 +405,68 @@ export function PlayAlongSetupDialog({
             onChange={(stopMode) => pa.updateSettings({ stopMode })}
           />
         </section>
+
+        <section className="flex flex-col gap-3">
+          <div>
+            <h3 className="text-[17px] font-semibold">Quick tips</h3>
+            <p className="mt-1 text-sm leading-5 text-ink-muted">
+              {pa.settings.quickTips
+                ? "After each run, stop and loop, the coach says what to practise next."
+                : "Results only, no coaching tips."}
+            </p>
+          </div>
+          <Segmented
+            label="Quick tips after each run"
+            value={pa.settings.quickTips ? "on" : "off"}
+            options={[
+              { id: "on", label: "On" },
+              { id: "off", label: "Off" },
+            ]}
+            onChange={(v) => pa.updateSettings({ quickTips: v === "on" })}
+          />
+        </section>
+
+        {pa.settings.quickTips && (
+          <section className="flex flex-col gap-3">
+            <div>
+              <h3 className="text-[17px] font-semibold">About me</h3>
+              <p className="mt-1 text-sm leading-5 text-ink-muted">
+                Optional. Helps the coach fit its advice to you.
+              </p>
+            </div>
+            <Toggles
+              label="Level"
+              values={pa.settings.profile.level ? [pa.settings.profile.level] : []}
+              options={PLAYER_LEVELS.map((l) => ({ id: l, label: LEVEL_LABEL[l] }))}
+              onChange={(v) =>
+                pa.updateSettings({
+                  profile: {
+                    ...pa.settings.profile,
+                    // One level at a time: the newest pick wins, and tapping it again clears it.
+                    level: v.find((l) => l !== pa.settings.profile.level) ?? null,
+                  },
+                })
+              }
+            />
+            <Toggles
+              label="How you play"
+              values={pa.settings.profile.style}
+              options={PLAY_STYLES.map((s) => ({ id: s, label: STYLE_LABEL[s] }))}
+              onChange={(style) =>
+                pa.updateSettings({ profile: { ...pa.settings.profile, style } })
+              }
+            />
+            <Input
+              aria-label="Your goal"
+              placeholder="Your goal, e.g. tighter funk grooves"
+              maxLength={GOAL_MAX}
+              value={pa.settings.profile.goal}
+              onChange={(e) =>
+                pa.updateSettings({ profile: { ...pa.settings.profile, goal: e.target.value } })
+              }
+            />
+          </section>
+        )}
 
         <DialogFooter className="border-t border-rule pt-5">
           <Button variant="secondary" onClick={() => onOpenChange(false)}>

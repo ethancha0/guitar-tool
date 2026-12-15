@@ -37,6 +37,32 @@ describe("play along settings", () => {
     ).toMatchObject({ checkNotes: false, timingWindow: "relaxed" });
   });
 
+  it("has quick tips on by default and keeps a saved choice", () => {
+    expect(DEFAULT_PLAY_ALONG_SETTINGS.quickTips).toBe(true);
+    expect(sanitizePlayAlongSettings({ quickTips: false }).quickTips).toBe(false);
+    expect(sanitizePlayAlongSettings({ quickTips: "no" } as never).quickTips).toBe(true);
+    // Settings saved before quick tips existed get the default.
+    expect(sanitizePlayAlongSettings({ checkNotes: true }).quickTips).toBe(true);
+  });
+
+  it("keeps a valid About me profile and drops junk", () => {
+    expect(
+      sanitizePlayAlongSettings({
+        profile: { level: "advanced", style: ["slap", "fingers"], goal: "Funk grooves" },
+      }).profile,
+    ).toEqual({ level: "advanced", style: ["fingers", "slap"], goal: "Funk grooves" });
+    expect(
+      sanitizePlayAlongSettings({
+        profile: { level: "god", style: ["tapping", 3], goal: "x".repeat(500) },
+      } as never).profile,
+    ).toEqual({ level: null, style: [], goal: "x".repeat(200) });
+    expect(sanitizePlayAlongSettings({ profile: "nope" } as never).profile).toEqual({
+      level: null,
+      style: [],
+      goal: "",
+    });
+  });
+
   it("replaces junk with defaults", () => {
     const s = sanitizePlayAlongSettings({ channel: "middle", stopMode: "brutal" } as never);
     expect(s).toEqual(DEFAULT_PLAY_ALONG_SETTINGS);
@@ -55,6 +81,8 @@ describe("play along settings", () => {
       stopMode: "strict",
       checkNotes: false,
       timingWindow: "relaxed",
+      quickTips: true,
+      profile: { level: null, style: [], goal: "" },
       latencyMs: { abc: 23, huge: 500 },
     });
   });
