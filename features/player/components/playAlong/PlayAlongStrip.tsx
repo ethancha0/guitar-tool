@@ -40,6 +40,7 @@ export function PlayAlongStrip({
   stats,
   lastPass,
   wrongTrack,
+  needsTiming,
   onOpenSetup,
   onShowBass,
 }: {
@@ -51,6 +52,8 @@ export function PlayAlongStrip({
   lastPass: Attempt | null;
   /** The shown part is not the bass: offer to switch. */
   wrongTrack: boolean;
+  /** This input's delay was never measured: offer to. */
+  needsTiming: boolean;
   onOpenSetup: () => void;
   onShowBass: () => void;
 }) {
@@ -120,6 +123,15 @@ export function PlayAlongStrip({
             className="press rounded-full px-3 py-1 text-accent hover:bg-accent/[0.07]"
           >
             This part is not the bass. Show the bass
+          </button>
+        )}
+        {needsTiming && !wrongTrack && (
+          <button
+            type="button"
+            onClick={onOpenSetup}
+            className="press whitespace-nowrap rounded-full px-3 py-1 text-accent hover:bg-accent/[0.07]"
+          >
+            Measure your timing
           </button>
         )}
         {lastPass && !wrongTrack && (

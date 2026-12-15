@@ -78,6 +78,7 @@ import {
 } from "@/features/player/data/trackSynth";
 import {
   barAtTick,
+  barRangeEndSec,
   barRangeToTicks,
   barTickRangesFromLookup,
   clampBarRange,
@@ -1279,7 +1280,10 @@ export function AlphaTabPlayer({
    */
   playerFinishedRef.current = () => {
     const api = apiRef.current;
-    if (!api || !looping || !countInEnabled) return;
+    if (!api || !looping) return;
+    // First, so a speed-up the pass earned is in the count-in's tempo.
+    const held = pa.loopWrapped();
+    if (held || !countInEnabled) return;
     api.pause();
     countInTimers.current.push(
       setTimeout(() => {
@@ -1454,6 +1458,9 @@ export function AlphaTabPlayer({
     hasBacking,
     speed,
     looping,
+    loopEndSec: barTimeline
+      ? barRangeEndSec(barTimeline.bars, barTimeline.endSec, loopRange)
+      : null,
     pausePlayback: () => apiRef.current?.pause(),
     resumePlayback: () => apiRef.current?.play(),
     setSpeedPercent: (p) => changeSpeed(percentToSpeed(p)),
@@ -1794,6 +1801,7 @@ export function AlphaTabPlayer({
                 stats={pa.stats}
                 lastPass={pa.lastPass}
                 wrongTrack={pa.bassTrack !== null && pa.bassTrack !== selectedTrack}
+                needsTiming={pa.needsTiming}
                 onOpenSetup={() => setSetupOpen(true)}
                 onShowBass={() => pa.bassTrack !== null && selectTrack(pa.bassTrack)}
               />

@@ -37,6 +37,29 @@ describe("pluck judging", () => {
     expect(fixed.final).toBe(true);
   });
 
+  it("keeps a right note over a closer wrong one", () => {
+    const s = new PlayAlongSession(song([28, 33]));
+    s.begin(0);
+    expect(s.pluck({ mediaTime: at(0) - 0.1, midi: 28 })[0].verdict).toBe("good");
+    expect(s.pluck({ mediaTime: at(0) + 0.01, midi: 30 })).toEqual([]);
+    s.finish();
+    expect(s.result(0)).toMatchObject({ verdict: "good", final: true });
+  });
+
+  it("counts a rushed note for the neighbour its pitch names", () => {
+    const notes: ScoreNote[] = [28, 33].map((midi, i) => ({
+      id: i, scoreTime: 1 + i * 0.25, audioTime: 1 + i * 0.25, midi,
+    }));
+    const s = new PlayAlongSession(notes);
+    s.begin(0);
+    s.pluck({ mediaTime: 1, midi: 28 });
+    // Just inside the first note's half of the gap, but it is the second note.
+    expect(s.pluck({ mediaTime: 1.12, midi: 33 })[0]).toMatchObject({ id: 1, offsetMs: -130 });
+    // Right on the first note it would simply be a wrong note there.
+    s.begin(0);
+    expect(s.pluck({ mediaTime: 1.01, midi: 33 })[0]).toMatchObject({ id: 0, verdict: "wrong" });
+  });
+
   it("settles an uncorrected wrong note as wrong and an unheard one as a miss", () => {
     const s = new PlayAlongSession(song([28, 33]));
     s.begin(0);
@@ -89,6 +112,78 @@ describe("pluck judging", () => {
     s.begin(0);
     s.pluck({ mediaTime: at(0), midi: 28 });
     expect(s.pluck({ mediaTime: at(0) + 0.02, midi: 28 })).toEqual([]);
+  });
+});
+
+describe("stray and skipped plucks", () => {
+  const COUNT = 64;
+  /** Eighths at 90 and 120 BPM, sixteenths at 120. */
+  const gaps = [0.333, 0.25, 0.125];
+  const windows = ["tight", "normal", "relaxed", "loose"] as const;
+  const cases = windows.flatMap((w) => gaps.map((gap) => [w, gap] as const));
+
+  function play(w: (typeof windows)[number], gap: number, plucks: number[]) {
+    const notes: ScoreNote[] = Array.from({ length: COUNT }, (_, id) => ({
+      id, scoreTime: 1 + id * gap, audioTime: 1 + id * gap, midi: 28,
+    }));
+    const s = new PlayAlongSession(notes, TIMING_WINDOW_CONFIG[w]);
+    s.begin(0);
+    for (const t of [...plucks].sort((a, b) => a - b)) {
+      s.advance(t);
+      s.pluck({ mediaTime: t, midi: null });
+    }
+    s.finish();
+    return s.summary();
+  }
+  const onBeat = (gap: number) => Array.from({ length: COUNT }, (_, i) => 1 + i * gap);
+
+  it.each(cases)("one stray costs nothing (%s, %s s apart)", (w, gap) => {
+    for (const where of [0.2, 0.45, 0.55, 0.8]) {
+      const sum = play(w, gap, [...onBeat(gap), 1 + (10 + where) * gap]);
+      expect(sum.perfect).toBe(COUNT);
+    }
+  });
+
+  it.each(cases)("one skipped note costs one miss (%s, %s s apart)", (w, gap) => {
+    const sum = play(w, gap, onBeat(gap).filter((_, i) => i !== 20));
+    expect([sum.perfect, sum.miss]).toEqual([COUNT - 1, 1]);
+  });
+
+  it("holds an early verdict open until the note has come", () => {
+    const s = new PlayAlongSession(song([28]));
+    s.begin(0);
+    expect(s.pluck({ mediaTime: at(0) - 0.15, midi: null })[0]).toMatchObject({
+      verdict: "early",
+      final: false,
+    });
+    expect(s.summary().judged).toBe(0);
+    // Closer wins, and once the note has passed there is nothing left to wait for.
+    expect(s.pluck({ mediaTime: at(0) + 0.01, midi: null })[0]).toMatchObject({
+      verdict: "perfect",
+      final: true,
+    });
+  });
+
+  it("settles an early hit once nothing closer can be reported", () => {
+    const s = new PlayAlongSession(song([28]));
+    s.begin(0);
+    s.pluck({ mediaTime: at(0) - 0.1, midi: null });
+    expect(s.advance(at(0) + 0.24)).toEqual([]); // 0.1 + 0.15 grace
+    expect(s.advance(at(0) + 0.26)).toMatchObject([{ verdict: "good", final: true }]);
+  });
+});
+
+describe("muted notes", () => {
+  it("match any pluck on timing alone, next to pitched notes", () => {
+    const notes = song([28, 40, 28, 40]).map((n, i) => ({ ...n, timingOnly: i % 2 === 1 }));
+    const s = new PlayAlongSession(notes);
+    s.begin(0);
+    s.pluck({ mediaTime: at(0), midi: 28 });
+    s.pluck({ mediaTime: at(1), midi: 55 });
+    s.pluck({ mediaTime: at(2), midi: 28 });
+    s.pluck({ mediaTime: at(3), midi: null });
+    expect(s.summary()).toMatchObject({ judged: 4, perfect: 4 });
+    expect(s.result(1)?.playedMidi).toBeNull();
   });
 });
 
@@ -150,6 +245,18 @@ describe("settleBefore", () => {
   });
 });
 
+describe("wrapLeadSec", () => {
+  it("is half the time since the last note, in real seconds", () => {
+    const s = new PlayAlongSession(song([28, 28, 28]));
+    s.begin(0);
+    // The loop ends on note 2, so the last note of the pass is note 1.
+    expect(s.wrapLeadSec(at(2))).toBeCloseTo(0.25, 6);
+    s.setRate(0.5);
+    expect(s.wrapLeadSec(at(2))).toBeCloseTo(0.5, 6);
+    expect(s.wrapLeadSec(0.5)).toBe(Infinity);
+  });
+});
+
 describe("seek and begin", () => {
   it("does not count notes skipped by starting late", () => {
     const s = new PlayAlongSession(song([28, 28, 28, 28]));
@@ -157,6 +264,20 @@ describe("seek and begin", () => {
     s.finish();
     expect(s.summary().judged).toBe(2);
     expect(s.summary().miss).toBe(2);
+  });
+
+  it("does not count the note just before a loop's start", () => {
+    const notes: ScoreNote[] = [0, 1, 2, 3].map((id) => ({
+      id, scoreTime: 1 + id * 0.15, audioTime: 1 + id * 0.15, midi: 28,
+    }));
+    const s = new PlayAlongSession(notes, TIMING_WINDOW_CONFIG.relaxed);
+    for (const start of [() => s.begin(1.301), () => s.seek(1.301)]) {
+      start();
+      s.pluck({ mediaTime: 1.3, midi: null });
+      s.pluck({ mediaTime: 1.45, midi: null });
+      s.finish();
+      expect(s.summary()).toMatchObject({ judged: 2, perfect: 2, miss: 0 });
+    }
   });
 
   it("clears marks ahead of a seek and skips what it leaves behind", () => {

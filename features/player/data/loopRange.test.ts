@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   barAtTick,
+  barRangeEndSec,
   barRangeToTicks,
   barTickRangesFromLookup,
   clampBarRange,
@@ -116,5 +117,21 @@ describe("ticksToBarRange", () => {
   it("is null without a range", () => {
     expect(ticksToBarRange(BARS, null)).toBeNull();
     expect(ticksToBarRange([], { startTick: 0, endTick: 10 })).toBeNull();
+  });
+});
+
+describe("barRangeEndSec", () => {
+  // Bars 1-2 repeated, then bar 3: playback order 1 2 1 2 3.
+  const bars = [0, 1, 0, 1, 2].map((barIndex, i) => ({ barIndex, startSec: i * 2 }));
+
+  it("ends where the next played bar starts, on the first pass", () => {
+    expect(barRangeEndSec(bars, 10, { startBar: 1, endBar: 1 })).toBe(2);
+    expect(barRangeEndSec(bars, 10, { startBar: 1, endBar: 2 })).toBe(4);
+  });
+
+  it("ends with the song after the last bar, and is null without a range", () => {
+    expect(barRangeEndSec(bars, 10, { startBar: 3, endBar: 3 })).toBe(10);
+    expect(barRangeEndSec(bars, 10, null)).toBeNull();
+    expect(barRangeEndSec(bars, 10, { startBar: 9, endBar: 9 })).toBeNull();
   });
 });

@@ -197,7 +197,7 @@ export function buildAttemptReport(attempt: Attempt, ctx: ReportContext): Attemp
       beatNumber(n.meta),
       n.string === undefined ? null : stringName(n.string, ctx.track.tuning),
       n.fret ?? null,
-      midiName(n.midi),
+      n.timingOnly ? "muted" : midiName(n.midi),
       round2(n.meta.durationBeats),
       isHit(r.verdict) && r.playedMidi === null,
       r.verdict,

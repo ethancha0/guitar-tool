@@ -454,7 +454,8 @@ export function PracticeStage({
     extractTrackNotes(base64ToBytes(tabData), bassTrackIndex)
       .then((notes) => {
         if (cancelled) return;
-        refSynthRef.current?.setNotes(notes);
+        // The chart leaves muted (x) notes out, so the reference tone does too.
+        refSynthRef.current?.setNotes(notes.filter((n) => !n.dead));
         syncRefPlayback();
       })
       .catch((err) => {

@@ -4,11 +4,18 @@
  * recording-time position (latency already removed) and feeds it in.
  *
  * Rules (see the plan):
- *  - A pluck is judged against the nearest unjudged note within the hit window.
- *    Right pitch = a hit (perfect/good/early/late by offset). Wrong octave is wrong.
+ *  - Each note owns the time up to halfway to its neighbours (and never more
+ *    than the hit window). The closest right pluck in that span is the one that
+ *    counts, even if an earlier one was already marked; the rest are extras and
+ *    are ignored. So a stray pluck can never push its neighbours along.
+ *  - Right pitch = a hit (perfect/good/early/late by offset). Wrong octave is wrong.
  *    A pluck with no pitch (timing-only scoring, or a note the detector could
- *    not make out) matches any note: it is judged on timing alone.
- *  - A wrong pitch is provisional: a right pluck inside the window upgrades it.
+ *    not make out) matches any note, and a `timingOnly` note (a muted x) matches
+ *    any pluck: both are judged on timing alone.
+ *  - When pitch is known, a pluck a little past halfway still counts for the
+ *    neighbour it names, rather than as a wrong note here.
+ *  - An early hit is provisional until the note has come, since a closer pluck
+ *    may follow. A wrong pitch is provisional until the window closes.
  *  - Plucks with no note nearby are ignored, not penalised.
  *  - Notes you skipped past by seeking are never counted as misses.
  *  - Two notes struck at once share one verdict; matching either clears both.
@@ -30,6 +37,8 @@ export interface ScoreNote {
   /** Where the note is expected to sound in the recording, seconds. */
   audioTime: number;
   midi: number;
+  /** A muted (x) note: it has no pitch to check, so any pluck can match it. */
+  timingOnly?: boolean;
   /** 1-based bar number, for per-bar stats. */
   bar?: number;
 }
@@ -41,7 +50,7 @@ export interface NoteResult {
   offsetMs: number | null;
   /** MIDI note actually heard, for wrong notes and hits. */
   playedMidi: number | null;
-  /** False while a wrong note could still be corrected by the right one. */
+  /** False while a closer or a right pluck could still replace this one. */
   final: boolean;
 }
 
@@ -122,6 +131,18 @@ export interface Summary {
 }
 
 const GROUP_EPS = 0.012;
+/**
+ * A note this little behind where playback starts still counts: the start is
+ * aimed at that note and lands a hair late. Any further back it was never
+ * heard, so a loop must not open with a miss for the note before it.
+ */
+export const START_SLACK_SEC = 0.03;
+/**
+ * How far toward a note a pluck may start and still be that note, as a share of
+ * the gap, when its pitch says so. Past this it is nearer in time to the other
+ * note by so much that it is a wrong note there.
+ */
+const NAMED_REACH = 0.7;
 
 export class PlayAlongSession {
   private readonly notes: ScoreNote[];
@@ -130,6 +151,8 @@ export class PlayAlongSession {
   /** Index of the first note of the chord group each note belongs to. */
   private readonly groupStart: number[] = [];
   private readonly groupMembers = new Map<number, number[]>();
+  /** First index of every group, in time order. */
+  private readonly groups: number[] = [];
   private results: (NoteResult | null)[];
   /** Notes passed over by seeking: never counted. */
   private skipped: boolean[];
@@ -145,6 +168,7 @@ export class PlayAlongSession {
     this.notes.forEach((n, i) => {
       this.index.set(n.id, i);
       if (i > 0 && Math.abs(n.scoreTime - this.notes[start].scoreTime) > GROUP_EPS) start = i;
+      if (i === start) this.groups.push(i);
       this.groupStart.push(start);
       const members = this.groupMembers.get(start) ?? [];
       members.push(i);
@@ -191,7 +215,7 @@ export class PlayAlongSession {
    */
   seek(mediaTime: number, rate = this.rate): number[] {
     this.rate = Math.max(0.1, rate);
-    const cutoff = mediaTime - this.cfg.hitWindowSec * this.rate;
+    const cutoff = mediaTime - START_SLACK_SEC;
     const cleared: number[] = [];
     this.notes.forEach((n, i) => {
       if (n.audioTime >= cutoff) {
@@ -207,7 +231,7 @@ export class PlayAlongSession {
   }
 
   private markSkipped(mediaTime: number): void {
-    const cutoff = mediaTime - this.cfg.hitWindowSec * this.rate;
+    const cutoff = mediaTime - START_SLACK_SEC;
     this.notes.forEach((n, i) => {
       if (n.audioTime < cutoff) this.skipped[i] = true;
     });
@@ -230,49 +254,84 @@ export class PlayAlongSession {
    * the results that changed.
    */
   pluck(p: { mediaTime: number; midi: number | null }): NoteResult[] {
-    const w = this.cfg.hitWindowSec;
-    let bestHit = -1;
-    let bestHitAbs = Infinity;
-    let nearest = -1;
-    let nearestAbs = Infinity;
+    const owner = this.nearestGroup(p.mediaTime);
+    if (owner < 0) return [];
+    const fits = (g: number) => Math.abs(this.offsetSec(p.mediaTime, this.groups[g])) <= this.cfg.hitWindowSec;
 
-    // Notes are sorted by audioTime; walk only the window around the pluck.
-    const lo = this.lowerBound(p.mediaTime - (w + 0.05) * this.rate);
-    for (let i = lo; i < this.notes.length; i++) {
-      if (this.notes[i].audioTime > p.mediaTime + (w + 0.05) * this.rate) break;
-      if (this.skipped[i] || this.results[i]?.final) continue;
-      const off = this.offsetSec(p.mediaTime, i);
-      const abs = Math.abs(off);
-      if (abs > w) continue;
-      if (abs < nearestAbs) {
-        nearestAbs = abs;
-        nearest = i;
-      }
-      if ((p.midi === null || this.notes[i].midi === p.midi) && abs < bestHitAbs) {
-        bestHitAbs = abs;
-        bestHit = i;
-      }
-    }
+    if (fits(owner) && this.matches(owner, p.midi)) return this.claim(owner, p, true);
 
-    if (bestHit >= 0) {
-      const off = this.offsetSec(p.mediaTime, bestHit);
-      return this.setGroup(bestHit, {
-        verdict: judgeOffset(off, this.cfg),
-        offsetMs: Math.round(off * 1000),
-        playedMidi: p.midi,
-        final: true,
-      });
+    // Not the note it landed on: a rushed or dragged neighbour, by its pitch?
+    if (p.midi !== null) {
+      const here = this.groupTime(owner);
+      const other = p.mediaTime < here ? owner - 1 : owner + 1;
+      if (other >= 0 && other < this.groups.length && fits(other)) {
+        const there = this.groupTime(other);
+        const near = Math.abs(p.mediaTime - there) <= Math.abs(there - here) * NAMED_REACH;
+        const named = this.members(other).some(
+          (m) => !this.notes[m].timingOnly && this.notes[m].midi === p.midi,
+        );
+        if (near && named) {
+          const changed = this.claim(other, p, true);
+          if (changed.length) return changed;
+        }
+      }
     }
-    if (nearest >= 0) {
-      const off = this.offsetSec(p.mediaTime, nearest);
-      return this.setGroup(nearest, {
-        verdict: "wrong",
-        offsetMs: Math.round(off * 1000),
-        playedMidi: p.midi,
-        final: false,
-      });
+    return fits(owner) ? this.claim(owner, p, false) : [];
+  }
+
+  private members(g: number): number[] {
+    return this.groupMembers.get(this.groups[g]) ?? [];
+  }
+
+  private groupTime(g: number): number {
+    return this.notes[this.groups[g]].audioTime;
+  }
+
+  private matches(g: number, midi: number | null): boolean {
+    return (
+      midi === null || this.members(g).some((m) => this.notes[m].timingOnly || this.notes[m].midi === midi)
+    );
+  }
+
+  /** The group whose span holds `mediaTime`: simply the closest one. */
+  private nearestGroup(mediaTime: number): number {
+    let lo = 0;
+    let hi = this.groups.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.groupTime(mid) < mediaTime) lo = mid + 1;
+      else hi = mid;
     }
-    return [];
+    if (lo === this.groups.length) return lo - 1;
+    if (lo > 0 && mediaTime - this.groupTime(lo - 1) <= this.groupTime(lo) - mediaTime) return lo - 1;
+    return lo;
+  }
+
+  /** Give a pluck to a group, unless what it already has is better. */
+  private claim(
+    g: number,
+    p: { mediaTime: number; midi: number | null },
+    hit: boolean,
+  ): NoteResult[] {
+    const i = this.groups[g];
+    const off = this.offsetSec(p.mediaTime, i);
+    const cur = this.members(g)
+      .map((m) => this.results[m])
+      .find((r) => r !== null);
+    if (cur) {
+      const curHit = isHit(cur.verdict);
+      if (curHit && !hit) return [];
+      const closer = Math.abs(off) * 1000 < Math.abs(cur.offsetMs ?? Infinity) - 0.5;
+      if (curHit === hit && !closer) return [];
+    }
+    const unpitched = this.members(g).every((m) => this.notes[m].timingOnly);
+    return this.setGroup(i, {
+      verdict: hit ? judgeOffset(off, this.cfg) : "wrong",
+      offsetMs: Math.round(off * 1000),
+      playedMidi: unpitched ? null : p.midi,
+      // Plucks arrive in order, so after the note nothing closer can come.
+      final: hit && off >= 0,
+    });
   }
 
   private setGroup(i: number, r: Omit<NoteResult, "id">): NoteResult[] {
@@ -289,13 +348,18 @@ export class PlayAlongSession {
 
   /**
    * Time moved on to `mediaNow` (recording seconds). Notes whose window plus
-   * grace has passed are settled: a provisional wrong note becomes final, an
-   * unheard one becomes a miss.
+   * grace has passed are settled: a provisional result becomes final, an
+   * unheard one becomes a miss. An early hit settles sooner, as soon as nothing
+   * closer than itself can still be reported.
    */
   advance(mediaNow: number): NoteResult[] {
     const changed: NoteResult[] = [];
-    const deadline = (i: number) =>
-      this.notes[i].audioTime + (this.cfg.hitWindowSec + this.cfg.graceSec) * this.rate;
+    const deadline = (i: number) => {
+      const cur = this.results[i];
+      const open =
+        cur && isHit(cur.verdict) ? Math.abs(cur.offsetMs ?? 0) / 1000 : this.cfg.hitWindowSec;
+      return this.notes[i].audioTime + (open + this.cfg.graceSec) * this.rate;
+    };
     for (let i = this.scanFrom; i < this.notes.length; i++) {
       if (this.skipped[i] || this.results[i]?.final) continue;
       if (deadline(i) > mediaNow) {
@@ -336,6 +400,21 @@ export class PlayAlongSession {
     return changed;
   }
 
+  /**
+   * When a loop wraps at `mediaTime`: how long before the wrap, in real seconds,
+   * a pluck can be and still be an early go at the loop's first note. That is
+   * half the time since the last note; any earlier, it belongs to that note.
+   */
+  wrapLeadSec(mediaTime: number): number {
+    let last = -Infinity;
+    for (const g of this.groups) {
+      const t = this.notes[g].audioTime;
+      if (t >= mediaTime) break;
+      last = t;
+    }
+    return (mediaTime - last) / 2 / this.rate;
+  }
+
   /** Settle everything that is still open, e.g. when the song ends. */
   finish(): NoteResult[] {
     return this.advance(Infinity);
@@ -349,17 +428,6 @@ export class PlayAlongSession {
   /** Every current (final or provisional) result. */
   allResults(): NoteResult[] {
     return this.results.filter((r): r is NoteResult => r !== null);
-  }
-
-  private lowerBound(mediaTime: number): number {
-    let lo = 0;
-    let hi = this.notes.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (this.notes[mid].audioTime < mediaTime) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
   }
 
   /** Totals over final results, in song order. */

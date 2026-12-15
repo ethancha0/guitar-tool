@@ -32,6 +32,8 @@ export interface SynthNote {
   string?: number;
   /** Fret number for `string`. */
   fret?: number;
+  /** A muted (x) note: a percussive thud whose `midi` is not really heard. */
+  dead?: boolean;
   /**
    * Where the note sits in the score model: bar (master bar index), voice and
    * beat index within that bar. With `string` this identifies the rendered
@@ -176,6 +178,7 @@ export async function extractTrackTab(
   const lookupBars: any[] = (gen.tickLookup as any).masterBars;
   const segments = buildTempoMap(lookupBars, score, midi.division);
 
+  const straight = alphaTab.model.TripletFeel.NoTripletFeel;
   const notes: SynthNote[] = [];
   /** Times each master bar has come round so far, staff by staff. */
   const seen = new Map<number, number>();
@@ -190,17 +193,22 @@ export async function extractTrackTab(
       if (!bar) continue;
       const occurrence = (seen.get(bar.index) ?? 0) + 1;
       seen.set(bar.index, occurrence);
+      const swung =
+        (lookupBar.masterBar?.tripletFeel ?? straight) === straight
+          ? null
+          : swungStarts(lookupBar);
       for (const voice of bar.voices) {
         for (const beat of voice.beats) {
           if (beat.isRest) continue;
           // `beat.playbackStart` is relative to its own bar; the occurrence's
           // own start tick is what places it on the playback timeline.
-          const startTick = lookupBar.start + beat.playbackStart;
+          const played = playedSpan(beat, swung);
+          const startTick = lookupBar.start + played.start;
           const startSec = tickToSec(segments, startTick);
-          const endSec = tickToSec(segments, startTick + beat.playbackDuration);
+          const endSec = tickToSec(segments, lookupBar.start + played.end);
           for (const note of beat.notes) {
-            // Ties continue the previous note; dead notes are percussive mutes.
-            if (note.isTieDestination || note.isDead) continue;
+            // Ties continue the previous note.
+            if (note.isTieDestination) continue;
             const midiPitch = note.realValue;
             if (!Number.isFinite(midiPitch)) continue;
             notes.push({
@@ -209,6 +217,7 @@ export async function extractTrackTab(
               midi: midiPitch,
               string: note.isStringed ? note.string : undefined,
               fret: note.isStringed ? note.fret : undefined,
+              ...(note.isDead ? { dead: true } : null),
               pos: {
                 bar: lookupBar.masterBar?.index ?? bar.index,
                 voice: voice.index,
@@ -254,6 +263,37 @@ export async function extractTrackTab(
     barCount: score.masterBars.length,
     timeSignatures,
   };
+}
+
+/**
+ * Where each beat of a swung bar really starts, in ticks from the bar start.
+ * `beat.playbackStart` is the written, straight position; alphaTab only applies
+ * the swing while generating MIDI, and its tick lookup keeps the result.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function swungStarts(lookupBar: any): Map<number, number> {
+  const starts = new Map<number, number>();
+  for (let slice = lookupBar.firstBeat; slice; slice = slice.nextBeat) {
+    for (const item of slice.highlightedBeats) starts.set(item.beat.id, item.playbackStart);
+  }
+  return starts;
+}
+
+/** A beat's start and end in ticks from the bar start, with any swing applied. */
+function playedSpan(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  beat: any,
+  swung: Map<number, number> | null,
+): { start: number; end: number } {
+  const writtenEnd = beat.playbackStart + beat.playbackDuration;
+  if (!swung) return { start: beat.playbackStart, end: writtenEnd };
+  // A beat that runs up to the next one still does when that one moves.
+  const next = beat.nextBeat;
+  const end =
+    next && next.voice === beat.voice && next.playbackStart === writtenEnd
+      ? (swung.get(next.id) ?? writtenEnd)
+      : writtenEnd;
+  return { start: swung.get(beat.id) ?? beat.playbackStart, end };
 }
 
 /**
@@ -471,6 +511,10 @@ export class TrackSynth {
    * soundfont.
    */
   private playNote(note: SynthNote, when: number, durationSec: number): void {
+    if (note.dead) {
+      this.playThud(note, when);
+      return;
+    }
     const ctx = this.ctx;
     const freq = 440 * Math.pow(2, (note.midi - 69) / 12);
     const dur = Math.min(durationSec, 4);
@@ -545,6 +589,38 @@ export class TrackSynth {
       try {
         gain.disconnect();
         for (const node of cleanupNodes) node.disconnect();
+      } catch {
+        /* noop */
+      }
+    };
+  }
+
+  /**
+   * A muted (x) note: a short thump that drops in pitch, so it marks the rhythm
+   * without sounding like a note to find on the neck.
+   */
+  private playThud(note: SynthNote, when: number): void {
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(190, when);
+    osc.frequency.exponentialRampToValueAtTime(70, when + 0.04);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, when);
+    gain.gain.linearRampToValueAtTime(note.velocity * 0.16, when + 0.003);
+    gain.gain.exponentialRampToValueAtTime(1e-4, when + 0.07);
+    osc.connect(gain).connect(this.out);
+    osc.start(when);
+    osc.stop(when + 0.08);
+
+    const voice = { osc: [osc], gain };
+    this.voices.push(voice);
+    osc.onended = () => {
+      const i = this.voices.indexOf(voice);
+      if (i >= 0) this.voices.splice(i, 1);
+      try {
+        gain.disconnect();
       } catch {
         /* noop */
       }

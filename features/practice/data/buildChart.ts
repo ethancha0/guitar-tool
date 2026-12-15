@@ -105,7 +105,8 @@ export async function buildChart(
 
   const playable: SynthNote[] = notes.filter(
     (n): n is SynthNote & { string: number; fret: number } =>
-      n.string != null && n.fret != null && n.string >= 1 && n.string <= 4,
+      // Muted (x) notes have no pitch to fret, so they are not in the chart.
+      !n.dead && n.string != null && n.fret != null && n.string >= 1 && n.string <= 4,
   );
 
   const chartNotes: PracticeNote[] = playable.map((n, i) => ({

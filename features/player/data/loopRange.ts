@@ -97,6 +97,21 @@ export function barRangeToTicks(
 }
 
 /**
+ * Where a bar range ends on the score timeline, seconds: the start of whatever
+ * plays after its last bar. `bars` is playback order with repeats expanded, and
+ * like the tick table above this addresses a repeated bar's first pass.
+ */
+export function barRangeEndSec(
+  bars: readonly { barIndex: number; startSec: number }[],
+  endSec: number,
+  range: BarRange | null,
+): number | null {
+  if (!range) return null;
+  const i = bars.findIndex((b) => b.barIndex === range.endBar - 1);
+  return i < 0 ? null : (bars[i + 1]?.startSec ?? endSec);
+}
+
+/**
  * The bar range an existing tick range covers. alphaTab's own drag-selection
  * ends the range a few ticks *inside* the final bar (it subtracts 50 so the
  * cursor doesn't spill into the next one), so the end tick is resolved by the

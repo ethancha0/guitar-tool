@@ -10,7 +10,8 @@ interface Geo {
   y: number;
   w: number;
   h: number;
-  fret: number;
+  /** What the tab shows there: the fret, or x for a muted note. */
+  label: string;
 }
 
 /**
@@ -40,7 +41,7 @@ export function readNoteGeometry(api: any): Map<string, Geo> {
             );
             const prev = out.get(key);
             if (!prev || head.y > prev.y) {
-              out.set(key, { x: head.x, y: head.y, w: head.w, h: head.h, fret: note.fret });
+              out.set(key, { x: head.x, y: head.y, w: head.w, h: head.h, label: note.isDead ? "x" : String(note.fret) });
             }
           }
         }
@@ -142,7 +143,7 @@ export function PlayAlongOverlay({
                 fontSize: Math.max(10, g.h * 0.95),
               }}
             >
-              {g.fret}
+              {g.label}
               {s.arrow && (
                 <span
                   className="absolute top-1/2 h-0 w-0 -translate-y-1/2 border-y-[4px] border-y-transparent"

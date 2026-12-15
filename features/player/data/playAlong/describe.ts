@@ -34,13 +34,14 @@ export function verdictDetail(r: {
   offsetMs: number | null;
   playedMidi: number | null;
   wantedMidi: number;
+  muted?: boolean;
 }): string {
   if (r.verdict === "wrong") {
     return r.playedMidi === null
       ? ""
       : `Played ${midiName(r.playedMidi)}, written ${midiName(r.wantedMidi)}`;
   }
-  if (r.verdict === "miss") return `Written ${midiName(r.wantedMidi)}`;
+  if (r.verdict === "miss") return r.muted ? "Muted note" : `Written ${midiName(r.wantedMidi)}`;
   return r.offsetMs === null ? "" : `${signedMs(r.offsetMs)} ms`;
 }
 

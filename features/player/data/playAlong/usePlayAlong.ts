@@ -34,6 +34,7 @@ import { GIVE_UP_SEC, midiToFreq, type PitchReading, type PluckEvent } from "./p
 import {
   noteKey,
   PlayAlongSession,
+  START_SLACK_SEC,
   TIMING_WINDOW_CONFIG,
   type NoteResult,
   type ScoreNote,
@@ -82,6 +83,8 @@ export interface LastResult {
   offsetMs: number | null;
   playedMidi: number | null;
   wantedMidi: number;
+  /** The written note is a muted (x) one, so it has no pitch to name. */
+  muted: boolean;
 }
 
 interface Args {
@@ -98,6 +101,8 @@ interface Args {
   /** Playback speed as a multiplier (1 = 100%). */
   speed: number;
   looping: boolean;
+  /** Where the looped section ends on the score, seconds. Null without one. */
+  loopEndSec: number | null;
   pausePlayback: () => void;
   resumePlayback: () => void;
   setSpeedPercent: (percent: number) => void;
@@ -128,6 +133,8 @@ const MIN_FREQ_FLOOR = 24;
  * instead of finalising them as misses first.
  */
 const TIMING_ONLY_GRACE_SEC = 0.35;
+/** The rewind that follows a loop wrap lands well within this. */
+const WRAP_SEEK_MS = 2000;
 
 export function usePlayAlong(a: Args) {
   const [settings, setSettings] = useState<PlayAlongSettings>(DEFAULT_PLAY_ALONG_SETTINGS);
@@ -176,6 +183,8 @@ export function usePlayAlong(a: Args) {
   const pluckTimesRef = useRef<number[]>([]);
   const dirtyRef = useRef(false);
   const flushRafRef = useRef(0);
+  /** Ends the pass when the player loops; set while a run is being scored. */
+  const loopWrappedRef = useRef<(() => boolean) | null>(null);
 
   // --- settings ------------------------------------------------------------
 
@@ -292,6 +301,7 @@ export function usePlayAlong(a: Args) {
             scoreTime: n.scoreTime,
             audioTime: map.scoreTimeToAudioTime(n.scoreTime),
             midi: n.midi,
+            timingOnly: n.dead,
             bar: n.pos.bar + 1,
             key: noteKey(n.pos.bar, n.pos.voice, n.pos.beat, n.string ?? 0),
             string: n.string,
@@ -452,19 +462,26 @@ export function usePlayAlong(a: Args) {
     [],
   );
 
-  /** Fold newly settled results into the stability monitor. */
+  /**
+   * Show new results and fold the final ones into the stability monitor. With
+   * `settled`, results that only became final were already shown at the pluck.
+   */
   const applyChanges = useCallback(
-    (changed: NoteResult[]) => {
+    (changed: NoteResult[], settled = false) => {
       if (!changed.length) return;
       const monitor = monitorRef.current;
       let tripped = false;
       for (const r of changed) {
-        setLastResult({
-          verdict: r.verdict,
-          offsetMs: r.offsetMs,
-          playedMidi: r.playedMidi,
-          wantedMidi: noteById.current.get(r.id)?.midi ?? 0,
-        });
+        if (!settled || r.verdict === "miss") {
+          const note = noteById.current.get(r.id);
+          setLastResult({
+            verdict: r.verdict,
+            offsetMs: r.offsetMs,
+            playedMidi: r.playedMidi,
+            wantedMidi: note?.midi ?? 0,
+            muted: note?.timingOnly ?? false,
+          });
+        }
         if (!r.final) continue;
         const st = monitor.push({ verdict: r.verdict, offsetMs: r.offsetMs });
         sinceStopRef.current += 1;
@@ -500,6 +517,24 @@ export function usePlayAlong(a: Args) {
     let raf = 0;
     let started = false;
     let lastMedia = audio.currentTime;
+    /** Set at a loop wrap until the rewind lands, by `performance.now()`. */
+    let wrapAt: number | null = null;
+    /** Plucks struck before this context time belong to the pass that ended. */
+    let pluckFrom = -Infinity;
+    /** Plucks for the next pass's first note, struck just before the rewind. */
+    let carried: Array<{ afterEnd: number; midi: number | null }> = [];
+    /**
+     * Where the loop ends in the recording. The playhead overshoots it a
+     * little, far enough to reach the first note of the bar after the loop, so
+     * the pass is cut off here rather than wherever the rewind caught it.
+     */
+    const loopEnd = (): number | null => {
+      const { looping, loopEndSec, syncMap } = args.current;
+      return looping && loopEndSec !== null && syncMap
+        ? syncMap.scoreTimeToAudioTime(loopEndSec) - START_SLACK_SEC
+        : null;
+    };
+    const rewinding = () => wrapAt !== null && performance.now() - wrapAt < WRAP_SEEK_MS;
 
     const rate = () => audio.playbackRate || 1;
     const syncGrace = () => session.setGrace(graceSec());
@@ -517,8 +552,10 @@ export function usePlayAlong(a: Args) {
 
     const tick = () => {
       if (audio.paused) return;
-      lastMedia = clock.now();
-      applyChanges(session.advance(lastMedia));
+      if (!rewinding()) {
+        lastMedia = clock.now();
+        applyChanges(session.advance(lastMedia), true);
+      }
       raf = requestAnimationFrame(tick);
     };
 
@@ -557,33 +594,49 @@ export function usePlayAlong(a: Args) {
       }
     };
 
+    // The player says when it loops. Guessing from the seek missed every pass
+    // with a count-in, which pauses the recording before the rewind.
+    loopWrappedRef.current = () => {
+      if (!started || rewinding()) return false;
+      if (!audio.paused) lastMedia = clock.now();
+      wrapAt = performance.now();
+      const end = Math.min(lastMedia, loopEnd() ?? Infinity);
+      pluckFrom = ctx.currentTime - (lastMedia - end) / rate() - session.wrapLeadSec(end);
+      applyChanges(session.settleBefore(end), true);
+      passEnded(session.summary());
+      const pending = pendingStopRef.current;
+      pendingStopRef.current = null;
+      if (!pending) return false;
+      showStop(pending.info);
+      setAttempt(pending.attempt);
+      return true;
+    };
+
     const onSeeked = () => {
       const t = audio.currentTime;
-      const wrapped = !audio.paused && args.current.looping && lastMedia - t > 0.5;
-      if (wrapped) {
-        applyChanges(session.settleBefore(lastMedia));
-        passEnded(session.summary());
-        session.begin(t, rate());
-        monitorRef.current.reset();
-        tripLockRef.current = false;
-        const pending = pendingStopRef.current;
-        pendingStopRef.current = null;
-        if (pending) {
-          showStop(pending.info);
-          setAttempt(pending.attempt);
-        }
-      } else {
+      const wrapped = rewinding();
+      if (wrapped) session.begin(t, rate());
+      else {
         session.seek(t, rate());
-        monitorRef.current.reset();
-        tripLockRef.current = false;
-        pendingStopRef.current = null;
+        pluckFrom = -Infinity;
       }
+      wrapAt = null;
+      monitorRef.current.reset();
+      tripLockRef.current = false;
+      pendingStopRef.current = null;
+      // With a count-in the pass starts over instead of running on.
+      if (wrapped && !audio.paused) {
+        for (const c of carried) {
+          applyChanges(session.pluck({ mediaTime: t + c.afterEnd, midi: c.midi }));
+        }
+      }
+      carried = [];
       lastMedia = t;
       scheduleFlush();
     };
 
     const onEnded = () => {
-      applyChanges(session.finish());
+      applyChanges(session.finish(), true);
       if (session.summary().judged > 0) {
         const att = makeAttempt("song_end");
         if (att) setAttempt(att);
@@ -604,7 +657,16 @@ export function usePlayAlong(a: Args) {
     const judge = (time: number, midi: number | null) => {
       pluckTimesRef.current.push(performance.now());
       if (pluckTimesRef.current.length > 32) pluckTimesRef.current.shift();
-      const media = clock.mediaTimeAt(time - latencySec());
+      const struck = time - latencySec();
+      // Heard late, from before the loop rewound: not the new pass's first note.
+      if (struck < pluckFrom) return;
+      const media = clock.mediaTimeAt(struck);
+      const end = loopEnd();
+      if (end !== null && media > end - session.wrapLeadSec(end) * rate()) {
+        carried.push({ afterEnd: media - end - START_SLACK_SEC, midi });
+        return;
+      }
+      if (rewinding()) return;
       applyChanges(session.pluck({ mediaTime: media, midi }));
     };
     const checking = () => settingsRef.current.checkNotes;
@@ -627,6 +689,7 @@ export function usePlayAlong(a: Args) {
 
     return () => {
       offs.forEach((off) => off());
+      loopWrappedRef.current = null;
       cancelAnimationFrame(raf);
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
@@ -754,8 +817,15 @@ export function usePlayAlong(a: Args) {
       args.current.setSpeedPercent(percent);
     },
     lastPass,
+    /**
+     * Call as the player loops back, before it rewinds. Ends the pass; true
+     * when it was held for the stop sheet, so nothing should start playing.
+     */
+    loopWrapped: () => loopWrappedRef.current?.() ?? false,
     deviceKey,
     latencySec,
+    /** This input's delay was never measured, so every score may be shifted. */
+    needsTiming: inputStatus === "live" && settings.latencyMs[deviceKey()] === undefined,
   };
 }
 

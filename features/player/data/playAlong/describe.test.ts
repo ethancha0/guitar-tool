@@ -23,6 +23,9 @@ describe("describe", () => {
     expect(verdictDetail({ verdict: "miss", offsetMs: null, playedMidi: null, wantedMidi: 33 })).toBe(
       "Written A1",
     );
+    expect(
+      verdictDetail({ verdict: "miss", offsetMs: null, playedMidi: null, wantedMidi: 28, muted: true }),
+    ).toBe("Muted note");
   });
 
   it("labels only the marks that carry detail", () => {

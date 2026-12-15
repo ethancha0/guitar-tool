@@ -61,11 +61,22 @@ const BASELINE_HOPS = 12;
 /**
  * The old 60 ms refractory period made dense picked runs physically
  * undetectable. Keep a much shorter minimum interval to reject duplicate
- * peaks from one attack, then require a fresh transient for close re-triggers.
+ * peaks from one attack, then require a fresh transient for close re-triggers:
+ * a click sharper than anything in the string's last period. Loudness alone
+ * cannot tell, since the crests of one low ringing string (or of hum beating
+ * against it) rise and fall on their own.
  */
 const MIN_RETRIGGER_SEC = 0.03;
 const FAST_RETRIGGER_SEC = 0.12;
-const FAST_RETRIGGER_RATIO = 1.05;
+const FAST_RETRIGGER_RATIO = 1.5;
+/**
+ * The noise floor may only rise when nothing has been struck for a while, and
+ * never past `MAX_FLOOR`. Notes that ring into each other leave no silence, so
+ * a floor free to follow them climbs to the level of the playing itself and the
+ * gate (four times the floor) then shuts out every later pluck.
+ */
+const FLOOR_RISE_AFTER_SEC = 1.5;
+const MAX_FLOOR = 0.006;
 /** How long after an onset a pitch is waited for before the pluck is called unclear. */
 export const GIVE_UP_SEC = 0.35;
 
@@ -163,8 +174,17 @@ export class PluckDetector {
   private readonly envHist: number[] = [];
   private floor = 0;
   private lastOnset = -Infinity;
-  /** Raw peak from the previous hop, used to spot a new close attack. */
-  private previousHopPeak = 0;
+  /**
+   * Third-steepest sample-to-sample step in this hop: how sharp its attack is.
+   * A pluck is a burst of steep steps; a lone one is a dropout or a glitch.
+   */
+  private hopEdge = 0;
+  private edge1 = 0;
+  private edge2 = 0;
+  private lastSample = 0;
+  /** `hopEdge` of the hops before this one, one period's worth. */
+  private readonly recentEdges: number[] = [];
+  private readonly periodHops: number;
 
   // Pitch state
   private pending: { time: number; since: number; candidate: number | null; agree: number } | null =
@@ -184,6 +204,7 @@ export class PluckDetector {
     this.decRate = this.sr / this.decim;
     this.minFreq = opts.minFreq ?? 30;
     this.maxFreq = opts.maxFreq ?? 500;
+    this.periodHops = Math.ceil(this.sr / this.minFreq / HOP);
     this.gateAbs = opts.gate ?? 0.012;
     this.onOnset = opts.onOnset;
     this.onUnclear = opts.onUnclear;
@@ -203,7 +224,8 @@ export class PluckDetector {
     this.envHist.length = 0;
     this.floor = 0;
     this.lastOnset = -Infinity;
-    this.previousHopPeak = 0;
+    this.recentEdges.length = 0;
+    this.hopEdge = this.edge1 = this.edge2 = this.lastSample = 0;
     this.pending = null;
     this.current = null;
     this.changeCand = null;
@@ -222,6 +244,16 @@ export class PluckDetector {
       if (this.hopN === 0) this.hopStart = time + i / this.sr;
       this.hopSum += x;
       this.hopPeak = Math.max(this.hopPeak, Math.abs(x));
+      const step = Math.abs(x - this.lastSample);
+      if (step > this.edge1) {
+        this.hopEdge = this.edge2;
+        this.edge2 = this.edge1;
+        this.edge1 = step;
+      } else if (step > this.edge2) {
+        this.hopEdge = this.edge2;
+        this.edge2 = step;
+      } else if (step > this.hopEdge) this.hopEdge = step;
+      this.lastSample = x;
       this.hopN++;
 
       this.lp += this.lpAlpha * (x - this.lp);
@@ -235,6 +267,7 @@ export class PluckDetector {
       if (this.hopN === HOP) {
         this.onHop(out);
         this.hopSum = this.hopPeak = this.hopN = 0;
+        this.hopEdge = this.edge1 = this.edge2 = 0;
       }
     }
     return out;
@@ -262,8 +295,11 @@ export class PluckDetector {
     for (const p of this.peaks) env = Math.max(env, p);
     this.level = env;
 
-    // Adaptive noise floor: falls quickly, rises very slowly.
-    this.floor = env < this.floor ? this.floor * 0.8 + env * 0.2 : this.floor + (env - this.floor) * 0.002;
+    // Adaptive noise floor: falls quickly, rises very slowly and only at rest.
+    if (env < this.floor) this.floor = this.floor * 0.8 + env * 0.2;
+    else if (this.hopStart - this.lastOnset > FLOOR_RISE_AFTER_SEC) {
+      this.floor = Math.min(MAX_FLOOR, this.floor + (env - this.floor) * 0.002);
+    }
     const gate = Math.max(this.gateAbs, this.floor * 4);
 
     let baseline = Infinity;
@@ -277,26 +313,30 @@ export class PluckDetector {
     const hopTime = this.hopStart;
     const sinceOnset = hopTime - this.lastOnset;
     // A rapidly re-picked string often never returns to the old baseline, so
-    // `rms > baseline * ONSET_RATIO` alone misses it. Its new attack still
-    // creates a sharp raw-peak increase over the immediately previous hop.
+    // `rms > baseline * ONSET_RATIO` alone misses it. The click of its attack
+    // still stands out against the last period.
     const freshAttack = rms > baseline * ONSET_RATIO;
     const closeRetrigger =
       sinceOnset <= FAST_RETRIGGER_SEC &&
-      hopPeak > this.previousHopPeak * FAST_RETRIGGER_RATIO;
+      this.hopEdge > Math.max(0, ...this.recentEdges) * FAST_RETRIGGER_RATIO;
     if (
       rms > gate &&
-      hopPeak >= rms &&
-      (freshAttack || closeRetrigger) &&
+      ((freshAttack && hopPeak >= rms) || closeRetrigger) &&
       sinceOnset > MIN_RETRIGGER_SEC
     ) {
       this.lastOnset = hopTime;
+      // Measure the next attack against this note, not the quiet before it,
+      // which would let the same note's later crests count as attacks too.
+      this.envHist.length = 0;
+      this.envHist.push(env);
       // A new attack cut the previous one off before it was named.
       if (this.pending) this.onUnclear?.(this.pending.time);
       this.onOnset?.(hopTime);
       this.pending = { time: hopTime, since: this.decTotal, candidate: null, agree: 0 };
       this.changeCand = null;
     }
-    this.previousHopPeak = hopPeak;
+    this.recentEdges.push(this.hopEdge);
+    if (this.recentEdges.length > this.periodHops) this.recentEdges.shift();
 
     if (rms < gate * 0.6 && !this.pending) {
       this.current = null;

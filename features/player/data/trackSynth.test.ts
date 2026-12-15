@@ -128,3 +128,55 @@ describe("extractTrackTab note metadata (monster.gp fixture)", () => {
     expect(await readScoreTempo(new Uint8Array([1, 2, 3, 4]))).toBeNull();
   });
 });
+
+describe("extractTrackTab on small tabs", () => {
+  /** AlphaTex in, Guitar Pro bytes out, as if the song had been imported. */
+  async function gp(tex: string): Promise<Uint8Array> {
+    const alphaTab = await import("@coderline/alphatab");
+    const settings = new alphaTab.Settings();
+    const score = alphaTab.importer.ScoreLoader.loadAlphaTex(tex, settings);
+    return new alphaTab.exporter.Gp7Exporter().export(score, settings);
+  }
+  const BASS = "\\tempo 120 \\track \"Bass\" \\staff {tabs} \\tuning G2 D2 A1 E1 ";
+  const EIGHTHS = ":8 0.4 0.4 0.4 0.4 0.4 0.4 0.4 0.4";
+
+  it("plays straight eighths straight", async () => {
+    const { notes } = await extractTrackTab(await gp(`${BASS} ${EIGHTHS} |`), 0);
+    expect(notes).toHaveLength(8);
+    notes.forEach((n, i) => {
+      expect(n.scoreTime).toBeCloseTo(i * 0.25, 6);
+      expect(n.scoreDuration).toBeCloseTo(0.25, 6);
+    });
+  });
+
+  it("moves offbeats and lengths with the swing, not the written position", async () => {
+    const { notes } = await extractTrackTab(await gp(`${BASS} \\tf triplet8th ${EIGHTHS} |`), 0);
+    expect(notes).toHaveLength(8);
+    notes.forEach((n, i) => {
+      const beat = Math.floor(i / 2) * 0.5;
+      // Long-short: two thirds of the beat, then one third.
+      expect(n.scoreTime).toBeCloseTo(i % 2 ? beat + 1 / 3 : beat, 3);
+      expect(n.scoreDuration).toBeCloseTo(i % 2 ? 1 / 6 : 1 / 3, 3);
+      expect(n.meta.beatInBar).toBeCloseTo(i * 0.5, 6);
+    });
+  });
+
+  it("swings each time through a repeat, and only the bars marked", async () => {
+    const { notes } = await extractTrackTab(
+      await gp(`${BASS} \\ro \\rc 2 \\tf triplet8th ${EIGHTHS} | \\tf none ${EIGHTHS} |`),
+      0,
+    );
+    const offbeats = notes.filter((n) => n.meta.beatInBar === 0.5);
+    const inBar = offbeats.map((n) => n.scoreTime % 2);
+    const swungBars = offbeats.map((n) => n.pos!.bar === 0);
+    expect(swungBars).toContain(true);
+    expect(swungBars).toContain(false);
+    inBar.forEach((t, i) => expect(t).toBeCloseTo(swungBars[i] ? 1 / 3 : 0.25, 3));
+  });
+
+  it("keeps muted x notes, flagged", async () => {
+    const { notes } = await extractTrackTab(await gp(`${BASS} :4 3.4 x.4 3.4 x.4 |`), 0);
+    expect(notes.map((n) => n.dead ?? false)).toEqual([false, true, false, true]);
+    expect(notes.map((n) => n.scoreTime)).toEqual([0, 0.5, 1, 1.5]);
+  });
+});

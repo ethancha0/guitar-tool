@@ -125,6 +125,18 @@ describe("PluckDetector", () => {
     expect(events).toHaveLength(4);
   });
 
+  it.each([0.5, 0.25])("keeps hearing notes that ring into each other, %s s apart", (gap) => {
+    // 30 ms of damping between notes: no real silence for a whole phrase.
+    const plucks = Array.from({ length: 30 }, (_, i) => ({
+      at: 0.5 + i * gap,
+      midi: 28,
+      len: gap - 0.03,
+    }));
+    const events = run(render(plucks, 1 + 30 * gap));
+    expect(events).toHaveLength(plucks.length);
+    events.forEach((e, i) => expect(Math.abs(e.time - plucks[i].at)).toBeLessThan(0.02));
+  });
+
   it("is not fooled by a strong second harmonic", () => {
     const events = run(render([{ at: 0.2, midi: 28, harmonics: [0.35, 1, 0.6, 0.3] }], 1));
     expect(events).toHaveLength(1);
