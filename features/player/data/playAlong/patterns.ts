@@ -6,6 +6,7 @@
  */
 
 import { pitchClassName } from "./describe";
+import type { NoteMeta } from "../trackSynth";
 import { isHit, type NoteResult } from "./playAlongSession";
 
 export type PatternKind =
@@ -43,9 +44,7 @@ export interface PatternNote {
   /** Tab string, 1 = lowest-pitched. */
   string?: number;
   fret?: number;
-  /** Onset within the bar, quarter notes. */
-  beatInBar?: number;
-  timeSig?: [number, number];
+  meta: Pick<NoteMeta, "beatInBar" | "timeSig">;
 }
 
 export interface PatternContext {
@@ -120,11 +119,8 @@ export function findPatterns(
   add(
     "offbeat_timing",
     "Offbeat notes",
-    (j) =>
-      j.note.beatInBar !== undefined &&
-      j.note.timeSig !== undefined &&
-      isOffbeat(j.note.beatInBar, j.note.timeSig),
-    (j) => `bar ${j.note.bar}, beat ${formatBeat(j.note)}`,
+    (j) => isOffbeat(j.note.meta.beatInBar, j.note.meta.timeSig),
+    (j) => `bar ${j.note.bar}, beat ${beatNumber(j.note.meta)}`,
   );
 
   add(
@@ -176,7 +172,7 @@ export function findPatterns(
     "fast_notes",
     `Fast notes (under ${Math.round(FAST_GAP_SEC * 1000)} ms apart)`,
     (j) => j.gapSec !== null && j.gapSec < FAST_GAP_SEC,
-    (j) => `bar ${j.note.bar}, beat ${formatBeat(j.note)}`,
+    (j) => `bar ${j.note.bar}, beat ${beatNumber(j.note.meta)}`,
   );
 
   return candidates
@@ -297,10 +293,7 @@ function isNumber(x: number | undefined): x is number {
   return x !== undefined;
 }
 
-/** Beat number in the bar's own beat unit, 1-based: "2.5". */
-function formatBeat(n: PatternNote): string {
-  if (n.beatInBar === undefined) return "?";
-  const unit = n.timeSig ? beatUnitQuarters(n.timeSig) : 1;
-  const beat = n.beatInBar / unit + 1;
-  return String(Math.round(beat * 100) / 100);
+/** Beat number in the bar's own beat unit, 1-based, to 2 places: 2.5. */
+export function beatNumber(meta: Pick<NoteMeta, "beatInBar" | "timeSig">): number {
+  return Math.round((meta.beatInBar / beatUnitQuarters(meta.timeSig) + 1) * 100) / 100;
 }

@@ -7,8 +7,8 @@ import {
   useInputMeter,
   type InputStatus,
   type LastResult,
-  type PassNote,
 } from "@/features/player/data/playAlong/usePlayAlong";
+import type { Attempt } from "@/features/player/data/playAlong/coach";
 import { cn } from "@/lib/cn";
 
 const BARS = 12;
@@ -38,7 +38,7 @@ export function PlayAlongStrip({
   status,
   lastResult,
   stats,
-  passNote,
+  lastPass,
   wrongTrack,
   onOpenSetup,
   onShowBass,
@@ -47,7 +47,8 @@ export function PlayAlongStrip({
   status: InputStatus;
   lastResult: LastResult | null;
   stats: { streak: number; accuracy: number; judged: number; steady: number };
-  passNote: PassNote | null;
+  /** The latest loop pass, if any. */
+  lastPass: Attempt | null;
   /** The shown part is not the bass: offer to switch. */
   wrongTrack: boolean;
   onOpenSetup: () => void;
@@ -121,10 +122,10 @@ export function PlayAlongStrip({
             This part is not the bass. Show the bass
           </button>
         )}
-        {passNote && !wrongTrack && (
+        {lastPass && !wrongTrack && (
           <span className="truncate text-ink-muted">
-            Last pass {Math.round(passNote.accuracy * 100)}%
-            {passNote.rampedTo ? `, back up to ${passNote.rampedTo}%` : ""}
+            Last pass {Math.round(lastPass.summary.accuracy * 100)}%
+            {lastPass.rampedTo ? `, back up to ${lastPass.rampedTo}%` : ""}
           </span>
         )}
       </div>

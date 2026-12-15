@@ -28,11 +28,13 @@ function makeNotes(): ScoredNote[] {
       bar: Math.floor(i / 8) + 1,
       string: 2,
       fret: i % 3,
-      beatInBar: (i % 8) * 0.5,
-      durationBeats: 0.5,
-      timeSig: [4, 4],
-      occurrence: i >= 48 ? 2 : 1,
-      bpm: 120,
+      meta: {
+        beatInBar: (i % 8) * 0.5,
+        durationBeats: 0.5,
+        timeSig: [4, 4],
+        occurrence: i >= 48 ? 2 : 1,
+        bpm: 120,
+      },
     };
   });
 }

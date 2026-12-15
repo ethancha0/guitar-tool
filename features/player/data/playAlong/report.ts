@@ -9,7 +9,7 @@
 
 import type { Attempt, AttemptContext, CoachFocus, Drill, QuickTip } from "./coach";
 import { midiName, pitchClassName } from "./describe";
-import { beatUnitQuarters, stringName, type Pattern, type PatternKind } from "./patterns";
+import { beatNumber, beatUnitQuarters, stringName, type Pattern, type PatternKind } from "./patterns";
 import { TIMING_WINDOW_CONFIG, isHit, type TimingWindow } from "./playAlongSession";
 import { isEmptyProfile, type PlayerProfile, type PlayStyle, type PlayerLevel } from "./playAlongSettings";
 import type { ScoredNote } from "./usePlayAlong";
@@ -166,7 +166,7 @@ export function buildAttemptReport(attempt: Attempt, ctx: ReportContext): Attemp
   // plays there, which can differ from what the tab says.
   const first = played[0]?.n;
   const last = played[played.length - 1]?.n;
-  const writtenBpm = Math.round(first?.bpm ?? 120);
+  const writtenBpm = Math.round(first?.meta.bpm ?? 120);
   let recordingBpm = writtenBpm;
   if (first && last) {
     const scoreSpan = last.scoreTime - first.scoreTime;
@@ -174,7 +174,7 @@ export function buildAttemptReport(attempt: Attempt, ctx: ReportContext): Attemp
     if (scoreSpan > 0.5 && audioSpan > 0.5) recordingBpm = Math.round((writtenBpm * scoreSpan) / audioSpan);
   }
   const effectiveBpm = Math.max(1, Math.round((recordingBpm * attempt.playbackSpeedPercent) / 100));
-  const unit = beatUnitQuarters(first?.timeSig ?? [4, 4]);
+  const unit = beatUnitQuarters(first?.meta.timeSig ?? [4, 4]);
   const beatMs = Math.round((60000 / effectiveBpm) * unit);
 
   const suspect = ctx.sync?.suspectRegions ?? [];
@@ -191,22 +191,19 @@ export function buildAttemptReport(attempt: Attempt, ctx: ReportContext): Attemp
     .sort((a, b) => troubleRank(b.r.verdict, b.r.offsetMs) - troubleRank(a.r.verdict, a.r.offsetMs))
     .slice(0, REPORT_LIMITS.troubleNotes)
     .sort((a, b) => a.n.scoreTime - b.n.scoreTime)
-    .map(({ r, n }): Cell[] => {
-      const sig = n.timeSig ?? [4, 4];
-      return [
-        n.bar ?? null,
-        n.occurrence ?? 1,
-        n.beatInBar === undefined ? null : round2(n.beatInBar / beatUnitQuarters(sig) + 1),
-        n.string === undefined ? null : stringName(n.string, ctx.track.tuning),
-        n.fret ?? null,
-        midiName(n.midi),
-        n.durationBeats === undefined ? null : round2(n.durationBeats),
-        isHit(r.verdict) && r.playedMidi === null,
-        r.verdict,
-        r.offsetMs === null ? null : Math.round(r.offsetMs),
-        ctx.checkNotes && r.playedMidi !== null ? midiName(r.playedMidi) : null,
-      ];
-    });
+    .map(({ r, n }): Cell[] => [
+      n.bar ?? null,
+      n.meta.occurrence,
+      beatNumber(n.meta),
+      n.string === undefined ? null : stringName(n.string, ctx.track.tuning),
+      n.fret ?? null,
+      midiName(n.midi),
+      round2(n.meta.durationBeats),
+      isHit(r.verdict) && r.playedMidi === null,
+      r.verdict,
+      r.offsetMs === null ? null : Math.round(r.offsetMs),
+      ctx.checkNotes && r.playedMidi !== null ? midiName(r.playedMidi) : null,
+    ]);
 
   const recent = ctx.recent.slice(-REPORT_LIMITS.recentAttempts).map((a): Cell[] => [
     a.context,

@@ -89,29 +89,29 @@ describe("extractTrackTab note metadata (monster.gp fixture)", () => {
     const tab = await extractTrackTab(bytes(), 2); // the bass part
     expect(tab.stringCount).toBe(4);
     const first = tab.notes[0];
-    expect(first.beatInBar).toBe(0);
-    expect(first.durationBeats).toBe(0.5);
-    expect(first.timeSig).toEqual([4, 4]);
+    expect(first.meta.beatInBar).toBe(0);
+    expect(first.meta.durationBeats).toBe(0.5);
+    expect(first.meta.timeSig).toEqual([4, 4]);
     for (const n of tab.notes) {
-      expect(n.beatInBar).toBeGreaterThanOrEqual(0);
-      expect(n.beatInBar).toBeLessThan(4);
-      expect(n.durationBeats).toBeGreaterThan(0);
+      expect(n.meta.beatInBar).toBeGreaterThanOrEqual(0);
+      expect(n.meta.beatInBar).toBeLessThan(4);
+      expect(n.meta.durationBeats).toBeGreaterThan(0);
     }
   });
 
   it("counts repeats, tags the tempo and names the track", async () => {
     const tab = await extractTrackTab(bytes(), 2);
     expect(tab.barCount).toBeGreaterThan(0);
-    expect(tab.timeSignatures?.[0]).toEqual({ fromBar: 1, sig: "4/4" });
+    expect(tab.timeSignatures[0]).toEqual({ fromBar: 1, sig: "4/4" });
     expect(typeof tab.trackName).toBe("string");
     for (const n of tab.notes) {
-      expect(n.occurrence).toBeGreaterThanOrEqual(1);
-      expect(n.bpm).toBe(170);
+      expect(n.meta.occurrence).toBeGreaterThanOrEqual(1);
+      expect(n.meta.bpm).toBe(170);
     }
     // Each (bar, occurrence) pair is played once, in order.
     const firstSeen = new Map<string, number>();
     for (const n of tab.notes) {
-      const k = `${n.pos!.bar}:${n.occurrence}`;
+      const k = `${n.pos!.bar}:${n.meta.occurrence}`;
       if (!firstSeen.has(k)) firstSeen.set(k, n.scoreTime);
     }
     for (const [k, t] of firstSeen) {

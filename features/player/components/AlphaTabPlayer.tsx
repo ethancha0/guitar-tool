@@ -1493,7 +1493,6 @@ export function AlphaTabPlayer({
         pa.setPracticeSpeed(action.speedPercent);
         break;
       case "loop_bars":
-        pa.dismissEnd();
         applyLoopRange({ startBar: action.fromBar, endBar: action.toBar });
         setLooping(true);
         if (apiRef.current) apiRef.current.isLooping = true;
@@ -1505,7 +1504,6 @@ export function AlphaTabPlayer({
         pa.adjustTimingBy(action.offsetMs);
         break;
       case "retry":
-        pa.dismissEnd();
         stop();
         break;
     }
@@ -1794,7 +1792,7 @@ export function AlphaTabPlayer({
                 status={pa.inputStatus}
                 lastResult={pa.lastResult}
                 stats={pa.stats}
-                passNote={pa.passNote}
+                lastPass={pa.lastPass}
                 wrongTrack={pa.bassTrack !== null && pa.bassTrack !== selectedTrack}
                 onOpenSetup={() => setSetupOpen(true)}
                 onShowBass={() => pa.bassTrack !== null && selectTrack(pa.bassTrack)}

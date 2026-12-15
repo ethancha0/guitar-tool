@@ -22,7 +22,7 @@ import { pickBassTrackIndex } from "@/features/practice/data/buildChart";
 import { AudioClock } from "@/features/player/data/audioClock";
 import { getAudioContext } from "@/features/player/data/audioEngine";
 import type { SyncMap } from "@/features/player/data/syncMap";
-import { extractTrackTab } from "@/features/player/data/trackSynth";
+import { extractTrackTab, type NoteMeta } from "@/features/player/data/trackSynth";
 import {
   BassInput,
   describeInputError,
@@ -84,13 +84,6 @@ export interface LastResult {
   wantedMidi: number;
 }
 
-export interface PassNote {
-  accuracy: number;
-  judged: number;
-  /** Speed we raised to after a clean pass, percent. */
-  rampedTo: number | null;
-}
-
 interface Args {
   enabled: boolean;
   /** Build the notes before turning on, e.g. while the setup dialog is open. */
@@ -118,14 +111,7 @@ export interface ScoredNote extends ScoreNote {
   /** Tab string, 1 = lowest-pitched. */
   string?: number;
   fret?: number;
-  /** Onset within the bar, quarter notes. */
-  beatInBar?: number;
-  durationBeats?: number;
-  timeSig?: [number, number];
-  /** Which time through this bar, counting repeats. */
-  occurrence?: number;
-  /** Written tempo at the note, quarter-note BPM. */
-  bpm?: number;
+  meta: NoteMeta;
 }
 
 /** What the coach needs to know about the part being played. */
@@ -158,9 +144,9 @@ export function usePlayAlong(a: Args) {
   const [marks, setMarks] = useState<ReadonlyMap<string, NoteResult>>(new Map());
   const [lastResult, setLastResult] = useState<LastResult | null>(null);
   const [stats, setStats] = useState({ streak: 0, accuracy: 0, judged: 0, steady: 1 });
-  const [stop, setStop] = useState<StopInfo | null>(null);
-  const [endSummary, setEndSummary] = useState<Summary | null>(null);
-  const [passNote, setPassNote] = useState<PassNote | null>(null);
+  const [stop, setStopState] = useState<StopInfo | null>(null);
+  /** The latest loop pass, for the strip's "Last pass" line. */
+  const [lastPass, setLastPass] = useState<Attempt | null>(null);
   /** The latest finished stretch of playing, for the coach. */
   const [attempt, setAttempt] = useState<Attempt | null>(null);
 
@@ -178,8 +164,12 @@ export function usePlayAlong(a: Args) {
   const tripLockRef = useRef(false);
   /** A stop that tripped inside a loop: shown at the wrap, with its attempt. */
   const pendingStopRef = useRef<{ info: StopInfo; attempt: Attempt } | null>(null);
-  /** Mirrors `stop`, for the audio callbacks. */
+  /** Mirrors `stop`, for the audio callbacks. Written only by `setStop`. */
   const stopRef = useRef<StopInfo | null>(null);
+  const setStop = useCallback((info: StopInfo | null) => {
+    stopRef.current = info;
+    setStopState(info);
+  }, []);
   const attemptIdRef = useRef(0);
   const targetPercentRef = useRef(Math.round(a.speed * 100));
   const selfSpeedRef = useRef<number | null>(null);
@@ -306,18 +296,14 @@ export function usePlayAlong(a: Args) {
             key: noteKey(n.pos.bar, n.pos.voice, n.pos.beat, n.string ?? 0),
             string: n.string,
             fret: n.fret,
-            beatInBar: n.beatInBar,
-            durationBeats: n.durationBeats,
-            timeSig: n.timeSig,
-            occurrence: n.occurrence,
-            bpm: n.bpm,
+            meta: n.meta,
           });
         });
         setNotes(out);
         setTrackInfo({
-          name: tab.trackName ?? null,
-          barCount: tab.barCount ?? 0,
-          timeSignatures: tab.timeSignatures ?? [],
+          name: tab.trackName,
+          barCount: tab.barCount,
+          timeSignatures: tab.timeSignatures,
         });
       })
       .catch((err) => {
@@ -430,10 +416,9 @@ export function usePlayAlong(a: Args) {
   const showStop = useCallback(
     (info: StopInfo) => {
       args.current.pausePlayback();
-      stopRef.current = info;
       setStop(info);
     },
-    [],
+    [setStop],
   );
 
   /** Snapshot the session as one attempt, before anything resets it. */
@@ -546,11 +531,9 @@ export function usePlayAlong(a: Args) {
         monitorRef.current.reset();
         tripLockRef.current = false;
         pendingStopRef.current = null;
-        stopRef.current = null;
         setStop(null);
       }
       if (!started) begin();
-      setEndSummary(null);
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(tick);
     };
@@ -559,7 +542,6 @@ export function usePlayAlong(a: Args) {
 
     const passEnded = (summary: Summary) => {
       const percent = Math.round(args.current.speed * 100);
-      const passAttempt = makeAttempt("loop_pass", { percent });
       let rampedTo: number | null = null;
       // A clean pass earns a step back toward the speed you started from.
       if (isCleanPass(summary) && percent < targetPercentRef.current) {
@@ -568,8 +550,11 @@ export function usePlayAlong(a: Args) {
         args.current.setSpeedPercent(rampedTo);
         stopsRef.current = 0;
       }
-      setPassNote({ accuracy: summary.accuracy, judged: summary.judged, rampedTo });
-      if (passAttempt) setAttempt({ ...passAttempt, rampedTo });
+      const pass = makeAttempt("loop_pass", { percent, rampedTo });
+      if (pass) {
+        setLastPass(pass);
+        setAttempt(pass);
+      }
     };
 
     const onSeeked = () => {
@@ -599,9 +584,7 @@ export function usePlayAlong(a: Args) {
 
     const onEnded = () => {
       applyChanges(session.finish());
-      const summary = session.summary();
-      if (summary.judged > 0) {
-        setEndSummary(summary);
+      if (session.summary().judged > 0) {
         const att = makeAttempt("song_end");
         if (att) setAttempt(att);
       }
@@ -673,17 +656,10 @@ export function usePlayAlong(a: Args) {
     if (a.enabled) return;
     setMarks(new Map());
     setStop(null);
-    stopRef.current = null;
-    setEndSummary(null);
-    setPassNote(null);
+    setLastPass(null);
     setAttempt(null);
     stopsRef.current = 0;
-  }, [a.enabled]);
-
-  // Every action that clears the stop goes through `setStop`; keep the mirror in step.
-  useEffect(() => {
-    stopRef.current = stop;
-  }, [stop]);
+  }, [a.enabled, setStop]);
 
   /** Move this device's saved input delay by `offsetMs` (positive = notes were late). */
   const shiftLatency = useCallback(
@@ -713,7 +689,7 @@ export function usePlayAlong(a: Args) {
       if (opts.bar) args.current.seekToBar(opts.bar);
       args.current.resumePlayback();
     },
-    [],
+    [setStop],
   );
 
   const stopActions = {
@@ -766,8 +742,6 @@ export function usePlayAlong(a: Args) {
     stats,
     stop,
     stopActions,
-    endSummary,
-    dismissEnd: () => setEndSummary(null),
     attempt,
     /** Coach "Adjust timing": shift the input delay without touching playback. */
     adjustTimingBy: shiftLatency,
@@ -779,7 +753,7 @@ export function usePlayAlong(a: Args) {
       selfSpeedRef.current = percent / 100;
       args.current.setSpeedPercent(percent);
     },
-    passNote,
+    lastPass,
     deviceKey,
     latencySec,
   };

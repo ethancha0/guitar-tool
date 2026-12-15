@@ -39,28 +39,34 @@ export interface SynthNote {
    * one position.
    */
   pos?: { bar: number; voice: number; beat: number };
+  /** Where the note sits in the written bar, for the practice coach. */
+  meta: NoteMeta;
+}
+
+/** A note's place in the written music, read from the tab during extraction. */
+export interface NoteMeta {
   /** Onset within its bar, in quarter notes from the bar start. */
-  beatInBar?: number;
+  beatInBar: number;
   /** Written length, in quarter notes. */
-  durationBeats?: number;
+  durationBeats: number;
   /** The bar's time signature, e.g. [6, 8]. */
-  timeSig?: [number, number];
+  timeSig: [number, number];
   /** Which time through this bar, counting repeats: 1 the first time. */
-  occurrence?: number;
+  occurrence: number;
   /** The written tempo where the note starts, quarter-note BPM. */
-  bpm?: number;
+  bpm: number;
 }
 
 export interface TrackTab {
   notes: SynthNote[];
   /** Number of strings in the track's tuning (6 guitar, 4 bass, …). */
   stringCount: number;
-  /** The track's name in the file, e.g. "Bass". */
-  trackName?: string;
+  /** The track's name in the file, e.g. "Bass"; null when it has none. */
+  trackName: string | null;
   /** Bars in the score (not counting repeats). */
-  barCount?: number;
+  barCount: number;
   /** Each time-signature change, by 1-based bar number. */
-  timeSignatures?: Array<{ fromBar: number; sig: string }>;
+  timeSignatures: Array<{ fromBar: number; sig: string }>;
 }
 
 // --- extraction --------------------------------------------------------------
@@ -162,7 +168,9 @@ export async function extractTrackTab(
   gen.generate();
 
   const track = score.tracks[trackIndex];
-  if (!track) return { notes: [], stringCount: 6 };
+  if (!track) {
+    return { notes: [], stringCount: 6, trackName: null, barCount: 0, timeSignatures: [] };
+  }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const lookupBars: any[] = (gen.tickLookup as any).masterBars;
@@ -206,14 +214,16 @@ export async function extractTrackTab(
                 voice: voice.index,
                 beat: beat.index,
               },
-              beatInBar: beat.playbackStart / midi.division,
-              durationBeats: beat.playbackDuration / midi.division,
-              timeSig: [
-                lookupBar.masterBar?.timeSignatureNumerator ?? 4,
-                lookupBar.masterBar?.timeSignatureDenominator ?? 4,
-              ],
-              occurrence,
-              bpm: Math.round(tempoAtTick(segments, startTick, midi.division)),
+              meta: {
+                beatInBar: beat.playbackStart / midi.division,
+                durationBeats: beat.playbackDuration / midi.division,
+                timeSig: [
+                  lookupBar.masterBar?.timeSignatureNumerator ?? 4,
+                  lookupBar.masterBar?.timeSignatureDenominator ?? 4,
+                ],
+                occurrence,
+                bpm: Math.round(tempoAtTick(segments, startTick, midi.division)),
+              },
               // Guitar Pro dynamics run ppp(0)..fff(7).
               velocity: clamp(
                 0.35 + (typeof beat.dynamics === "number" ? beat.dynamics : 5) * 0.08,
@@ -240,7 +250,7 @@ export async function extractTrackTab(
   return {
     notes,
     stringCount,
-    trackName: track.name || undefined,
+    trackName: track.name || null,
     barCount: score.masterBars.length,
     timeSignatures,
   };

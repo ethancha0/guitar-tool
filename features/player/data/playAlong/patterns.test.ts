@@ -9,6 +9,7 @@ import {
 import type { NoteResult, Verdict } from "./playAlongSession";
 
 const BASS = [28, 33, 38, 43]; // E1 A1 D2 G2
+const ON_THE_BEAT: PatternNote["meta"] = { beatInBar: 0, timeSig: [4, 4] };
 
 /** Eighth notes at 120 BPM in 4/4: 0.25 s apart, 8 per bar. */
 function eighths(
@@ -21,8 +22,7 @@ function eighths(
     audioTime: i * 0.25,
     string: 1,
     fret: 3,
-    beatInBar: (i % 8) * 0.5,
-    timeSig: [4, 4] as [number, number],
+    meta: { beatInBar: (i % 8) * 0.5, timeSig: [4, 4] as [number, number] },
     ...over(i),
   }));
 }
@@ -120,7 +120,7 @@ describe("findPatterns", () => {
     let t = 0;
     for (let i = 0; i < 40; i++) {
       const fast = i >= 10 && i < 30;
-      notes.push({ id: i, bar: fast ? 2 : 1, audioTime: t, string: 1, fret: 3 });
+      notes.push({ id: i, bar: fast ? 2 : 1, audioTime: t, string: 1, fret: 3, meta: ON_THE_BEAT });
       t += fast ? 0.125 : 0.25;
     }
     const res = results(notes, (i) => (i >= 11 && i < 30 && i % 2 ? "miss" : "perfect"));
@@ -153,7 +153,7 @@ describe("findPatterns", () => {
   });
 
   it("needs at least 3 notes in the group and in the rest", () => {
-    const notes = eighths(6, (i) => ({ fret: i === 5 ? 9 : 3, beatInBar: i % 4 }));
+    const notes = eighths(6, (i) => ({ fret: i === 5 ? 9 : 3, meta: { beatInBar: i % 4, timeSig: [4, 4] } }));
     const res = results(notes, (i) => (i === 5 ? "miss" : "perfect"));
     expect(findPatterns(notes, res, ctx)).toEqual([]);
   });
