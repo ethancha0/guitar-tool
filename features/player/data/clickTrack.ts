@@ -55,19 +55,23 @@ export function scheduleClicks(
   };
 }
 
-/** One metronome tick at `when` (context time). Accents are higher and louder. */
+/**
+ * One metronome tick at `when` (context time). Accents are higher and louder;
+ * an "offbeat" tick (the "and" between beats) is lower and softer still.
+ */
 export function scheduleClick(
   ctx: BaseAudioContext,
   when: number,
-  accent: boolean,
+  accent: boolean | "offbeat",
   destination: AudioNode,
 ): OscillatorNode {
+  const offbeat = accent === "offbeat";
   const osc = ctx.createOscillator();
   osc.type = "square";
-  osc.frequency.value = accent ? 1600 : 1000;
+  osc.frequency.value = offbeat ? 760 : accent ? 1600 : 1000;
   const env = ctx.createGain();
   env.gain.setValueAtTime(0, when);
-  env.gain.linearRampToValueAtTime(accent ? 1 : 0.6, when + 0.001);
+  env.gain.linearRampToValueAtTime(offbeat ? 0.3 : accent ? 1 : 0.6, when + 0.001);
   env.gain.exponentialRampToValueAtTime(0.0001, when + 0.045);
   osc.connect(env).connect(destination);
   osc.start(when);

@@ -34,6 +34,9 @@ import {
   setScoreAppearance,
   getCountIn,
   setCountIn,
+  getMetronome,
+  setMetronome,
+  type StoredMetronome,
   AUDIO_SYNC_KEY,
   AUDIO_SYNC_EVENT,
   getAudioSync,
@@ -95,6 +98,11 @@ import {
   useAudioContextState,
 } from "@/features/player/data/audioEngine";
 import { playCountIn } from "@/features/player/data/clickTrack";
+import {
+  buildClickGrid,
+  heardBpm as heardBpmAt,
+  SongMetronome,
+} from "@/features/player/data/metronome";
 import { Mixer, type MixerTrack } from "./Mixer";
 import { PlayAlongOverlay } from "./playAlong/PlayAlongOverlay";
 import { PlayAlongSetupDialog } from "./playAlong/PlayAlongSetupDialog";
@@ -310,6 +318,13 @@ export function AlphaTabPlayer({
   const [countInLeft, setCountInLeft] = useState(0);
   const cancelCountInRef = useRef<(() => void) | null>(null);
   const countInTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  // The click during the song (see `metronome.ts`).
+  const [metronome, setMetronomeState] = useState<StoredMetronome>({
+    on: false,
+    volume: 0.7,
+    eighths: false,
+  });
+  const metronomeRef = useRef<SongMetronome | null>(null);
   const playerFinishedRef = useRef<() => void>(() => {});
   // Set only where `audio.volume` is ignored (iOS): the recording's level then
   // comes from this gain node instead. See the level effect below.
@@ -956,6 +971,7 @@ export function AlphaTabPlayer({
   // localStorage is read after mount so the server and client first renders agree.
   useEffect(() => {
     setCountInEnabled(getCountIn());
+    setMetronomeState(getMetronome());
   }, []);
 
   // --- synthesized reference tone -------------------------------------------
@@ -1016,11 +1032,41 @@ export function AlphaTabPlayer({
       w.__trackSynth = synth;
       w.__TrackSynth = TrackSynth;
     }
+    const click = new SongMetronome(ctx);
+    metronomeRef.current = click;
     return () => {
       synth.dispose();
       synthRef.current = null;
+      click.dispose();
+      metronomeRef.current = null;
     };
   }, []);
+
+  // The metronome follows the recording through the same mapping as the cursor.
+  useEffect(() => {
+    if (!barTimeline) return;
+    metronomeRef.current?.setClicks(
+      buildClickGrid(
+        barTimeline.beatSec ?? [],
+        barTimeline.bars.map((b) => b.startSec),
+        { eighths: metronome.eighths },
+      ),
+    );
+  }, [barTimeline, metronome.eighths]);
+  useEffect(() => {
+    metronomeRef.current?.setSyncMap(syncMap);
+  }, [syncMap]);
+  useEffect(() => {
+    const click = metronomeRef.current;
+    click?.setVolume(metronome.volume);
+    click?.setEnabled(metronome.on);
+  }, [metronome.on, metronome.volume]);
+  useEffect(() => {
+    const audio = backingAudioRef.current;
+    const click = metronomeRef.current;
+    if (!audio || !click || !hasBacking) return;
+    return click.attach(audio);
+  }, [hasBacking]);
 
   // Notes follow whichever track is on screen.
   useEffect(() => {
@@ -1417,6 +1463,12 @@ export function AlphaTabPlayer({
     if (apiRef.current) apiRef.current.isLooping = true;
   }, [initialLoopRange, barTicks, songId, applyLoopRange]);
 
+  function changeMetronome(next: StoredMetronome) {
+    unlockAudio();
+    setMetronomeState(next);
+    setMetronome(next);
+  }
+
   function toggleCountIn() {
     const next = !countInEnabled;
     setCountInEnabled(next);
@@ -1450,6 +1502,17 @@ export function AlphaTabPlayer({
     // The score model is stable once rendered; the track picks the tuning.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTrack, tuning]);
+  const loopEndScoreSec = barTimeline
+    ? barRangeEndSec(barTimeline.bars, barTimeline.endSec, loopRange)
+    : null;
+  // No clicks past the end of a loop: the rewind comes a moment after it.
+  useEffect(() => {
+    metronomeRef.current?.setStopAt(
+      looping && loopEndScoreSec !== null && syncMap
+        ? syncMap.scoreTimeToAudioTime(loopEndScoreSec)
+        : null,
+    );
+  }, [looping, loopEndScoreSec, syncMap]);
   const pa = usePlayAlong({
     enabled: playAlongOn,
     prepare: setupOpen,
@@ -1461,9 +1524,7 @@ export function AlphaTabPlayer({
     hasBacking,
     speed,
     looping,
-    loopEndSec: barTimeline
-      ? barRangeEndSec(barTimeline.bars, barTimeline.endSec, loopRange)
-      : null,
+    loopEndSec: loopEndScoreSec,
     pausePlayback: () => apiRef.current?.pause(),
     resumePlayback: () => apiRef.current?.play(),
     setSpeedPercent: (p) => changeSpeed(percentToSpeed(p)),
@@ -2111,6 +2172,18 @@ export function AlphaTabPlayer({
             countIn={countInEnabled}
             onCountInToggle={toggleCountIn}
             countInDisabled={controlsDisabled}
+            metronome={metronome}
+            onMetronome={changeMetronome}
+            heardBpm={
+              barTimeline?.beatSec?.length
+                ? heardBpmAt(
+                    barTimeline.beatSec,
+                    positionMs / 1000,
+                    (t) => (syncMap ? syncMap.scoreTimeToAudioTime(t) : t),
+                    speed,
+                  )
+                : null
+            }
             offsetMs={offsetMs}
             onOffsetChange={handleOffsetChange}
             onOffsetReset={handleOffsetReset}
