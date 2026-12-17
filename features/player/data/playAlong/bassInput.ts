@@ -91,6 +91,7 @@ export class BassInput {
   private readonly pluckListeners = new Set<(e: PluckEvent) => void>();
   private readonly onsetListeners = new Set<(time: number) => void>();
   private readonly unclearListeners = new Set<(time: number) => void>();
+  private readonly sampleListeners = new Set<(samples: Float32Array, time: number) => void>();
   private ctx: AudioContext | null = null;
   /** Browser's own estimate of input latency, seconds. */
   private inputLatencySec = 0;
@@ -139,6 +140,15 @@ export class BassInput {
   onUnclear(fn: (time: number) => void): () => void {
     this.unclearListeners.add(fn);
     return () => this.unclearListeners.delete(fn);
+  }
+
+  /**
+   * The raw mono input, block by block. `time` is the context time of the first
+   * sample. Copy what you keep.
+   */
+  onSamples(fn: (samples: Float32Array, time: number) => void): () => void {
+    this.sampleListeners.add(fn);
+    return () => this.sampleListeners.delete(fn);
   }
 
   async start(opts: StartOptions): Promise<void> {
@@ -202,6 +212,7 @@ export class BassInput {
     });
     this.setChannel(opts.channel);
     this.node.port.onmessage = (e: MessageEvent<{ time: number; samples: Float32Array }>) => {
+      for (const fn of this.sampleListeners) fn(e.data.samples, e.data.time);
       const events = this.detector?.process(e.data.samples, e.data.time) ?? [];
       for (const ev of events) for (const fn of this.pluckListeners) fn(ev);
     };

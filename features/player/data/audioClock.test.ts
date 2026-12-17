@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { mediaTimeAtCtx, projectMediaTime } from "./audioClock";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AudioClock, mediaTimeAtCtx, projectMediaTime } from "./audioClock";
 
 describe("projectMediaTime", () => {
   it("advances media time by elapsed context time at rate 1", () => {
@@ -45,5 +45,99 @@ describe("mediaTimeAtCtx", () => {
 
   it("holds still while paused", () => {
     expect(mediaTimeAtCtx({ ...anchor, running: false }, 150)).toBe(10);
+  });
+});
+
+describe("AudioClock settling", () => {
+  /** An element whose sound starts `lag` seconds after it says it is playing. */
+  class FakeAudio extends EventTarget {
+    paused = true;
+    playbackRate = 1;
+    from = 0;
+    movesAt = 0;
+    constructor(
+      readonly ctx: { currentTime: number },
+      public lag: number,
+    ) {
+      super();
+    }
+    get currentTime() {
+      return this.from + Math.max(0, this.ctx.currentTime - this.movesAt) * this.playbackRate;
+    }
+    start(at: number) {
+      this.from = at;
+      this.paused = false;
+      this.movesAt = this.ctx.currentTime + this.lag;
+      this.dispatchEvent(new Event("playing"));
+    }
+  }
+  const ctx = { currentTime: 100, resume: () => Promise.resolve() };
+  const run = (sec: number) => {
+    for (let i = 0; i < Math.round(sec * 1000); i++) {
+      ctx.currentTime += 0.001;
+      vi.advanceTimersByTime(1);
+    }
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    ctx.currentTime = 100;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const make = (lag: number, settle: boolean) => {
+    const el = new FakeAudio(ctx, lag);
+    const refined: boolean[] = [];
+    const clock = new AudioClock(el as unknown as HTMLAudioElement, {
+      context: ctx as unknown as AudioContext,
+      settle,
+      onAnchor: (_, r) => refined.push(r),
+    });
+    const error = () => clock.mediaTimeAt(ctx.currentTime) - el.currentTime;
+    return { el, clock, refined, error };
+  };
+
+  it("runs ahead by the start delay without it", () => {
+    const { el, error, clock } = make(0.06, false);
+    el.start(10);
+    run(1);
+    expect(error()).toBeCloseTo(0.06, 3);
+    clock.dispose();
+  });
+
+  it("is exact once the sound is moving, at any speed", () => {
+    for (const rate of [1, 0.7]) {
+      const { el, error, clock, refined } = make(0.06, true);
+      el.playbackRate = rate;
+      el.start(10);
+      run(0.5);
+      expect(error()).toBeCloseTo(0, 3);
+      expect(refined).toEqual([false, true]);
+      clock.dispose();
+    }
+  });
+
+  it("expects the same delay from the next start, and keeps learning it", () => {
+    const { el, error, clock } = make(0.06, true);
+    for (const lag of [0.06, 0.06, 0.04]) {
+      el.lag = lag;
+      el.start(10);
+      run(0.6);
+      expect(error()).toBeCloseTo(0, 3);
+    }
+    el.start(10);
+    run(0.1);
+    expect(error()).toBeCloseTo(0, 3);
+    clock.dispose();
+  });
+
+  it("drops a measurement when playback pauses first", () => {
+    const { el, clock, refined } = make(0.06, true);
+    el.start(10);
+    run(0.2);
+    el.paused = true;
+    el.dispatchEvent(new Event("pause"));
+    run(0.5);
+    expect(refined).not.toContain(true);
+    clock.dispose();
   });
 });

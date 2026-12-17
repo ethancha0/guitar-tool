@@ -7,7 +7,7 @@
  */
 
 import { snapSpeedPercent, SPEED_KEYBOARD_PERCENT_MAX } from "../playbackSpeed";
-import { midiName } from "./describe";
+import { pitchClassName } from "./describe";
 import type { Pattern, PatternKind } from "./patterns";
 import type { NoteResult, Summary } from "./playAlongSession";
 import {
@@ -74,14 +74,15 @@ export interface CoachInput {
 export const LOOP_PASS_MIN_NOTES = 4;
 export const MAX_ACTIONS = 3;
 export const MAX_LOOP_PASS_ACTIONS = 2;
-export const MAX_DRILLS = 4;
+export const MAX_DRILLS = 2;
 
 /** Setup delay: notes land consistently off by this much... */
 const SETUP_OFFSET_MS = 60;
 /** ...with no more spread than this. */
 const SETUP_SPREAD_MS = 35;
 const SETUP_MIN_HITS = 6;
-const TIMING_OFFSET_MS = 40;
+/** Nearer the beat than this on average counts as on it. */
+export const TIMING_OFFSET_MS = 40;
 const TIMING_MIN_NOTES = 4;
 
 export function isCoachable(a: Attempt): boolean {
@@ -168,15 +169,14 @@ export function quickTipFromAttempt(input: CoachInput): QuickTip {
   }
   const finalActions = limitActions(actions, ctx, current);
 
-  const topPatterns = patterns.slice(0, 2);
   const drills = [
-    ...topPatterns.map((p) => patternDrill(p, attempt)),
+    ...patterns.slice(0, MAX_DRILLS - 1).map((p) => patternDrill(p, attempt)),
     focusDrill(primaryFocus, attempt, timingDirection),
   ].slice(0, MAX_DRILLS);
 
   return {
     headline: headline(primaryFocus, timingDirection, pct),
-    summary: summaryText(primaryFocus, timingDirection, attempt, pct, patterns[0]),
+    summary: summaryText(primaryFocus, timingDirection, attempt, patterns[0]),
     primaryFocus,
     actions: finalActions,
     drills,
@@ -253,10 +253,11 @@ function barListText(bars: number[]): string {
   return `bars ${bars.slice(0, 4).join(", ")}`;
 }
 
-function capitalize(t: string): string {
-  return t.charAt(0).toUpperCase() + t.slice(1);
-}
-
+/**
+ * The tip is read in a glance by someone holding a bass, often a beginner: one
+ * short sentence for what happened and one for what to do. No milliseconds,
+ * percentages or jargon; those stay on the score and in the results.
+ */
 function headline(
   focus: CoachFocus,
   dir: "rushing" | "dragging" | null,
@@ -264,85 +265,72 @@ function headline(
 ): string {
   switch (focus) {
     case "setup":
-      return "Your timing is shifted, not sloppy";
+      return "Your playing is steady. The app is set up a bit off.";
     case "tempo":
-      return "Slow it down to lock it in";
+      return "That was a bit too fast for now.";
     case "timing":
-      return dir === "rushing" ? "You're rushing ahead of the beat" : "You're dragging behind the beat";
+      return dir === "rushing" ? "You're playing a little early." : "You're playing a little late.";
     case "consistency":
-      return pct >= 80 ? "Nearly there: tidy up the weak spots" : "Loop the weak spots";
+      return pct >= 80 ? "Almost there!" : "Good start.";
     case "pitch":
-      return "Watch for the same wrong note";
+      return "One note keeps coming out wrong.";
     case "momentum":
-      return "Clean run";
+      return "Nice, that was clean!";
   }
 }
+
+/** The one thing to do about the clearest trouble spot. */
+const PATTERN_ADVICE: Record<PatternKind, (p: Pattern, where: string) => string> = {
+  offbeat_timing: (_, where) =>
+    `In ${where}, count "1-and-2-and" out loud to catch the notes between the beats.`,
+  position_shift: (_, where) => `In ${where}, practise the big hand jump by itself, slowly.`,
+  string_crossing: (_, where) => `In ${where}, slow down where you change strings.`,
+  weak_string: (p, where) =>
+    `${p.label} are slipping, so play just those slowly in ${where}.`,
+  fast_notes: (_, where) => `Play the fast notes in ${where} slowly until they feel easy.`,
+};
 
 function summaryText(
   focus: CoachFocus,
   dir: "rushing" | "dragging" | null,
   a: Attempt,
-  pct: number,
   top: Pattern | undefined,
 ): string {
   const s = a.summary;
-  const parts: string[] = [];
   switch (focus) {
     case "setup":
-      parts.push(
-        `Your notes landed about ${Math.abs(Math.round(s.meanOffsetMs))} ms ${
-          s.meanOffsetMs > 0 ? "late" : "early"
-        }, all by about the same amount. That points to the delay in your setup, not your playing.`,
-      );
-      break;
-    case "tempo": {
-      const where = barsText(s.weakRange);
-      parts.push(
-        `${pct}% of ${s.judged} notes landed${s.miss ? ` and ${s.miss} were missed` : ""}.${
-          where ? ` ${capitalize(where)} gave you the most trouble.` : ""
-        }`,
-      );
-      break;
-    }
+      return "Press Adjust timing to fix it.";
     case "timing":
-      parts.push(
-        `On average your notes came ${Math.abs(Math.round(s.meanOffsetMs))} ms ${
-          dir === "rushing" ? `early (${s.early} early notes)` : `late (${s.late} late notes)`
-        }.`,
-      );
-      break;
-    case "consistency": {
-      const where = barsText(s.weakRange);
-      parts.push(
-        where
-          ? `${pct}% overall, but ${where} ${s.weakRange && s.weakRange.from !== s.weakRange.to ? "are" : "is"} holding you back.`
-          : `${pct}% of ${s.judged} notes landed.`,
-      );
-      break;
+      return dir === "rushing"
+        ? "Tap your foot and wait for each tap before you pluck."
+        : "Tap your foot and get your finger ready before each tap.";
+    case "pitch": {
+      if (!s.topMistake) return "Check each fret before you pluck.";
+      const { wantedMidi, playedMidi } = s.topMistake;
+      const wanted = pitchClassName(wantedMidi);
+      const played = pitchClassName(playedMidi);
+      return wanted === played
+        ? `You're playing ${wanted} too ${playedMidi > wantedMidi ? "high" : "low"}, so check the string and fret on the tab.`
+        : `You're playing ${played} where the tab says ${wanted}, so check that fret.`;
     }
-    case "pitch":
-      if (s.topMistake) {
-        parts.push(
-          `Your ${midiName(s.topMistake.wantedMidi)} came out as ${midiName(
-            s.topMistake.playedMidi,
-          )} ${s.topMistake.count} times.`,
-        );
-      }
-      break;
     case "momentum":
-      parts.push(`${pct}% at ${a.playbackSpeedPercent}% speed.`);
-      break;
+      return a.playbackSpeedPercent < a.targetSpeedPercent
+        ? "Try it a little faster next."
+        : "Keep it up, or move on to the next part.";
+    case "tempo":
+    case "consistency": {
+      if (top) return PATTERN_ADVICE[top.kind](top, barListText(top.bars));
+      const where = barsText(s.weakRange);
+      if (focus === "tempo") {
+        return where
+          ? `Slow down and play just ${where} until it feels easy.`
+          : "Slow down until it feels easy, then speed back up.";
+      }
+      return where
+        ? `Play just ${where} a few more times.`
+        : "Play it a few more times and it will settle.";
+    }
   }
-  if (top && focus !== "setup") {
-    parts.push(
-      `The clearest pattern: ${top.label.toLowerCase()} landed ${top.accuracyPct}%, against ${top.restAccuracyPct}% for the rest${
-        top.meanOffsetMs !== null && Math.abs(top.meanOffsetMs - (top.restMeanOffsetMs ?? 0)) >= 25
-          ? `, and about ${Math.abs(top.meanOffsetMs)} ms ${top.meanOffsetMs > 0 ? "late" : "early"}`
-          : ""
-      }.`,
-    );
-  }
-  return parts.join(" ");
 }
 
 function encouragement(focus: CoachFocus, s: Summary): string {
@@ -360,29 +348,29 @@ function direction(p: Pattern): string {
   if (p.meanOffsetMs === null || p.restMeanOffsetMs === null) return "";
   const diff = p.meanOffsetMs - p.restMeanOffsetMs;
   if (Math.abs(diff) < 25) return "";
-  return ` They ran about ${Math.abs(Math.round(diff))} ms ${diff > 0 ? "late" : "early"}, so aim to land them right on the count.`;
+  return ` You play them a little ${diff > 0 ? "late" : "early"}, so aim to land right on the count.`;
 }
 
 const PATTERN_DRILLS: Record<PatternKind, PatternDrill> = {
   offbeat_timing: (p) => ({
-    title: "Count the offbeats",
+    title: "Count the notes in between",
     steps: `Loop ${barListText(p.bars)} and count "1-and-2-and" out loud. Play only the notes on the "and"s first, then add the rest back.${direction(p)}`,
   }),
   position_shift: (p) => ({
-    title: "Practise the shift on its own",
+    title: "Practise the hand jump by itself",
     steps: `Play just the shift${p.example ? ` (${p.example})` : ""} as a two-note pair, 10 times slowly. Look at the target fret before you move, and start moving as the previous note ends.`,
   }),
   string_crossing: (p) => ({
-    title: "Clean up string changes",
+    title: "Change strings slowly",
     steps: `In ${barListText(p.bars)}, play each change of string${p.example ? ` (like ${p.example})` : ""} as a slow pair of notes. Keep your plucking fingers alternating, and mute the string you leave.`,
   }),
   weak_string: (p) => ({
     title: p.label.replace("Notes on the ", "Work on the "),
-    steps: `Only ${p.accuracyPct}% of these notes landed, against ${p.restAccuracyPct}% elsewhere. Play just those notes in ${barListText(p.bars)} slowly, checking each one rings clearly before moving on.`,
+    steps: `Play just those notes in ${barListText(p.bars)}, slowly. Make sure each one rings clearly before you move on.`,
   }),
   fast_notes: (p) => ({
-    title: "Build up the fast runs",
-    steps: `The fastest notes (${barListText(p.bars)}) landed ${p.accuracyPct}%, against ${p.restAccuracyPct}% elsewhere. Loop them at a speed where you get them right 3 times in a row, then go up 5%.`,
+    title: "Slow down the fast notes",
+    steps: `Loop ${barListText(p.bars)} slowly enough to get it right 3 times in a row. Then go up 5%.`,
   }),
 };
 
@@ -418,16 +406,14 @@ export function focusDrill(
       );
     case "consistency":
       return d(
-        "Loop the weak bars",
+        "Loop the tricky bars",
         `Loop ${where} until you get 3 clean passes in a row, then start a bar earlier to join it back up.`,
       );
     case "pitch":
       return d(
         "Find the right note",
         s.topMistake
-          ? `Your ${midiName(s.topMistake.wantedMidi)} came out as ${midiName(
-              s.topMistake.playedMidi,
-            )}. Find ${midiName(s.topMistake.wantedMidi)} on the neck, play it 5 times slowly, then play the bar it's in.`
+          ? `Find the ${pitchClassName(s.topMistake.wantedMidi)} on the tab, play it 5 times slowly, then play the bar it's in.`
           : "Play the section slowly and check each fret before you pluck.",
       );
     case "momentum":

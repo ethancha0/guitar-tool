@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { noteKey, type NoteResult } from "@/features/player/data/playAlong/playAlongSession";
 import { markLabel } from "@/features/player/data/playAlong/describe";
 import { cn } from "@/lib/cn";
@@ -83,19 +83,26 @@ const VERDICT_NAME: Record<NoteResult["verdict"], string> = {
 /**
  * Marks drawn over the fret numbers of notes you have played. Click-through, so
  * dragging out a loop on the score still works, and positioned from alphaTab's
- * own layout so it follows resizes and re-renders.
+ * own layout so it follows resizes and re-renders. While a take is reviewed the
+ * marks themselves take clicks; the score between them still does not.
  */
 export function PlayAlongOverlay({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   apiRef,
   marks,
   layoutKey,
+  selectedKey = null,
+  onSelect,
 }: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   apiRef: RefObject<any>;
   marks: ReadonlyMap<string, NoteResult>;
   /** Changes when the score is laid out again (track, tab-only, appearance). */
   layoutKey: string;
+  /** The note being reviewed. */
+  selectedKey?: string | null;
+  /** Makes the marks tappable. */
+  onSelect?: (key: string) => void;
 }) {
   const [geo, setGeo] = useState<Map<string, Geo>>(new Map());
 
@@ -110,8 +117,14 @@ export function PlayAlongOverlay({
     };
   }, [apiRef, layoutKey]);
 
+  // The review bar can step to a note that is scrolled away.
+  const ring = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (selectedKey) ring.current?.scrollIntoView({ block: "nearest" });
+  }, [selectedKey]);
+
   return (
-    <div aria-hidden className="pointer-events-none absolute left-0 top-0 z-[5]">
+    <div aria-hidden={!onSelect} className="pointer-events-none absolute left-0 top-0 z-[5]">
       {[...marks].map(([key, r]) => {
         const g = geo.get(key);
         if (!g) return null;
@@ -144,6 +157,26 @@ export function PlayAlongOverlay({
               }}
             >
               {g.label}
+              {key === selectedKey && (
+                <span
+                  ref={ring}
+                  aria-hidden
+                  // Clear of the bars that float over the score's edges.
+                  className="absolute -inset-[5px] scroll-my-[180px] rounded-full border-2 border-accent"
+                />
+              )}
+              {onSelect && (
+                <button
+                  type="button"
+                  // The review bar steps through the notes for keyboards.
+                  tabIndex={-1}
+                  aria-label={`Hear fret ${g.label}, ${VERDICT_NAME[r.verdict]}`}
+                  aria-pressed={key === selectedKey}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onSelect(key)}
+                  className="pointer-events-auto absolute -inset-x-1.5 -inset-y-2 cursor-pointer rounded-full hover:bg-accent/20"
+                />
+              )}
               {s.arrow && (
                 <span
                   className="absolute top-1/2 h-0 w-0 -translate-y-1/2 border-y-[4px] border-y-transparent"

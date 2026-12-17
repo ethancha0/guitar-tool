@@ -68,12 +68,17 @@ describe("play along settings", () => {
     expect(s).toEqual(DEFAULT_PLAY_ALONG_SETTINGS);
   });
 
+  it("drops delays measured with the old clock, so they get measured again", () => {
+    expect(sanitizePlayAlongSettings({ latencyMs: { abc: 90 } }).latencyMs).toEqual({});
+  });
+
   it("keeps good values and clamps latency", () => {
     const s = sanitizePlayAlongSettings({
       deviceId: "abc",
       channel: "left",
       stopMode: "strict",
       latencyMs: { abc: 23.4, bad: Number.NaN, huge: 9000 },
+      latencyClock: 2,
     });
     expect(s).toEqual({
       deviceId: "abc",
@@ -84,6 +89,7 @@ describe("play along settings", () => {
       quickTips: true,
       profile: { level: null, style: [], goal: "" },
       latencyMs: { abc: 23, huge: 500 },
+      latencyClock: 2,
     });
   });
 

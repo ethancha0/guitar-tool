@@ -99,9 +99,12 @@ import { Mixer, type MixerTrack } from "./Mixer";
 import { PlayAlongOverlay } from "./playAlong/PlayAlongOverlay";
 import { PlayAlongSetupDialog } from "./playAlong/PlayAlongSetupDialog";
 import { PlayAlongStrip } from "./playAlong/PlayAlongStrip";
+import { TakeReview } from "./playAlong/TakeReview";
 import { CoachCard, type CoachContext } from "./playAlong/CoachCard";
 import type { CoachAction } from "@/features/player/data/playAlong/coach";
 import { usePlayAlong } from "@/features/player/data/playAlong/usePlayAlong";
+import { useTakePlayer, type ListenMode } from "@/features/player/data/playAlong/useTakePlayer";
+import type { TakeNote } from "@/features/player/data/playAlong/takes";
 import { LoopControl } from "./LoopControl";
 import { SpeedStepper } from "./SpeedStepper";
 import { SyncDiagnostics } from "./SyncDiagnostics";
@@ -1476,6 +1479,37 @@ export function AlphaTabPlayer({
     showTrack: (index) => selectTrack(index),
   });
 
+  // Reviewing a take: hearing back what was just played.
+  const takePlayer = useTakePlayer(backingAudioRef);
+  const [reviewId, setReviewId] = useState<number | null>(null);
+  const [reviewNote, setReviewNote] = useState<TakeNote | null>(null);
+  const [listenMode, setListenMode] = useState<ListenMode>("bass");
+  const reviewing = playAlongOn ? (pa.takes.find((t) => t.id === reviewId) ?? null) : null;
+  const reviewMarks = useMemo(
+    () => reviewing && new Map(reviewing.notes.map((n) => [n.note.key, n.result])),
+    [reviewing],
+  );
+  const stopTake = takePlayer.stop;
+  const closeReview = useCallback(() => {
+    stopTake();
+    setReviewId(null);
+    setReviewNote(null);
+  }, [stopTake]);
+  const openReview = (id: number) => {
+    stopTake();
+    setReviewId(id);
+    setReviewNote(null);
+  };
+  const hearNote = (n: TakeNote, mode = listenMode) => {
+    if (!reviewing) return;
+    setReviewNote(n);
+    void takePlayer.play(reviewing, n, mode);
+  };
+  // Playing the song again, or leaving play along, ends the review.
+  useEffect(() => {
+    if (playing || countInLeft > 0 || !playAlongOn) closeReview();
+  }, [playing, countInLeft, playAlongOn, closeReview]);
+
   const coachContext = useMemo<CoachContext>(
     () => ({
       songId,
@@ -1794,6 +1828,29 @@ export function AlphaTabPlayer({
           />
           {playAlongOn && (
             <div className="px-2 md:px-5">
+              {reviewing ? (
+                <TakeReview
+                  takes={pa.takes}
+                  take={reviewing}
+                  selected={reviewNote}
+                  mode={listenMode}
+                  sounding={takePlayer.sounding}
+                  title={heading.title}
+                  onTake={openReview}
+                  onMode={(m) => {
+                    setListenMode(m);
+                    if (reviewNote) hearNote(reviewNote, m);
+                    else stopTake();
+                  }}
+                  onNote={(n) => hearNote(n)}
+                  onPlayAll={() =>
+                    // There is no written version of a whole take to play.
+                    void takePlayer.play(reviewing, "all", listenMode === "song" ? "song" : "bass")
+                  }
+                  onStop={stopTake}
+                  onClose={closeReview}
+                />
+              ) : (
               <PlayAlongStrip
                 input={pa.input}
                 status={pa.inputStatus}
@@ -1804,7 +1861,10 @@ export function AlphaTabPlayer({
                 needsTiming={pa.needsTiming}
                 onOpenSetup={() => setSetupOpen(true)}
                 onShowBass={() => pa.bassTrack !== null && selectTrack(pa.bassTrack)}
+                canReview={!playing && !countingIn && pa.takes.length > 0}
+                onReview={() => openReview(pa.takes[0].id)}
               />
+              )}
             </div>
           )}
         </div>
@@ -1830,7 +1890,19 @@ export function AlphaTabPlayer({
                 {playAlongOn && (
                   <PlayAlongOverlay
                     apiRef={apiRef}
-                    marks={pa.marks}
+                    marks={reviewMarks ?? pa.marks}
+                    selectedKey={reviewNote?.note.key}
+                    onSelect={
+                      reviewing
+                        ? (key) => {
+                            // A repeated bar holds several; step on through them.
+                            const same = reviewing.notes.filter((n) => n.note.key === key);
+                            const at = same.findIndex((n) => n.note.id === reviewNote?.note.id);
+                            const n = same[(at + 1) % same.length];
+                            if (n) hearNote(n);
+                          }
+                        : undefined
+                    }
                     layoutKey={`${selectedTrack}:${tabOnly}:${status}`}
                   />
                 )}
@@ -2010,6 +2082,7 @@ export function AlphaTabPlayer({
             quickTips={pa.settings.quickTips}
             countInEnabled={countInEnabled}
             diagOpen={diagEnabled && diagOpen}
+            hidden={reviewing !== null}
             coach={coachContext}
             onOpenSetup={() => {
               pa.stopActions.dismiss();

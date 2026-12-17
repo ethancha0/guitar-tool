@@ -16,7 +16,7 @@
 
 import type { SyncMap } from "./syncMap";
 
-interface Anchor {
+export interface Anchor {
   /** `<audio>.currentTime` (seconds) captured at `ctxTime`. */
   mediaTime: number;
   /** `AudioContext.currentTime` (seconds) at capture. */
@@ -52,19 +52,61 @@ export function mediaTimeAtCtx(
   return anchor.mediaTime + elapsed * anchor.rate;
 }
 
+/**
+ * When the element says it is playing, its sound is not moving yet: the position
+ * stands still for about 50 ms (30 to 80 measured in Chromium), so a reading
+ * taken then runs that far ahead for the rest of the play. It is steady within
+ * 150 ms. These bound when the position is measured again, seconds after the event.
+ */
+const SETTLE_FROM_SEC = 0.15;
+const SETTLE_TO_SEC = 0.35;
+const SETTLE_POLL_MS = 12;
+/** A start delay past this is a stall, not a delay to expect next time. */
+const MAX_START_LAG_SEC = 0.15;
+
+/** Pure: the middle reading, which a late or early one cannot drag along. */
+export function settledOffset(readings: readonly number[]): number | null {
+  if (!readings.length) return null;
+  return [...readings].sort((a, b) => a - b)[readings.length >> 1];
+}
+
 export class AudioClock {
   private ctx: AudioContext;
   private el: HTMLAudioElement;
   private anchor: Anchor;
+  private readonly onAnchor?: (anchor: Readonly<Anchor>, refined: boolean) => void;
+  private readonly settles: boolean;
+  private settleTimer: ReturnType<typeof setInterval> | null = null;
+  /** The last start delay seen, expected of the next start until it is measured. */
+  private startLag = 0;
   private gain: GainNode | null = null;
   private source: MediaElementAudioSourceNode | null = null;
-  private readonly onSync = () => this.resync();
+  private readonly onSync = (e: Event) => {
+    const starting = e.type === "playing" || e.type === "seeked";
+    this.resync(this.settles && starting && !this.el.paused ? this.startLag : 0);
+    if (this.settles) this.settle(starting);
+  };
 
   constructor(
     el: HTMLAudioElement,
-    opts: { webAudio?: boolean; context?: AudioContext } = {},
+    opts: {
+      webAudio?: boolean;
+      context?: AudioContext;
+      /**
+       * Measure the position again once the sound is moving. Off, the clock runs
+       * about 50 ms ahead, by a different amount after every play and seek.
+       */
+      settle?: boolean;
+      /**
+       * Told of every measured position, for callers that keep a history.
+       * `refined` means a better reading of the one before, not a move.
+       */
+      onAnchor?: (anchor: Readonly<Anchor>, refined: boolean) => void;
+    } = {},
   ) {
     this.el = el;
+    this.onAnchor = opts.onAnchor;
+    this.settles = opts.settle ?? false;
     this.ctx =
       opts.context ??
       new (window.AudioContext ??
@@ -98,14 +140,45 @@ export class AudioClock {
   }
 
   /** Re-anchor to the element's authoritative state. Called on transport events. */
-  resync(): void {
+  resync(lagSec = 0): void {
     void this.ctx.resume();
     this.anchor = {
-      mediaTime: this.el.currentTime,
+      mediaTime: this.el.currentTime - lagSec * this.el.playbackRate,
       ctxTime: this.ctx.currentTime,
       rate: this.el.playbackRate,
       running: !this.el.paused,
     };
+    this.onAnchor?.(this.anchor, false);
+  }
+
+  private settle(starting: boolean): void {
+    if (this.settleTimer !== null) clearInterval(this.settleTimer);
+    this.settleTimer = null;
+    if (this.el.paused) return;
+    const from = this.ctx.currentTime;
+    const rate = this.el.playbackRate;
+    /** What the position would have read at `from`, had it been moving. */
+    const before = projectMediaTime(this.anchor, from) + (starting ? this.startLag * rate : 0);
+    const readings: number[] = [];
+    this.settleTimer = setInterval(() => {
+      const elapsed = this.ctx.currentTime - from;
+      if (elapsed >= SETTLE_FROM_SEC) readings.push(this.el.currentTime - elapsed * rate);
+      if (elapsed < SETTLE_TO_SEC) return;
+      clearInterval(this.settleTimer!);
+      this.settleTimer = null;
+      const at = settledOffset(readings)!;
+      if (starting) {
+        const lag = (before - at) / rate;
+        this.startLag = lag > 0 && lag < MAX_START_LAG_SEC ? lag : 0;
+      }
+      this.anchor = { mediaTime: at + elapsed * rate, ctxTime: from + elapsed, rate, running: true };
+      this.onAnchor?.(this.anchor, true);
+    }, SETTLE_POLL_MS);
+  }
+
+  /** The position measurement in force. */
+  get position(): Readonly<Anchor> {
+    return this.anchor;
   }
 
   /** Best estimate of the recording position right now, in seconds. */
@@ -148,6 +221,7 @@ export class AudioClock {
   }
 
   dispose(): void {
+    if (this.settleTimer !== null) clearInterval(this.settleTimer);
     for (const ev of ["seeked", "ratechange", "play", "playing", "pause"]) {
       this.el.removeEventListener(ev, this.onSync);
     }

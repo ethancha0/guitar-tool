@@ -136,6 +136,7 @@ supabase/schema.sql          account storage schema, bucket, and RLS policies
 
 ## Deeper Notes
 
+- [Index of all docs](docs/README.md)
 - [YouTube import pipeline](docs/youtube-import-pipeline.md)
 - [Alignment pipeline](align/README.md)
 - [Sync audit](docs/sync-audit.md)

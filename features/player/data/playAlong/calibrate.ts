@@ -28,7 +28,7 @@ export async function runCalibration(
   const url = URL.createObjectURL(new Blob([wav.bytes as BlobPart], { type: "audio/wav" }));
   const audio = new Audio(url);
   audio.preload = "auto";
-  const clock = new AudioClock(audio, { context: ctx });
+  const clock = new AudioClock(audio, { context: ctx, settle: true });
   const plucks: number[] = [];
   // Only timing matters here, so every attack counts, whether or not its note
   // could be named.
