@@ -41,6 +41,8 @@ export function PlayAlongStrip({
   lastPass,
   wrongTrack,
   needsTiming,
+  canReview,
+  onReview,
   onOpenSetup,
   onShowBass,
 }: {
@@ -54,6 +56,9 @@ export function PlayAlongStrip({
   wrongTrack: boolean;
   /** This input's delay was never measured: offer to. */
   needsTiming: boolean;
+  /** Playback has stopped and there is a take to hear. */
+  canReview: boolean;
+  onReview: () => void;
   onOpenSetup: () => void;
   onShowBass: () => void;
 }) {
@@ -141,6 +146,16 @@ export function PlayAlongStrip({
           </span>
         )}
       </div>
+
+      {canReview && (
+        <button
+          type="button"
+          onClick={onReview}
+          className="press h-9 whitespace-nowrap rounded-full bg-ink px-4 font-semibold text-paper focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          Review take
+        </button>
+      )}
 
       <dl className="flex items-center gap-5 text-[13px]">
         <div className="flex items-center gap-2">

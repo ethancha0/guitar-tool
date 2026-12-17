@@ -8,7 +8,7 @@ its own tests.
 `monster` fixture in the browser. Nothing has been tested with a real bass yet;
 step 1.1 changes that.
 
-**Status:** phase 1 is built, with tests, and not committed. It was checked in the
+**Status:** phase 1 is built, with tests, and on `main`. It was checked in the
 browser with a simulated bass. Still open: the real recording in 1.1, and the
 check with the bass at the end of the phase.
 
@@ -97,6 +97,7 @@ looped with count-in. Misses should match what you actually missed.
 | Item | Fix | Done when |
 | --- | --- | --- |
 | 2.1 Loop hiccup: about 45 ms per wrap at 100%, 80 ms at 70% | Start the rewind early by the measured overshoot and seek time | Under 15 ms on average. If seeking can't get there, decide whether to loop from decoded audio |
+| 2.1b Synth plays about 50 ms ahead of the recording | `TrackSynth` still anchors on the position read when playback starts. Use a settled `AudioClock` anchor, as scoring now does (see take-recording-plan.md) | Synth and recording within 10 ms after 20 starts and seeks |
 | 2.2 First loop note cut or missing on the synth | Don't skip notes that started within the last ~50 ms when re-anchoring, and ignore repeat events that barely move the clock | The first note sounds on 20 of 20 wraps |
 | 2.3 Tied notes end early | Extend the first note to the end of its tie | A note tied across a bar sounds full length |
 | 2.4 Speed stops at 100% | Let the + button and key reach 200%; `percentToSpeed` caps at 100 by default | + goes from 100% to 105% |

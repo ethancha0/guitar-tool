@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import {
   isCoachable,
   quickTipFromAttempt,
+  TIMING_OFFSET_MS,
   type Attempt,
   type CoachAction,
   type QuickTip,
@@ -59,6 +60,7 @@ export function CoachCard({
   quickTips,
   countInEnabled,
   diagOpen,
+  hidden,
   coach,
   onOpenSetup,
   onAction,
@@ -73,6 +75,8 @@ export function CoachCard({
   countInEnabled: boolean;
   /** The sync diagnostics panel is open on the right: keep clear of it. */
   diagOpen: boolean;
+  /** Out of the way while notes on the score are being tapped; the chat is kept. */
+  hidden: boolean;
   coach: CoachContext;
   onOpenSetup: () => void;
   onAction: (a: CoachAction) => void;
@@ -193,6 +197,7 @@ export function CoachCard({
   return (
     <div
       className={cn(
+        hidden && "invisible",
         "pointer-events-none absolute inset-x-2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+124px)] z-30 flex justify-end",
         "md:inset-x-auto md:bottom-[104px] md:right-5 md:w-[380px]",
         diagOpen && "md:right-[340px]",
@@ -344,8 +349,10 @@ function ResultsView({
       </div>
       {s.hits > 0 && (
         <p className="text-[13px] leading-[18px] text-ink-muted">
-          On average {Math.abs(Math.round(s.meanOffsetMs))} ms{" "}
-          {s.meanOffsetMs > 0 ? "behind" : "ahead of"} the beat, best streak {s.bestStreak}.
+          {Math.abs(s.meanOffsetMs) < TIMING_OFFSET_MS
+            ? "Right on the beat overall."
+            : `A little ${s.meanOffsetMs > 0 ? "late" : "early"} overall.`}{" "}
+          Best streak: {s.bestStreak} {s.bestStreak === 1 ? "note" : "notes"}.
         </p>
       )}
       {showLegacyAdvice && (
@@ -406,7 +413,8 @@ function TipView({
   onAction: (a: CoachAction) => void;
   compact?: boolean;
 }) {
-  const [openDrill, setOpenDrill] = useState<number | null>(compact ? null : 0);
+  /** The tip is two sentences; how to practise it waits until asked for. */
+  const [showHow, setShowHow] = useState(false);
   return (
     <div className="flex flex-col gap-3">
       <div>
@@ -418,7 +426,7 @@ function TipView({
           </span>
         </span>
         <h3 className="mt-0.5 text-[17px] font-semibold leading-[22px]">{tip.headline}</h3>
-        <p className="mt-1 text-[14px] leading-[20px] text-ink-muted">{tip.summary}</p>
+        <p className="mt-1 text-[16px] leading-[22px] text-ink">{tip.summary}</p>
       </div>
       {tip.actions.length > 0 && (
         <div className="flex flex-wrap gap-2">
@@ -437,32 +445,30 @@ function TipView({
         </div>
       )}
       {tip.drills.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <span className="text-[12px] font-semibold uppercase tracking-[0.04em] text-ink-muted">
-            Try this
-          </span>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {tip.drills.map((d, i) => (
-              <li key={i} className="rounded-xl bg-ink/[0.04]">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={() => setOpenDrill(openDrill === i ? null : i)}
-                  aria-expanded={openDrill === i}
-                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[14px] font-semibold"
-                >
-                  {d.title}
-                  <ChevronDown
-                    className={cn("h-4 w-4 shrink-0 transition-transform", openDrill === i && "rotate-180")}
-                    strokeWidth={2}
-                  />
-                </button>
-                {openDrill === i && (
-                  <p className="m-0 px-3 pb-3 text-[14px] leading-[20px] text-ink-muted">{d.steps}</p>
-                )}
-              </li>
-            ))}
-          </ul>
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={() => setShowHow((v) => !v)}
+            aria-expanded={showHow}
+            className="press -ml-2 flex h-9 items-center gap-1 self-start rounded-full px-2 text-[14px] font-semibold text-accent hover:bg-accent/[0.07]"
+          >
+            How do I practise this?
+            <ChevronDown
+              className={cn("h-4 w-4 shrink-0 transition-transform", showHow && "rotate-180")}
+              strokeWidth={2}
+            />
+          </button>
+          {showHow && (
+            <ul className="m-0 flex list-none flex-col gap-2 p-0">
+              {tip.drills.map((d, i) => (
+                <li key={i} className="rounded-xl bg-ink/[0.04] px-3 py-2.5 text-[14px] leading-[20px]">
+                  <span className="block font-semibold">{d.title}</span>
+                  <span className="text-ink-muted">{d.steps}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       {!compact && <p className="text-[13px] leading-[18px] text-ink-muted">{tip.encouragement}</p>}
@@ -504,10 +510,8 @@ function StopView({
       </>
     );
   } else if (info.cause === "lag") {
-    const ms = info.medianOffsetMs ?? 0;
-    heading = `Your notes land about ${Math.abs(ms)} ms ${ms > 0 ? "late" : "early"}`;
-    body =
-      "That is the same every time, which points to the delay in your setup, not your playing. Adjust the timing and carry on.";
+    heading = `Your notes all land a little ${(info.medianOffsetMs ?? 0) > 0 ? "late" : "early"}`;
+    body = "It’s the same every time, so it’s your setup, not you. Adjust the timing and carry on.";
     buttons = (
       <>
         {btn("Adjust timing", () => actions.adjustTiming(info), true)}

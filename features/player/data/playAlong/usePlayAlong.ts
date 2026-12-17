@@ -48,6 +48,8 @@ import {
   type PlayAlongSettings,
 } from "./playAlongSettings";
 import type { Attempt, AttemptContext } from "./coach";
+import { TakeRecorder } from "./takeRecorder";
+import { makeTake, MAX_TAKES, type Take } from "./takes";
 import {
   diagnoseStop,
   fasterSpeed,
@@ -156,6 +158,9 @@ export function usePlayAlong(a: Args) {
   const [lastPass, setLastPass] = useState<Attempt | null>(null);
   /** The latest finished stretch of playing, for the coach. */
   const [attempt, setAttempt] = useState<Attempt | null>(null);
+  /** The player's own bass from the latest stretches of playing, newest first. */
+  const [takes, setTakes] = useState<readonly Take[]>([]);
+  const takeIdRef = useRef(0);
 
   // Everything the audio callbacks read lives in refs so they never go stale.
   const args = useRef(a);
@@ -284,6 +289,9 @@ export function usePlayAlong(a: Args) {
     (settingsRef.current.checkNotes ? GIVE_UP_SEC + 0.08 : TIMING_ONLY_GRACE_SEC) + latencySec();
 
   // --- notes ---------------------------------------------------------------
+
+  // Takes belong to one part of one song.
+  useEffect(() => setTakes([]), [a.tabData, a.selectedTrack]);
 
   useEffect(() => {
     if (!(a.enabled || a.prepare) || !a.syncMap || !a.hasBacking) return;
@@ -513,7 +521,13 @@ export function usePlayAlong(a: Args) {
     const ctx = getAudioContext();
     if (!a.enabled || !audio || !ctx || !sessionRef.current || inputStatus !== "live") return;
     const session = sessionRef.current;
-    const clock = new AudioClock(audio, { context: ctx });
+    const recorder = new TakeRecorder(ctx.sampleRate);
+    // The same position measurements the notes are scored with.
+    const clock = new AudioClock(audio, {
+      context: ctx,
+      settle: true,
+      onAnchor: (p, refined) => recorder.mark({ ...p }, refined),
+    });
     let raf = 0;
     let started = false;
     let lastMedia = audio.currentTime;
@@ -550,6 +564,18 @@ export function usePlayAlong(a: Args) {
       scheduleFlush();
     };
 
+    const startTake = () => recorder.begin({ ...clock.position });
+    /** Results are copied now: the next loop pass clears the session's. */
+    const endTake = () => {
+      const results = session.allResults();
+      recorder.finish(ctx.currentTime, latencySec(), (sound) => {
+        const take = makeTake(takeIdRef.current + 1, sound, notes, results);
+        if (!take) return;
+        takeIdRef.current += 1;
+        setTakes((prev) => [take, ...prev].slice(0, MAX_TAKES));
+      });
+    };
+
     const tick = () => {
       if (audio.paused) return;
       if (!rewinding()) {
@@ -571,10 +597,17 @@ export function usePlayAlong(a: Args) {
         setStop(null);
       }
       if (!started) begin();
+      if (!recorder.recording) startTake();
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(tick);
     };
-    const onPause = () => cancelAnimationFrame(raf);
+    const onPause = () => {
+      cancelAnimationFrame(raf);
+      // At the song's end the last notes are settled first; see `onEnded`.
+      if (!audio.ended) endTake();
+    };
+    // Before the position changes, so a jump never ends up inside a take.
+    const onSeeking = () => endTake();
     const onRate = () => session.setRate(rate());
 
     const passEnded = (summary: Summary) => {
@@ -603,6 +636,7 @@ export function usePlayAlong(a: Args) {
       const end = Math.min(lastMedia, loopEnd() ?? Infinity);
       pluckFrom = ctx.currentTime - (lastMedia - end) / rate() - session.wrapLeadSec(end);
       applyChanges(session.settleBefore(end), true);
+      endTake();
       passEnded(session.summary());
       const pending = pendingStopRef.current;
       pendingStopRef.current = null;
@@ -621,6 +655,7 @@ export function usePlayAlong(a: Args) {
         pluckFrom = -Infinity;
       }
       wrapAt = null;
+      if (!audio.paused) startTake();
       monitorRef.current.reset();
       tripLockRef.current = false;
       pendingStopRef.current = null;
@@ -637,6 +672,7 @@ export function usePlayAlong(a: Args) {
 
     const onEnded = () => {
       applyChanges(session.finish(), true);
+      endTake();
       if (session.summary().judged > 0) {
         const att = makeAttempt("song_end");
         if (att) setAttempt(att);
@@ -648,6 +684,7 @@ export function usePlayAlong(a: Args) {
     audio.addEventListener("play", onPlay);
     audio.addEventListener("pause", onPause);
     audio.addEventListener("ratechange", onRate);
+    audio.addEventListener("seeking", onSeeking);
     audio.addEventListener("seeked", onSeeked);
     audio.addEventListener("ended", onEnded);
     if (!audio.paused) onPlay();
@@ -671,6 +708,7 @@ export function usePlayAlong(a: Args) {
     };
     const checking = () => settingsRef.current.checkNotes;
     const offs = [
+      input.onSamples((samples, time) => recorder.push(samples, time)),
       // Timing only: every attack counts, judged the instant it is heard.
       input.onOnset((time) => {
         if (!audio.paused && !checking()) judge(time, null);
@@ -689,11 +727,14 @@ export function usePlayAlong(a: Args) {
 
     return () => {
       offs.forEach((off) => off());
+      endTake();
+      recorder.flush();
       loopWrappedRef.current = null;
       cancelAnimationFrame(raf);
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("ratechange", onRate);
+      audio.removeEventListener("seeking", onSeeking);
       audio.removeEventListener("seeked", onSeeked);
       audio.removeEventListener("ended", onEnded);
       clock.dispose();
@@ -817,6 +858,7 @@ export function usePlayAlong(a: Args) {
       args.current.setSpeedPercent(percent);
     },
     lastPass,
+    takes,
     /**
      * Call as the player loops back, before it rewinds. Ends the pass; true
      * when it was held for the stop sheet, so nothing should start playing.

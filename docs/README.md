@@ -1,0 +1,26 @@
+# Docs
+
+Start here before changing one of these areas. Each file records how something
+works, why it was built that way, and what was tried and dropped, which the code
+alone does not show.
+
+| Area | File | Read it before touching |
+| --- | --- | --- |
+| Play Along scoring, and the open bug list | [play-along-plan.md](play-along-plan.md) | Pluck detection, note matching, loops, synth timing |
+| Recording takes, Review take, sound feedback | [take-recording-plan.md](take-recording-plan.md) | `takeRecorder.ts`, `takes.ts`, `useTakePlayer.ts`, anything that keeps or plays back the player's bass |
+| The coach | [coach.md](coach.md) | Tips, chat, prompts, what is sent to Claude |
+| Score-to-recording sync | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md) | `SyncMap`, anchors, alphaTab sync points |
+| YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
+
+## Keeping them useful
+
+With any big change (a new feature, a new data flow, or a decision someone would
+otherwise undo), update the area's file in the same commit, or add one and list it
+here. Write down:
+
+- what it does and which files hold it
+- the rules the code depends on, and why
+- what was tried and did not work
+- what is tested, and what is not
+
+Small fixes don't need an entry.

@@ -312,14 +312,15 @@ export interface TipDraft extends TipText {
 }
 
 /**
- * Hard limits. The prompt asks for less (60 / 280 / 320 / 120): a reply a
- * little over its brief is still worth showing, one far over is not.
+ * Hard limits. The prompt asks for less (50 / 120 / 200 / 80): a reply a
+ * little over its brief is still worth showing, one far over is not. Tips are
+ * one or two short sentences, so a long one loses to the local tip.
  */
 export const TIP_LIMITS = {
   headline: 80,
-  summary: 420,
+  summary: 200,
   drillTitle: 80,
-  drillSteps: 480,
+  drillSteps: 320,
   encouragement: 180,
   minDrills: 1,
   maxDrills: 4,

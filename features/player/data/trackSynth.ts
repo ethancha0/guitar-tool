@@ -319,6 +319,9 @@ export async function readScoreTempo(gpBytes: Uint8Array): Promise<number | null
 const LOOKAHEAD_SEC = 0.25;
 const TICK_MS = 40;
 
+/** What a voice needs to know about a note. */
+type Voiced = Pick<SynthNote, "midi" | "velocity" | "dead">;
+
 interface Anchor {
   ctxTime: number;
   audioTime: number;
@@ -452,6 +455,12 @@ export class TrackSynth {
     }
   }
 
+  /** Sound one note on its own, outside the song. */
+  audition(note: { midi: number; dead?: boolean }, when: number, durationSec: number): void {
+    this.stopVoices();
+    this.playNote({ ...note, velocity: 1 }, when, durationSec);
+  }
+
   /** Current recording position implied by the anchor, seconds. */
   private audioNow(): number {
     if (!this.anchor) return 0;
@@ -510,7 +519,7 @@ export class TrackSynth {
    * envelope. Reads as a plausible bass/guitar reference tone without shipping a
    * soundfont.
    */
-  private playNote(note: SynthNote, when: number, durationSec: number): void {
+  private playNote(note: Voiced, when: number, durationSec: number): void {
     if (note.dead) {
       this.playThud(note, when);
       return;
@@ -599,7 +608,7 @@ export class TrackSynth {
    * A muted (x) note: a short thump that drops in pitch, so it marks the rhythm
    * without sounding like a note to find on the neck.
    */
-  private playThud(note: SynthNote, when: number): void {
+  private playThud(note: Voiced, when: number): void {
     const ctx = this.ctx;
     const osc = ctx.createOscillator();
     osc.type = "triangle";

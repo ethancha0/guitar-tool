@@ -60,7 +60,15 @@ export interface PlayAlongSettings {
    * estimate when present.
    */
   latencyMs: Record<string, number>;
+  /**
+   * Which clock the delays were measured with. Ones from before
+   * {@link LATENCY_CLOCK} include about 50 ms that the clock no longer adds, so
+   * they are dropped and the player is asked to measure again.
+   */
+  latencyClock: number;
 }
+
+const LATENCY_CLOCK = 2;
 
 export const DEFAULT_PLAY_ALONG_SETTINGS: PlayAlongSettings = {
   deviceId: "",
@@ -71,6 +79,7 @@ export const DEFAULT_PLAY_ALONG_SETTINGS: PlayAlongSettings = {
   quickTips: true,
   profile: EMPTY_PROFILE,
   latencyMs: {},
+  latencyClock: LATENCY_CLOCK,
 };
 
 const KEY = "learn-bass.play-along";
@@ -80,7 +89,11 @@ export function sanitizePlayAlongSettings(
   value: Partial<PlayAlongSettings> | null | undefined,
 ): PlayAlongSettings {
   const latencyMs: Record<string, number> = {};
-  if (value?.latencyMs && typeof value.latencyMs === "object") {
+  if (
+    value?.latencyClock === LATENCY_CLOCK &&
+    value.latencyMs &&
+    typeof value.latencyMs === "object"
+  ) {
     for (const [id, ms] of Object.entries(value.latencyMs)) {
       if (typeof ms === "number" && Number.isFinite(ms)) {
         latencyMs[id] = Math.min(500, Math.max(-100, Math.round(ms)));
@@ -108,6 +121,7 @@ export function sanitizePlayAlongSettings(
         : DEFAULT_PLAY_ALONG_SETTINGS.quickTips,
     profile: sanitizeProfile(value?.profile),
     latencyMs,
+    latencyClock: LATENCY_CLOCK,
   };
 }
 

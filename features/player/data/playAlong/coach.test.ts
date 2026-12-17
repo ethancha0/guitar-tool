@@ -103,7 +103,7 @@ describe("quickTipFromAttempt rules", () => {
     const tip = quickTipFromAttempt(input(a));
     expect(tip.primaryFocus).toBe("setup");
     expect(tip.actions[0]).toEqual({ type: "adjust_timing", offsetMs: 71, label: "Adjust timing" });
-    expect(tip.headline).not.toMatch(/rushing|dragging/);
+    expect(tip.headline).not.toMatch(/early|late/);
     // A setup problem does not also tell the player to slow down.
     expect(tip.actions.some((x) => x.type === "set_speed")).toBe(false);
   });
@@ -133,7 +133,7 @@ describe("quickTipFromAttempt rules", () => {
     const a = attempt({}, { meanOffsetMs: -55, spreadMs: 60, early: 9 });
     const tip = quickTipFromAttempt(input(a));
     expect(tip.primaryFocus).toBe("timing");
-    expect(tip.headline).toMatch(/rushing/);
+    expect(tip.headline).toMatch(/early/);
     expect(tip.actions[0]).toEqual({ type: "enable_count_in", label: "Turn on count-in" });
     expect(tip.actions.some((x) => x.type === "set_speed")).toBe(false);
   });
@@ -147,7 +147,7 @@ describe("quickTipFromAttempt rules", () => {
   it("4: dragging with weak accuracy also slows down", () => {
     const a = attempt({}, { meanOffsetMs: 50, spreadMs: 60, late: 9, accuracy: 0.75 });
     const tip = quickTipFromAttempt(input(a));
-    expect(tip.headline).toMatch(/dragging/);
+    expect(tip.headline).toMatch(/late/);
     expect(tip.actions.map((x) => x.type)).toEqual(["enable_count_in", "set_speed", "retry"]);
   });
 
@@ -162,8 +162,8 @@ describe("quickTipFromAttempt rules", () => {
     const topMistake = { wantedMidi: 31, playedMidi: 30, count: 3 };
     const on = quickTipFromAttempt(input(attempt({}, { topMistake }), { checkNotes: true }));
     expect(on.primaryFocus).toBe("pitch");
-    expect(on.summary).toContain("G1");
-    expect(on.summary).toContain("F♯1");
+    expect(on.summary).toMatch(/tab says G,/);
+    expect(on.summary).toMatch(/playing F♯ /);
     const off = quickTipFromAttempt(input(attempt({}, { topMistake })));
     expect(off.primaryFocus).not.toBe("pitch");
   });
@@ -232,15 +232,15 @@ describe("drills", () => {
     expect(tip.drills[0].patternId).toBe("p1");
     expect(tip.drills[0].steps).toContain("fret 3 → 7 on A in bar 12");
     expect(tip.drills[tip.drills.length - 1].patternId).toBeNull();
-    expect(tip.summary).toContain("50%");
+    expect(tip.summary).toContain("bars 12–13");
   });
 
-  it("always gives 1–4 drills with known pattern ids", () => {
+  it("always gives 1–2 drills with known pattern ids", () => {
     const patterns: Pattern[] = [1, 2, 3, 4, 5].map((i) => ({ ...SHIFT, id: `p${i}` }));
     for (const s of [{ accuracy: 0.95 }, { accuracy: 0.5 }, {}]) {
       const tip = quickTipFromAttempt(input(attempt({}, s), { patterns }));
       expect(tip.drills.length).toBeGreaterThanOrEqual(1);
-      expect(tip.drills.length).toBeLessThanOrEqual(4);
+      expect(tip.drills.length).toBeLessThanOrEqual(2);
       for (const d of tip.drills) {
         if (d.patternId !== null) expect(patterns.map((p) => p.id)).toContain(d.patternId);
       }
@@ -255,6 +255,33 @@ describe("drills", () => {
       const tip = quickTipFromAttempt(input(attempt({}, { accuracy: 0.6 }), { patterns: [p] }));
       expect(tip.drills[0].title.length).toBeGreaterThan(0);
       expect(tip.drills[0].steps).toMatch(/12/);
+    }
+  });
+});
+
+describe("plain wording", () => {
+  const kinds = ["offbeat_timing", "position_shift", "string_crossing", "weak_string", "fast_notes"] as const;
+  const runs: Array<[string, Attempt]> = [
+    ["setup", attempt({ results: hits([70, 72, 68, 75, 71, 69, 73]) }, { meanOffsetMs: 71, spreadMs: 10 })],
+    ["tempo", attempt({}, { accuracy: 0.5, weakRange: { from: 12, to: 13 } })],
+    ["early", attempt({}, { meanOffsetMs: -55, spreadMs: 60, early: 9 })],
+    ["late", attempt({}, { meanOffsetMs: 55, spreadMs: 60, late: 9 })],
+    ["weak bars", attempt({}, { weakRange: { from: 5, to: 5 } })],
+    ["wrong note", attempt({}, { topMistake: { wantedMidi: 31, playedMidi: 30, count: 3 } })],
+    ["wrong octave", attempt({}, { topMistake: { wantedMidi: 31, playedMidi: 43, count: 3 } })],
+    ["clean", attempt({}, { accuracy: 0.95 })],
+    ["nothing special", attempt()],
+  ];
+  it.each(runs)("%s: two short sentences with no numbers but bars", (_, a) => {
+    const patternSets: Pattern[][] = [[], ...kinds.map((kind) => [{ ...SHIFT, kind, label: "Notes on the A string" }])];
+    for (const patterns of patternSets) {
+      const tip = quickTipFromAttempt(input(a, { checkNotes: true, patterns }));
+      expect(tip.summary.match(/[.!?](\s|$)/g)).toHaveLength(1);
+      expect(tip.headline.length).toBeLessThanOrEqual(60);
+      expect(tip.summary.length).toBeLessThanOrEqual(120);
+      const all = [tip.headline, tip.summary, ...tip.drills.flatMap((d) => [d.title, d.steps])].join(" ");
+      expect(all).not.toMatch(/\d\s?ms\b|offbeat|accuracy|against \d/i);
+      expect(`${tip.headline} ${tip.summary}`).not.toMatch(/%/);
     }
   });
 });
