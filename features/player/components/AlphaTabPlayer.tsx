@@ -27,6 +27,8 @@ import {
   getTabOnly,
   getStoredTabOnly,
   setTabOnly,
+  getShowCounts,
+  setShowCounts,
   DEFAULT_SCORE_APPEARANCE,
   getScoreAppearance,
   resolveScoreColors,
@@ -34,6 +36,9 @@ import {
   setScoreAppearance,
   getCountIn,
   setCountIn,
+  getMetronome,
+  setMetronome,
+  type StoredMetronome,
   AUDIO_SYNC_KEY,
   AUDIO_SYNC_EVENT,
   getAudioSync,
@@ -95,11 +100,27 @@ import {
   useAudioContextState,
 } from "@/features/player/data/audioEngine";
 import { playCountIn } from "@/features/player/data/clickTrack";
+import {
+  buildClickGrid,
+  heardBpm as heardBpmAt,
+  SongMetronome,
+} from "@/features/player/data/metronome";
 import { Mixer, type MixerTrack } from "./Mixer";
 import { PlayAlongOverlay } from "./playAlong/PlayAlongOverlay";
+import { CountingOverlay } from "./CountingOverlay";
 import { PlayAlongSetupDialog } from "./playAlong/PlayAlongSetupDialog";
 import { PlayAlongStrip } from "./playAlong/PlayAlongStrip";
 import { TakeReview } from "./playAlong/TakeReview";
+import { SongSoundPanel } from "./playAlong/SongSoundPanel";
+import { useTakeAnalyses } from "@/features/player/data/playAlong/useTakeAnalyses";
+import { soundTip } from "@/features/player/data/playAlong/soundTip";
+import { useRouter } from "next/navigation";
+import { usePlayhead } from "@/features/player/data/playAlong/usePlayhead";
+import { takeRate } from "@/features/player/data/playAlong/takeRecorder";
+import {
+  savePracticeSession,
+  sessionFromAnalysis,
+} from "@/features/progress/data/practiceSessions";
 import { CoachCard, type CoachContext } from "./playAlong/CoachCard";
 import type { CoachAction } from "@/features/player/data/playAlong/coach";
 import { usePlayAlong } from "@/features/player/data/playAlong/usePlayAlong";
@@ -128,6 +149,10 @@ const PERSIST_DEBOUNCE_MS = 400;
  * readable at arm's length — see the Songsterr mobile layout.
  */
 const MOBILE_NOTATION_SCALE = 1.35;
+// alphaTab's space under each line of music, and with room for the counting
+// line ("1 & 2 &") that `CountingOverlay` draws there.
+const SYSTEM_PADDING_DEFAULT = 10;
+const SYSTEM_PADDING_WITH_COUNTS = 24;
 /**
  * alphaTab's Gourlay spacing springs are tuned for a wide sheet, so on a phone
  * a bar of eighth notes stretches across the whole width and a system holds one
@@ -310,6 +335,13 @@ export function AlphaTabPlayer({
   const [countInLeft, setCountInLeft] = useState(0);
   const cancelCountInRef = useRef<(() => void) | null>(null);
   const countInTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  // The click during the song (see `metronome.ts`).
+  const [metronome, setMetronomeState] = useState<StoredMetronome>({
+    on: false,
+    volume: 0.7,
+    eighths: false,
+  });
+  const metronomeRef = useRef<SongMetronome | null>(null);
   const playerFinishedRef = useRef<() => void>(() => {});
   // Set only where `audio.volume` is ignored (iOS): the recording's level then
   // comes from this gain node instead. See the level effect below.
@@ -323,6 +355,8 @@ export function AlphaTabPlayer({
   // Read from localStorage after mount so the server and client agree on the
   // first render; the renderer itself is configured from the stored value.
   const [tabOnly, setTabOnlyState] = useState(false);
+  // The counting line under the tab; read after mount like tab-only.
+  const [showCounts, setShowCountsState] = useState(true);
   const isMobile = useIsMobile();
   // What the renderer is currently configured with, so screen-size changes
   // don't trigger a re-render of the whole sheet on every unrelated state pass.
@@ -550,6 +584,18 @@ export function AlphaTabPlayer({
             staveProfile: getTabOnly()
               ? alphaTab.StaveProfile.Tab
               : alphaTab.StaveProfile.Default,
+            systemPaddingBottom: getShowCounts()
+              ? SYSTEM_PADDING_WITH_COUNTS
+              : SYSTEM_PADDING_DEFAULT,
+          },
+          notation: {
+            // Stems, beams and rests under the tab numbers, so how long a note
+            // lasts and where the gaps are can be read without standard
+            // notation. "Automatic" would hide them whenever the file has a
+            // standard staff, even when tab-only hides that staff. "Bars"
+            // beams the notes that share a beat, so two 8ths under one click
+            // read as a pair; "Beams" left each 8th flagged on its own.
+            rhythmMode: alphaTab.TabRhythmMode.ShowWithBars,
           },
           player: {
             // The imported mp3 is the clock; alphaTab follows it and its own
@@ -793,6 +839,23 @@ export function AlphaTabPlayer({
     updateScoreAppearance(DEFAULT_SCORE_APPEARANCE);
   }
 
+  // Room under each line of music for the counting line.
+  useEffect(() => {
+    setShowCountsState(getShowCounts());
+  }, []);
+  function toggleShowCounts() {
+    const next = !showCounts;
+    setShowCountsState(next);
+    setShowCounts(next);
+    const api = apiRef.current;
+    if (!api) return;
+    api.settings.display.systemPaddingBottom = next
+      ? SYSTEM_PADDING_WITH_COUNTS
+      : SYSTEM_PADDING_DEFAULT;
+    api.updateSettings();
+    api.render();
+  }
+
   function toggleTabOnly() {
     const next = !tabOnly;
     setTabOnlyState(next);
@@ -956,6 +1019,7 @@ export function AlphaTabPlayer({
   // localStorage is read after mount so the server and client first renders agree.
   useEffect(() => {
     setCountInEnabled(getCountIn());
+    setMetronomeState(getMetronome());
   }, []);
 
   // --- synthesized reference tone -------------------------------------------
@@ -1016,11 +1080,41 @@ export function AlphaTabPlayer({
       w.__trackSynth = synth;
       w.__TrackSynth = TrackSynth;
     }
+    const click = new SongMetronome(ctx);
+    metronomeRef.current = click;
     return () => {
       synth.dispose();
       synthRef.current = null;
+      click.dispose();
+      metronomeRef.current = null;
     };
   }, []);
+
+  // The metronome follows the recording through the same mapping as the cursor.
+  useEffect(() => {
+    if (!barTimeline) return;
+    metronomeRef.current?.setClicks(
+      buildClickGrid(
+        barTimeline.beatSec ?? [],
+        barTimeline.bars,
+        { eighths: metronome.eighths },
+      ),
+    );
+  }, [barTimeline, metronome.eighths]);
+  useEffect(() => {
+    metronomeRef.current?.setSyncMap(syncMap);
+  }, [syncMap]);
+  useEffect(() => {
+    const click = metronomeRef.current;
+    click?.setVolume(metronome.volume);
+    click?.setEnabled(metronome.on);
+  }, [metronome.on, metronome.volume]);
+  useEffect(() => {
+    const audio = backingAudioRef.current;
+    const click = metronomeRef.current;
+    if (!audio || !click || !hasBacking) return;
+    return click.attach(audio);
+  }, [hasBacking]);
 
   // Notes follow whichever track is on screen.
   useEffect(() => {
@@ -1099,6 +1193,8 @@ export function AlphaTabPlayer({
             occurence: b.occurence,
             startSec: b.scoreTimeSec,
             beats: b.beats,
+            denominator: b.denominator,
+            andAt: b.andAt,
           })),
           endSec: tl.endSec,
           // Beat-level sync points: alphaTab interpolates linearly between
@@ -1417,6 +1513,12 @@ export function AlphaTabPlayer({
     if (apiRef.current) apiRef.current.isLooping = true;
   }, [initialLoopRange, barTicks, songId, applyLoopRange]);
 
+  function changeMetronome(next: StoredMetronome) {
+    unlockAudio();
+    setMetronomeState(next);
+    setMetronome(next);
+  }
+
   function toggleCountIn() {
     const next = !countInEnabled;
     setCountInEnabled(next);
@@ -1450,6 +1552,17 @@ export function AlphaTabPlayer({
     // The score model is stable once rendered; the track picks the tuning.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTrack, tuning]);
+  const loopEndScoreSec = barTimeline
+    ? barRangeEndSec(barTimeline.bars, barTimeline.endSec, loopRange)
+    : null;
+  // No clicks past the end of a loop: the rewind comes a moment after it.
+  useEffect(() => {
+    metronomeRef.current?.setStopAt(
+      looping && loopEndScoreSec !== null && syncMap
+        ? syncMap.scoreTimeToAudioTime(loopEndScoreSec)
+        : null,
+    );
+  }, [looping, loopEndScoreSec, syncMap]);
   const pa = usePlayAlong({
     enabled: playAlongOn,
     prepare: setupOpen,
@@ -1461,9 +1574,7 @@ export function AlphaTabPlayer({
     hasBacking,
     speed,
     looping,
-    loopEndSec: barTimeline
-      ? barRangeEndSec(barTimeline.bars, barTimeline.endSec, loopRange)
-      : null,
+    loopEndSec: loopEndScoreSec,
     pausePlayback: () => apiRef.current?.pause(),
     resumePlayback: () => apiRef.current?.play(),
     setSpeedPercent: (p) => changeSpeed(percentToSpeed(p)),
@@ -1490,6 +1601,51 @@ export function AlphaTabPlayer({
     [reviewing],
   );
   const stopTake = takePlayer.stop;
+  // Every take is measured as it arrives: timing, volume and length per note.
+  const takeAnalyses = useTakeAnalyses(pa.takes);
+  const reviewPlayhead = usePlayhead(takePlayer.position, takePlayer.sounding !== null);
+  const router = useRouter();
+  // The take that ended the coach's current attempt, and how it sounded.
+  const attemptTake = pa.attempt ? pa.takes.find((t) => t.attemptId === pa.attempt!.id) : undefined;
+  const attemptAnalysis = attemptTake ? takeAnalyses.get(attemptTake.id) : undefined;
+  const attemptSound = useMemo(
+    () => (attemptAnalysis ? { analysis: attemptAnalysis, tip: soundTip(attemptAnalysis) } : null),
+    [attemptAnalysis],
+  );
+  const reviewIndex = reviewing ? pa.takes.indexOf(reviewing) : -1;
+  const previousTake = reviewIndex >= 0 ? pa.takes[reviewIndex + 1] : undefined;
+  // ...and saved as a practice session, for the progress charts.
+  const savedTakes = useRef(new Set<number>());
+  useEffect(() => {
+    for (const take of pa.takes) {
+      const analysis = takeAnalyses.get(take.id);
+      if (!analysis || savedTakes.current.has(take.id)) continue;
+      savedTakes.current.add(take.id);
+      if (analysis.notes.length < 8) continue;
+      const rate = takeRate(take) ?? speed;
+      const first = take.notes[0].note;
+      const heard =
+        barTimeline?.beatSec?.length
+          ? heardBpmAt(
+              barTimeline.beatSec,
+              first.scoreTime,
+              (t) => (syncMap ? syncMap.scoreTimeToAudioTime(t) : t),
+              rate,
+            )
+          : null;
+      void savePracticeSession(
+        sessionFromAnalysis(analysis, {
+          songId,
+          bpm: heard ?? first.meta.bpm * rate,
+          speedPercent: Math.round(rate * 100),
+          bars: take.bars,
+          title: songInfo?.title ?? heading.title,
+        }),
+      );
+    }
+    // Only new analyses matter; the rest is read as it stands then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [takeAnalyses]);
   const closeReview = useCallback(() => {
     stopTake();
     setReviewId(null);
@@ -1546,6 +1702,10 @@ export function AlphaTabPlayer({
         break;
       case "retry":
         stop();
+        break;
+      case "open_drill":
+        stop();
+        router.push(`/drills/${action.drill}`);
         break;
     }
   };
@@ -1850,6 +2010,16 @@ export function AlphaTabPlayer({
                   onStop={stopTake}
                   onClose={closeReview}
                 />
+              ) : null}
+              {reviewing ? (
+                <SongSoundPanel
+                  take={reviewing}
+                  analysis={takeAnalyses.get(reviewing.id) ?? null}
+                  previous={previousTake ? (takeAnalyses.get(previousTake.id) ?? null) : null}
+                  selected={reviewNote}
+                  onNote={(n) => hearNote(n)}
+                  playheadSec={reviewPlayhead}
+                />
               ) : (
               <PlayAlongStrip
                 input={pa.input}
@@ -1904,6 +2074,17 @@ export function AlphaTabPlayer({
                         : undefined
                     }
                     layoutKey={`${selectedTrack}:${tabOnly}:${status}`}
+                  />
+                )}
+                {showCounts && status === "ready" && !overlayVisible && (
+                  <CountingOverlay
+                    apiRef={apiRef}
+                    layoutKey={`${selectedTrack}:${tabOnly}:${status}`}
+                    inkColor={scoreColors.inkColor}
+                    scale={
+                      scoreAppearance.scale *
+                      (isMobile ? MOBILE_NOTATION_SCALE : 1)
+                    }
                   />
                 )}
               </div>
@@ -2084,6 +2265,8 @@ export function AlphaTabPlayer({
             diagOpen={diagEnabled && diagOpen}
             hidden={reviewing !== null}
             coach={coachContext}
+            sound={attemptSound}
+            soundPending={pa.attempt !== null && !attemptAnalysis}
             onOpenSetup={() => {
               pa.stopActions.dismiss();
               setSetupOpen(true);
@@ -2104,6 +2287,8 @@ export function AlphaTabPlayer({
             tabOnly={tabOnly}
             onTabOnlyToggle={toggleTabOnly}
             tabOnlyDisabled={status !== "ready"}
+            showCounts={showCounts}
+            onShowCountsToggle={toggleShowCounts}
             scoreAppearance={scoreAppearance}
             scoreColors={scoreColors}
             onScoreAppearance={updateScoreAppearance}
@@ -2111,6 +2296,18 @@ export function AlphaTabPlayer({
             countIn={countInEnabled}
             onCountInToggle={toggleCountIn}
             countInDisabled={controlsDisabled}
+            metronome={metronome}
+            onMetronome={changeMetronome}
+            heardBpm={
+              barTimeline?.beatSec?.length
+                ? heardBpmAt(
+                    barTimeline.beatSec,
+                    positionMs / 1000,
+                    (t) => (syncMap ? syncMap.scoreTimeToAudioTime(t) : t),
+                    speed,
+                  )
+                : null
+            }
             offsetMs={offsetMs}
             onOffsetChange={handleOffsetChange}
             onOffsetReset={handleOffsetReset}

@@ -213,6 +213,19 @@ export function setTabOnly(value: boolean): void {
   window.localStorage.setItem(TAB_ONLY_KEY, value ? "1" : "0");
 }
 
+const SHOW_COUNTS_KEY = "learn-bass.show-counts";
+
+/** Whether the counting line ("1 & 2 &") shows under the tab. On by default. */
+export function getShowCounts(): boolean {
+  if (typeof window === "undefined") return true;
+  return window.localStorage.getItem(SHOW_COUNTS_KEY) !== "0";
+}
+
+export function setShowCounts(value: boolean): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(SHOW_COUNTS_KEY, value ? "1" : "0");
+}
+
 // --- Score appearance (global) ----------------------------------------------
 
 export interface ScoreAppearance {
@@ -405,6 +418,45 @@ export function getCountIn(): boolean {
 export function setCountIn(value: boolean): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(COUNT_IN_KEY, value ? "1" : "0");
+}
+
+// --- Metronome (global) ------------------------------------------------------
+
+const METRONOME_KEY = "learn-bass.metronome";
+
+export interface StoredMetronome {
+  on: boolean;
+  /** 0..1 */
+  volume: number;
+  /** Also click halfway between beats. */
+  eighths: boolean;
+}
+
+const DEFAULT_STORED_METRONOME: StoredMetronome = { on: false, volume: 0.7, eighths: false };
+
+export function sanitizeMetronome(x: unknown): StoredMetronome {
+  const o = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+  const volume = typeof o.volume === "number" && Number.isFinite(o.volume) ? o.volume : 0.7;
+  return {
+    on: o.on === true,
+    volume: Math.max(0, Math.min(1, volume)),
+    eighths: o.eighths === true,
+  };
+}
+
+/** The click during the song. A practice habit, so global like the count-in. */
+export function getMetronome(): StoredMetronome {
+  if (typeof window === "undefined") return DEFAULT_STORED_METRONOME;
+  try {
+    return sanitizeMetronome(JSON.parse(window.localStorage.getItem(METRONOME_KEY) ?? "null"));
+  } catch {
+    return DEFAULT_STORED_METRONOME;
+  }
+}
+
+export function setMetronome(value: StoredMetronome): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(METRONOME_KEY, JSON.stringify(sanitizeMetronome(value)));
 }
 
 // --- Audio sync settings (per song) ----------------------------------------------

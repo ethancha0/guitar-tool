@@ -13,6 +13,11 @@ import {
 
 /** Loop passes ask Claude at most this often, and only when the advice changed. */
 export const LOOP_PASS_COOLDOWN_MS = 60_000;
+/**
+ * A take is handed over a second after playback stops, then measured. The
+ * request waits this long at most for it, so the tip can speak to the sound.
+ */
+export const SOUND_WAIT_MS = 2500;
 const RECENT_MAX = 10;
 
 /**
@@ -44,6 +49,7 @@ export function useQuickTip({
   local,
   enabled,
   buildReport,
+  soundPending = false,
 }: {
   songId: string;
   attempt: Attempt | null;
@@ -53,6 +59,8 @@ export function useQuickTip({
   enabled: boolean;
   /** Builds the report for `attempt`, given the attempts before it. */
   buildReport: (attempt: Attempt, recent: readonly RecentAttempt[]) => AttemptReport | null;
+  /** This attempt's sound is still being measured. */
+  soundPending?: boolean;
 }): { tip: QuickTip | null; source: TipSource; pending: boolean } {
   const [upgrade, setUpgrade] = useState<{ id: number; text: TipText } | null>(null);
   const [pendingId, setPendingId] = useState<number | null>(null);
@@ -62,8 +70,8 @@ export function useQuickTip({
   const history = useRef<{ id: number; before: RecentAttempt[] } | null>(null);
   const lastLoopCall = useRef<{ id: number; at: number; key: string } | null>(null);
   // The latest inputs, read when a new attempt arrives without re-running for them.
-  const latest = useRef({ local, enabled, buildReport });
-  latest.current = { local, enabled, buildReport };
+  const latest = useRef({ local, enabled, buildReport, soundPending });
+  latest.current = { local, enabled, buildReport, soundPending };
 
   const attemptId = attempt?.id ?? null;
   useEffect(() => {
@@ -82,7 +90,7 @@ export function useQuickTip({
     }
     const before = history.current.before;
 
-    const { local: tip, enabled: on, buildReport: build } = latest.current;
+    const { local: tip, enabled: on } = latest.current;
     if (!on || !tip) return;
     if (attempt.context === "loop_pass") {
       // The auto-ramp and the strip cover most loop passes; only ask again
@@ -99,29 +107,50 @@ export function useQuickTip({
       lastLoopCall.current = { id: attempt.id, at: Date.now(), key };
     }
 
-    const report = build(attempt, before);
-    if (!report) return;
     const ctrl = new AbortController();
     setPendingId(attempt.id);
-    fetch("/api/coach/tip", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ report, draft: tipDraft(tip) }),
-      signal: ctrl.signal,
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { text: TipText | null } | null) => {
-        if (data?.text) setUpgrade({ id: attempt.id, text: data.text });
-        else setFellBackId(attempt.id);
+    let waited = 0;
+    let wait: ReturnType<typeof setTimeout> | null = null;
+    const send = (report: AttemptReport, draft: QuickTip) => {
+      fetch("/api/coach/tip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ report, draft: tipDraft(draft) }),
+        signal: ctrl.signal,
       })
-      .catch(() => {
-        // Offline, or aborted for a newer attempt: the local tip stays.
-        if (!ctrl.signal.aborted) setFellBackId(attempt.id);
-      })
-      .finally(() => {
-        if (!ctrl.signal.aborted) setPendingId((p) => (p === attempt.id ? null : p));
-      });
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { text: TipText | null } | null) => {
+          if (data?.text) setUpgrade({ id: attempt.id, text: data.text });
+          else setFellBackId(attempt.id);
+        })
+        .catch(() => {
+          // Offline, or aborted for a newer attempt: the local tip stays.
+          if (!ctrl.signal.aborted) setFellBackId(attempt.id);
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setPendingId((p) => (p === attempt.id ? null : p));
+        });
+    };
+    const ask = () => {
+      // Read again after waiting: the local tip may now speak to the sound.
+      const now = latest.current;
+      if (ctrl.signal.aborted) return;
+      if (now.soundPending && waited < SOUND_WAIT_MS) {
+        waited += 100;
+        wait = setTimeout(ask, 100);
+        return;
+      }
+      const report = now.buildReport(attempt, before);
+      const draft = now.local ?? tip;
+      if (!report) {
+        setPendingId((p) => (p === attempt.id ? null : p));
+        return;
+      }
+      send(report, draft);
+    };
+    ask();
     return () => {
+      if (wait) clearTimeout(wait);
       ctrl.abort();
       setPendingId((p) => (p === attempt.id ? null : p));
     };

@@ -4,6 +4,7 @@
  */
 
 import { isHit, type NoteResult } from "./playAlongSession";
+import type { AnalysisNote } from "./takeAnalysis";
 import { takeCovers, takeRateAt, takeTimeAt, type TakeAudio } from "./takeRecorder";
 import type { ScoredNote } from "./usePlayAlong";
 
@@ -14,6 +15,8 @@ export interface TakeNote {
 
 export interface Take extends TakeAudio {
   id: number;
+  /** The attempt this take is the sound of, when it ended one. */
+  attemptId?: number;
   /** Judged notes the take covers, in playing order. */
   notes: TakeNote[];
   accuracyPct: number;
@@ -111,4 +114,57 @@ export function wholeClip(take: Take): Omit<Clip, "noteAt" | "noteLength"> | nul
 export function notesToCheck(take: Take): TakeNote[] {
   const off = take.notes.filter((n) => n.result.verdict !== "perfect" && n.result.verdict !== "good");
   return off.length ? off : take.notes;
+}
+
+/** A move of this many frets or more, from one fretted note to the next, is a jump. */
+export const JUMP_FRETS = 4;
+
+/**
+ * The take's notes as the sound analysis wants them: due times in the take's
+ * samples, and written lengths in real seconds at the speed played.
+ */
+export function takeAnalysisNotes(take: Take): AnalysisNote[] {
+  const notes = take.notes;
+  const out: AnalysisNote[] = [];
+  let prevFret: number | null = null;
+  let prevTime = -Infinity;
+  notes.forEach(({ note, result }, i) => {
+    const due = takeTimeAt(take, note.audioTime);
+    const fretted = note.fret !== undefined && note.fret > 0 && !note.timingOnly;
+    const jump = fretted && prevFret !== null && Math.abs(note.fret! - prevFret) >= JUMP_FRETS;
+    // Chord partners share the previous note, not each other.
+    if (fretted && note.audioTime - prevTime > 0.012) {
+      prevFret = note.fret!;
+      prevTime = note.audioTime;
+    }
+    if (due === null) return;
+    const rate = takeRateAt(take, note.audioTime);
+    const writtenSec = (note.meta.durationBeats * 60) / note.meta.bpm;
+    out.push({
+      id: note.id,
+      dueSec: due,
+      lengthSec: (writtenSec * recordingStretch(notes, i)) / rate,
+      offsetMs: result.verdict === "miss" ? null : result.offsetMs,
+      timingOnly: note.timingOnly,
+      jump,
+    });
+  });
+  return out;
+}
+
+/**
+ * Recording seconds per score second around note `i`: the band may play
+ * slower or faster than the tab's tempo, and lengths should follow the band.
+ */
+function recordingStretch(notes: readonly TakeNote[], i: number): number {
+  const at = notes[i].note;
+  for (const j of [i + 1, i - 1, i + 2, i - 2]) {
+    const other = notes[j]?.note;
+    if (!other) continue;
+    const score = other.scoreTime - at.scoreTime;
+    if (Math.abs(score) < 0.05) continue;
+    const ratio = (other.audioTime - at.audioTime) / score;
+    if (Number.isFinite(ratio) && ratio > 0.5 && ratio < 2) return ratio;
+  }
+  return 1;
 }

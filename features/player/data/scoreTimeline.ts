@@ -7,6 +7,8 @@
  * `align/gp-to-midi.mjs`.
  */
 
+import { andAtFromTripletFeel } from "./counting";
+
 export interface BarMarker {
   /**
    * The bar's index *in the score*. This is what alphaTab's sync points address
@@ -21,6 +23,10 @@ export interface BarMarker {
   scoreTimeSec: number;
   /** Beats in the bar (time-signature numerator), for optional beat markers. */
   beats: number;
+  /** Time-signature denominator. */
+  denominator: number;
+  /** Where the "and" falls when the bar is swung (`andAtFromTripletFeel`). */
+  andAt?: number;
 }
 
 export interface ScoreTimeline {
@@ -94,6 +100,8 @@ export async function extractScoreTimeline(
       playbackIndex: i,
       scoreTimeSec: ms / 1000,
       beats: numerator,
+      denominator,
+      andAt: andAtFromTripletFeel(mb?.tripletFeel),
     });
 
     const changes =

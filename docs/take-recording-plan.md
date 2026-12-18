@@ -3,8 +3,19 @@
 Written 2026-12-14. Record your bass while you play along, hear any note back,
 and give the coach measurements of how it sounded.
 
-**Status:** steps 1 and 2 are built (2026-12-15). Next: the real bass recordings,
-then step 3.
+**Status:** steps 1 and 2 are built (2026-12-15). Steps 3 and 4 were built on
+2026-12-17 as part of [practice-feedback.md](practice-feedback.md), differently
+from the plan below; see that file. Still to do: the real bass recordings, and
+tuning the thresholds against them. Steps 5 and 6 are not built.
+
+Where 3 and 4 differ from this plan:
+
+- Volume is compared with the take's median note, not per string.
+- Each note gets a green / yellow / red grade, drawn in the Target boxes view.
+  Tapping a note there replaces the "3 standout notes" links on the coach card.
+- The coach waits up to 2.5 s for the numbers instead of giving up after 300 ms,
+  because a take is only handed over 1 s after stopping.
+- Overload is "any sample at full scale", reported first as a gain tip.
 
 ## What is built
 

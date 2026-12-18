@@ -13,6 +13,10 @@ import { beatNumber, beatUnitQuarters, stringName, type Pattern, type PatternKin
 import { TIMING_WINDOW_CONFIG, isHit, type TimingWindow } from "./playAlongSession";
 import { isEmptyProfile, type PlayerProfile, type PlayStyle, type PlayerLevel } from "./playAlongSettings";
 import type { ScoredNote } from "./usePlayAlong";
+import { DRILL_IDS, type DrillId } from "@/features/drills/data/drills";
+import type { PracticeSession } from "@/features/progress/data/practiceSessions";
+import type { SoundTip } from "./soundTip";
+import { CHECKS, type Check, type TakeAnalysis } from "./takeAnalysis";
 
 export const REPORT_LIMITS = {
   title: 120,
@@ -24,6 +28,8 @@ export const REPORT_LIMITS = {
   timeSignatures: 32,
   patterns: 5,
   cell: 40,
+  soundNotes: 12,
+  history: 10,
 } as const;
 
 export type Cell = string | number | boolean | null;
@@ -64,6 +70,34 @@ export interface AttemptReport {
   patterns: Pattern[];
   troubleNotes: Table;
   recentAttempts: Table;
+  /**
+   * How the take sounded, measured in the app from the player's own bass:
+   * Claude cannot hear it. Absent when it was not measured in time.
+   */
+  sound?: SoundReport;
+  /** Earlier days' sessions on this song, oldest first. Absent with none. */
+  history?: Table;
+}
+
+export interface SoundReport {
+  /** False: too few notes or too noisy, so only timing was graded. */
+  reliable: boolean;
+  /** Notes good on every check, percent. */
+  greenPct: number;
+  checks: Record<Check, { green: number; yellow: number; red: number }>;
+  /** How much note loudness varies, dB (standard deviation). */
+  volumeSpreadDb: number | null;
+  rangOver: number;
+  cutShort: number;
+  /** Notes after a jump of several frets went clearly worse. */
+  jumpTrouble: boolean;
+  /** Notes that overloaded the input. */
+  clippedNotes: number;
+  weakest: Check | null;
+  /** The drill the app suggests; chosen by the app, not by Claude. */
+  suggestedDrill: DrillId | null;
+  /** The notes that sounded furthest off, in playing order. */
+  standoutNotes: Table;
 }
 
 /** One earlier attempt on this song during this visit. */
@@ -112,6 +146,12 @@ export interface ReportContext {
   countInEnabled: boolean;
   /** Earlier attempts on this song, oldest first; this one is not included. */
   recent: readonly RecentAttempt[];
+  /** The take's sound analysis and the tip drawn from it, when measured. */
+  sound?: { analysis: TakeAnalysis; tip: SoundTip } | null;
+  /** Saved sessions on this song from before this visit, oldest first. */
+  history?: readonly PracticeSession[];
+  /** For history's "days ago"; defaults to now. */
+  now?: number;
 }
 
 const TROUBLE_COLUMNS = [
@@ -127,6 +167,8 @@ const TROUBLE_COLUMNS = [
   "offsetMs",
   "played",
 ];
+const SOUND_COLUMNS = ["bar", "beat", "string", "fret", "issue", "offsetMs", "levelDb", "heldPct"];
+const HISTORY_COLUMNS = ["daysAgo", "speedPercent", "bpm", "greenPct", "timingPct", "volumeGoodPct", "lengthGoodPct"];
 const RECENT_COLUMNS = [
   "context",
   "coveredFrom",
@@ -293,7 +335,69 @@ export function buildAttemptReport(attempt: Attempt, ctx: ReportContext): Attemp
     })),
     troubleNotes: { columns: TROUBLE_COLUMNS, rows: trouble },
     recentAttempts: { columns: RECENT_COLUMNS, rows: recent },
+    ...(ctx.sound ? { sound: soundReport(ctx.sound.analysis, ctx.sound.tip, byId, ctx.track.tuning) } : {}),
+    ...(ctx.history?.length ? { history: historyTable(ctx.history, ctx.now ?? Date.now()) } : {}),
   };
+}
+
+const goodPct = (c: { green: number; yellow: number; red: number }): number | null => {
+  const n = c.green + c.yellow + c.red;
+  return n ? Math.round((100 * c.green) / n) : null;
+};
+
+function soundReport(
+  a: TakeAnalysis,
+  tip: SoundTip,
+  byId: ReadonlyMap<number, ScoredNote>,
+  tuning: readonly number[],
+): SoundReport {
+  const rank = { green: 0, yellow: 1, red: 2 } as const;
+  const standout = a.notes
+    .filter((n) => n.grade !== "green" && n.issue !== null && n.issue !== "missed" && byId.has(n.id))
+    .sort((x, y) => rank[y.grade] - rank[x.grade] || x.dueSec - y.dueSec)
+    .slice(0, REPORT_LIMITS.soundNotes)
+    .sort((x, y) => x.dueSec - y.dueSec)
+    .map((n): Cell[] => {
+      const note = byId.get(n.id)!;
+      return [
+        note.bar ?? null,
+        beatNumber(note.meta),
+        note.string === undefined ? null : stringName(note.string, tuning),
+        note.fret ?? null,
+        n.issue,
+        n.offsetMs === null ? null : Math.round(n.offsetMs),
+        n.grades.volume === null || n.levelDb === null ? null : Math.round(n.levelDb),
+        n.grades.length === null || n.lengthRatio === null ? null : Math.round(n.lengthRatio * 100),
+      ];
+    });
+  const checks = {} as SoundReport["checks"];
+  for (const c of CHECKS) checks[c] = { ...a.checks[c] };
+  return {
+    reliable: a.soundReliable,
+    greenPct: a.greenPct,
+    checks,
+    volumeSpreadDb: a.volume.spreadDb,
+    rangOver: a.length.rangOver,
+    cutShort: a.length.cutShort,
+    jumpTrouble: a.jumpTrouble,
+    clippedNotes: a.clippedNotes,
+    weakest: a.weakest,
+    suggestedDrill: tip.drill,
+    standoutNotes: { columns: SOUND_COLUMNS, rows: standout },
+  };
+}
+
+function historyTable(sessions: readonly PracticeSession[], now: number): Table {
+  const rows = sessions.slice(-REPORT_LIMITS.history).map((s): Cell[] => [
+    Math.max(0, Math.round((now - s.createdAt) / 86_400_000)),
+    s.scores.speedPercent,
+    s.bpm,
+    s.scores.greenPct,
+    s.scores.timingPct,
+    goodPct(s.scores.volume),
+    goodPct(s.scores.length),
+  ]);
+  return { columns: HISTORY_COLUMNS, rows };
 }
 
 // --- tip text ----------------------------------------------------------------
@@ -379,7 +483,8 @@ const isBool = (x: unknown): x is boolean => typeof x === "boolean";
 const hasOnly = (o: Obj, keys: readonly string[]) => Object.keys(o).every((k) => keys.includes(k));
 
 const CONTEXTS: readonly AttemptContext[] = ["song_end", "stopped", "loop_pass"];
-const FOCUSES: readonly CoachFocus[] = ["setup", "tempo", "timing", "consistency", "pitch", "momentum"];
+const FOCUSES: readonly CoachFocus[] = ["setup", "tempo", "timing", "consistency", "pitch", "momentum", "touch"];
+const ISSUES = ["early", "late", "weak", "loud", "short", "long"];
 const KINDS: readonly PatternKind[] = [
   "offbeat_timing",
   "position_shift",
@@ -557,7 +662,47 @@ export function isAttemptReport(x: unknown): x is AttemptReport {
     x.patterns.length <= REPORT_LIMITS.patterns &&
     x.patterns.every((pt) => isPattern(pt, barCount)) &&
     isTable(x.troubleNotes, TROUBLE_COLUMNS, REPORT_LIMITS.troubleNotes) &&
-    isTable(x.recentAttempts, RECENT_COLUMNS, REPORT_LIMITS.recentAttempts)
+    isTable(x.recentAttempts, RECENT_COLUMNS, REPORT_LIMITS.recentAttempts) &&
+    (x.sound === undefined || isSoundReport(x.sound)) &&
+    (x.history === undefined || isTable(x.history, HISTORY_COLUMNS, REPORT_LIMITS.history))
+  );
+}
+
+const isCounts = (x: unknown) =>
+  isObj(x) && hasOnly(x, ["green", "yellow", "red"]) && ["green", "yellow", "red"].every((k) => isInt(x[k], 0, MAX_NOTES));
+
+function isSoundReport(x: unknown): x is SoundReport {
+  if (!isObj(x)) return false;
+  const checks = x.checks;
+  const notes = x.standoutNotes;
+  return (
+    hasOnly(x, [
+      "reliable",
+      "greenPct",
+      "checks",
+      "volumeSpreadDb",
+      "rangOver",
+      "cutShort",
+      "jumpTrouble",
+      "clippedNotes",
+      "weakest",
+      "suggestedDrill",
+      "standoutNotes",
+    ]) &&
+    isBool(x.reliable) &&
+    isInt(x.greenPct, 0, 100) &&
+    isObj(checks) &&
+    hasOnly(checks, CHECKS) &&
+    CHECKS.every((c) => isCounts(checks[c])) &&
+    (x.volumeSpreadDb === null || isNum(x.volumeSpreadDb, 0, 200)) &&
+    isInt(x.rangOver, 0, MAX_NOTES) &&
+    isInt(x.cutShort, 0, MAX_NOTES) &&
+    isBool(x.jumpTrouble) &&
+    isInt(x.clippedNotes, 0, MAX_NOTES) &&
+    (x.weakest === null || CHECKS.includes(x.weakest as Check)) &&
+    (x.suggestedDrill === null || DRILL_IDS.includes(x.suggestedDrill as DrillId)) &&
+    isTable(notes, SOUND_COLUMNS, REPORT_LIMITS.soundNotes) &&
+    (notes as Table).rows.every((r) => r[4] === null || ISSUES.includes(r[4] as string))
   );
 }
 
@@ -599,7 +744,7 @@ export function pickTipText(t: TipText): TipText {
   };
 }
 
-const ACTION_TYPES = ["set_speed", "loop_bars", "enable_count_in", "adjust_timing", "retry"];
+const ACTION_TYPES = ["set_speed", "loop_bars", "enable_count_in", "adjust_timing", "retry", "open_drill"];
 
 function isAction(x: unknown, barCount: number): boolean {
   if (!isObj(x) || !ACTION_TYPES.includes(x.type as string) || !isStr(x.label, 40)) return false;
@@ -615,6 +760,8 @@ function isAction(x: unknown, barCount: number): boolean {
       );
     case "adjust_timing":
       return hasOnly(x, ["type", "label", "offsetMs"]) && isNum(x.offsetMs, -1000, 1000);
+    case "open_drill":
+      return hasOnly(x, ["type", "label", "drill"]) && DRILL_IDS.includes(x.drill as DrillId);
     default:
       return hasOnly(x, ["type", "label"]);
   }

@@ -72,14 +72,24 @@ export function useTakePlayer(
   const stopNow = useRef<(() => void) | null>(null);
   /** Each request outdates the ones before it, including any still waiting. */
   const request = useRef(0);
+  /** Where the sounding bass is in its take, for a playhead. */
+  const at = useRef<{ ctx: AudioContext; when: number; from: number; end: number } | null>(null);
 
   const stop = useCallback(() => {
     request.current += 1;
     stopNow.current?.();
     stopNow.current = null;
+    at.current = null;
     song.current?.pause();
     synth.current?.stop();
     setSounding(null);
+  }, []);
+
+  /** Take seconds the bass playback has reached, or null when silent. */
+  const position = useCallback((): number | null => {
+    const a = at.current;
+    if (!a) return null;
+    return Math.min(a.end, a.from + Math.max(0, a.ctx.currentTime - a.when));
   }, []);
 
   useEffect(
@@ -197,6 +207,7 @@ export function useTakePlayer(
       gain.gain.linearRampToValueAtTime(0, when + duration);
       source.connect(gain).connect(ctx.destination);
       source.start(when, from, duration);
+      at.current = { ctx, when, from, end: from + duration };
       source.onended = ended;
       stopNow.current = () => {
         source.onended = null;
@@ -212,5 +223,5 @@ export function useTakePlayer(
     [startSong, stop],
   );
 
-  return { play, stop, sounding };
+  return { play, stop, sounding, position };
 }

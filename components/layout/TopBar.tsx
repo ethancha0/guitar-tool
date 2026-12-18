@@ -18,6 +18,20 @@ export function TopBar() {
         >
           <Wordmark />
         </Link>
+        <nav aria-label="Sections" className="glass mr-auto flex h-12 items-center gap-0.5 rounded-full px-1 text-[15px] font-semibold sm:px-1.5">
+          {[
+            { href: "/drills", label: "Drills" },
+            { href: "/progress", label: "Progress" },
+          ].map((l) => (
+            <Link
+              key={l.href}
+              href={l.href}
+              className="press rounded-full px-2.5 py-2 hover:bg-ink/[0.06] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent"
+            >
+              {l.label}
+            </Link>
+          ))}
+        </nav>
         <div className="glass flex h-12 min-w-0 items-center rounded-full px-0.5">
           <ThemeToggle />
           <AuthButton />

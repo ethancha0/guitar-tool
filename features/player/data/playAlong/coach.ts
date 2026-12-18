@@ -7,7 +7,9 @@
  */
 
 import { snapSpeedPercent, SPEED_KEYBOARD_PERCENT_MAX } from "../playbackSpeed";
+import { DRILLS, type DrillId } from "@/features/drills/data/drills";
 import { pitchClassName } from "./describe";
+import type { SoundTip } from "./soundTip";
 import type { Pattern, PatternKind } from "./patterns";
 import type { NoteResult, Summary } from "./playAlongSession";
 import {
@@ -38,14 +40,15 @@ export interface Attempt {
   stop: { cause: StopCause; fromBar: number | null; stops: number } | null;
 }
 
-export type CoachFocus = "setup" | "tempo" | "timing" | "consistency" | "pitch" | "momentum";
+export type CoachFocus = "setup" | "tempo" | "timing" | "consistency" | "pitch" | "momentum" | "touch";
 
 export type CoachAction =
   | { type: "set_speed"; speedPercent: number; label: string }
   | { type: "loop_bars"; fromBar: number; toBar: number; label: string }
   | { type: "enable_count_in"; label: string }
   | { type: "adjust_timing"; offsetMs: number; label: string }
-  | { type: "retry"; label: string };
+  | { type: "retry"; label: string }
+  | { type: "open_drill"; drill: DrillId; label: string };
 
 export interface Drill {
   /** The pattern this drill works on, or null for a general drill. */
@@ -68,7 +71,12 @@ export interface CoachInput {
   patterns: Pattern[];
   checkNotes: boolean;
   countInEnabled: boolean;
+  /** How the take sounded, once measured (see `soundTip.ts`). */
+  sound?: SoundTip | null;
 }
+
+/** Sound tips the coach passes on; timing is already the coach's own. */
+const TOUCH_TOPICS: ReadonlyArray<SoundTip["topic"]> = ["volume", "length", "shift", "gain"];
 
 /** A short loop pass is still worth a tip, just a noisier one. */
 export const LOOP_PASS_MIN_NOTES = 4;
@@ -98,7 +106,7 @@ export function isCoachable(a: Attempt): boolean {
 }
 
 export function quickTipFromAttempt(input: CoachInput): QuickTip {
-  const { attempt, patterns, checkNotes, countInEnabled } = input;
+  const { attempt, patterns, checkNotes, countInEnabled, sound } = input;
   const s = attempt.summary;
   const pct = Math.round(s.accuracy * 100);
   const current = attempt.playbackSpeedPercent;
@@ -153,7 +161,16 @@ export function quickTipFromAttempt(input: CoachInput): QuickTip {
     }
     // 6. The same wrong note, again and again.
     if (checkNotes && s.topMistake && s.topMistake.count >= 2) match("pitch");
-    // 7. A clean pass earns a step back toward full speed.
+    // 7. Right notes on time, but they sounded uneven, cut short or left ringing.
+    // Wrong notes, misses and timing come first: only a run that is otherwise
+    // fine gets a tip about touch.
+    if (focus === null && sound && TOUCH_TOPICS.includes(sound.topic)) {
+      match("touch");
+      if (sound.drill && ctx !== "loop_pass") {
+        addAction({ type: "open_drill", drill: sound.drill, label: `Try ${DRILLS[sound.drill].title}` });
+      }
+    }
+    // 8. A clean pass earns a step back toward full speed.
     if (isCleanPass(s)) {
       match("momentum");
       const faster = snap(fasterSpeed(current, attempt.targetSpeedPercent));
@@ -174,9 +191,10 @@ export function quickTipFromAttempt(input: CoachInput): QuickTip {
     focusDrill(primaryFocus, attempt, timingDirection),
   ].slice(0, MAX_DRILLS);
 
+  const touch = primaryFocus === "touch" && sound ? sound : null;
   return {
-    headline: headline(primaryFocus, timingDirection, pct),
-    summary: summaryText(primaryFocus, timingDirection, attempt, patterns[0]),
+    headline: touch ? touch.headline : headline(primaryFocus, timingDirection, pct),
+    summary: touch ? touch.summary : summaryText(primaryFocus, timingDirection, attempt, patterns[0]),
     primaryFocus,
     actions: finalActions,
     drills,
@@ -276,6 +294,8 @@ function headline(
       return "One note keeps coming out wrong.";
     case "momentum":
       return "Nice, that was clean!";
+    case "touch":
+      return "The notes are right. Now make them sound even.";
   }
 }
 
@@ -317,6 +337,8 @@ function summaryText(
       return a.playbackSpeedPercent < a.targetSpeedPercent
         ? "Try it a little faster next."
         : "Keep it up, or move on to the next part.";
+    case "touch":
+      return "Listen to each note: same loudness, and stop it where the tab says.";
     case "tempo":
     case "consistency": {
       if (top) return PATTERN_ADVICE[top.kind](top, barListText(top.bars));
@@ -336,6 +358,7 @@ function summaryText(
 function encouragement(focus: CoachFocus, s: Summary): string {
   if (focus === "momentum") return `Best streak: ${s.bestStreak} notes. Keep it rolling.`;
   if (focus === "setup") return "Once the timing is set, these will count as on time.";
+  if (focus === "touch") return "Getting the notes right was the hard part. This is polish.";
   if (s.bestStreak >= 8) return `You strung ${s.bestStreak} notes together. That's the feel to chase.`;
   return "Slow and right beats fast and messy. You'll get there.";
 }
@@ -415,6 +438,11 @@ export function focusDrill(
         s.topMistake
           ? `Find the ${pitchClassName(s.topMistake.wantedMidi)} on the tab, play it 5 times slowly, then play the bar it's in.`
           : "Play the section slowly and check each fret before you pluck.",
+      );
+    case "touch":
+      return d(
+        "Make every note sound the same",
+        `Play ${where} slowly. Tap a box in Review take to hear any note that sounded off, then play just that one a few times.`,
       );
     case "momentum":
       return d(

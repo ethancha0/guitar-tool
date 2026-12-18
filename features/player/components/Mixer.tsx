@@ -8,7 +8,7 @@ import { Select } from "@/components/ui/Select";
 import { Slider } from "@/components/ui/Slider";
 import { SwitchRow } from "@/components/ui/Switch";
 import { cn } from "@/lib/cn";
-import type { ScoreAppearance } from "@/features/library/data/songStore";
+import type { ScoreAppearance, StoredMetronome } from "@/features/library/data/songStore";
 import {
   SPEED_PERCENT_MIN,
   SPEED_PERCENT_STEP,
@@ -39,6 +39,9 @@ interface MixerProps {
   tabOnly: boolean;
   onTabOnlyToggle: () => void;
   tabOnlyDisabled?: boolean;
+  /** The counting line ("1 & 2 &") under the tab. */
+  showCounts: boolean;
+  onShowCountsToggle: () => void;
   scoreAppearance: ScoreAppearance;
   /** Colours as drawn now, which follow the theme until one is picked. */
   scoreColors: Pick<
@@ -51,6 +54,11 @@ interface MixerProps {
   countIn: boolean;
   onCountInToggle: () => void;
   countInDisabled?: boolean;
+  /** The click during the song. */
+  metronome: StoredMetronome;
+  onMetronome: (next: StoredMetronome) => void;
+  /** Beats per minute the player hears at the playhead, speed included. */
+  heardBpm: number | null;
   offsetMs: number;
   onOffsetChange: (nextMs: number) => void;
   onOffsetReset: () => void;
@@ -179,6 +187,8 @@ export function Mixer({
   tabOnly,
   onTabOnlyToggle,
   tabOnlyDisabled,
+  showCounts,
+  onShowCountsToggle,
   scoreAppearance,
   scoreColors,
   onScoreAppearance,
@@ -186,6 +196,9 @@ export function Mixer({
   countIn,
   onCountInToggle,
   countInDisabled,
+  metronome,
+  onMetronome,
+  heardBpm,
   offsetMs,
   onOffsetChange,
   onOffsetReset,
@@ -245,7 +258,9 @@ export function Mixer({
           max={SPEED_SLIDER_MAX}
           step={SPEED_PERCENT_STEP}
           value={speedSliderPercent}
-          format={() => `${speedPercent}%`}
+          format={() =>
+            heardBpm ? `${speedPercent}% · ${Math.round(heardBpm)} BPM` : `${speedPercent}%`
+          }
           onChange={onSpeedPercent}
           disabled={speedDisabled}
         />
@@ -258,9 +273,43 @@ export function Mixer({
             disabled={countInDisabled}
           />
           <SwitchRow
+            label="Metronome"
+            detail="A click on every beat, with the song"
+            checked={metronome.on}
+            onChange={() => onMetronome({ ...metronome, on: !metronome.on })}
+          />
+          {metronome.on && (
+            <>
+              <SwitchRow
+                label="Click the 8th notes too"
+                detail="A softer click on each “and”"
+                checked={metronome.eighths}
+                onChange={() => onMetronome({ ...metronome, eighths: !metronome.eighths })}
+              />
+              <div className="pb-2">
+                <SettingSlider
+                  label="Click volume"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={metronome.volume}
+                  format={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onMetronome({ ...metronome, volume: v })}
+                />
+              </div>
+            </>
+          )}
+          <SwitchRow
             label="Tab only"
             checked={tabOnly}
             onChange={onTabOnlyToggle}
+            disabled={tabOnlyDisabled}
+          />
+          <SwitchRow
+            label="Count under the tab"
+            detail="1 & 2 &, in bold where you pluck"
+            checked={showCounts}
+            onChange={onShowCountsToggle}
             disabled={tabOnlyDisabled}
           />
         </div>

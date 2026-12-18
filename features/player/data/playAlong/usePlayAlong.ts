@@ -135,6 +135,8 @@ const MIN_FREQ_FLOOR = 24;
  * instead of finalising them as misses first.
  */
 const TIMING_ONLY_GRACE_SEC = 0.35;
+/** An attempt and the take that ended with it are made this close together. */
+const ATTEMPT_PAIR_SEC = 0.75;
 /** The rewind that follows a loop wrap lands well within this. */
 const WRAP_SEEK_MS = 2000;
 
@@ -183,6 +185,8 @@ export function usePlayAlong(a: Args) {
     setStopState(info);
   }, []);
   const attemptIdRef = useRef(0);
+  /** When each recent attempt was made, on the audio clock, to pair it with its take. */
+  const attemptTimesRef = useRef<Array<{ id: number; ctxTime: number }>>([]);
   const targetPercentRef = useRef(Math.round(a.speed * 100));
   const selfSpeedRef = useRef<number | null>(null);
   const pluckTimesRef = useRef<number[]>([]);
@@ -453,6 +457,13 @@ export function usePlayAlong(a: Args) {
         .map((r) => noteById.current.get(r.id)?.bar)
         .filter((b): b is number => b !== undefined);
       attemptIdRef.current += 1;
+      const now = getAudioContext()?.currentTime;
+      if (now !== undefined) {
+        attemptTimesRef.current = [
+          ...attemptTimesRef.current.slice(-7),
+          { id: attemptIdRef.current, ctxTime: now },
+        ];
+      }
       return {
         id: attemptIdRef.current,
         context,
@@ -571,6 +582,11 @@ export function usePlayAlong(a: Args) {
       recorder.finish(ctx.currentTime, latencySec(), (sound) => {
         const take = makeTake(takeIdRef.current + 1, sound, notes, results);
         if (!take) return;
+        // The attempt made as this take ended, if any (a plain pause makes none).
+        const paired = attemptTimesRef.current
+          .filter((t) => Math.abs(t.ctxTime - sound.endCtx) < ATTEMPT_PAIR_SEC)
+          .pop();
+        if (paired) take.attemptId = paired.id;
         takeIdRef.current += 1;
         setTakes((prev) => [take, ...prev].slice(0, MAX_TAKES));
       });

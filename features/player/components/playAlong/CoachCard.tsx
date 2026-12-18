@@ -25,6 +25,9 @@ import type { ScoredNote, StopInfo, TrackInfo } from "@/features/player/data/pla
 import { recentBefore, useQuickTip, type TipSource } from "@/features/player/data/playAlong/useQuickTip";
 import { CHAT_LIMITS, type ChatMessage } from "@/features/player/data/playAlong/chat";
 import { useCoachChat } from "@/features/player/data/playAlong/useCoachChat";
+import type { SoundTip } from "@/features/player/data/playAlong/soundTip";
+import type { TakeAnalysis } from "@/features/player/data/playAlong/takeAnalysis";
+import { usePracticeSessions } from "@/features/progress/data/practiceSessions";
 
 /** What the coach tells Claude about the song and setup, beyond the attempt. */
 export interface CoachContext {
@@ -64,6 +67,8 @@ export function CoachCard({
   coach,
   onOpenSetup,
   onAction,
+  sound = null,
+  soundPending = false,
 }: {
   attempt: Attempt | null;
   stop: StopInfo | null;
@@ -80,7 +85,19 @@ export function CoachCard({
   coach: CoachContext;
   onOpenSetup: () => void;
   onAction: (a: CoachAction) => void;
+  /** How this attempt's take sounded, once measured. */
+  sound?: { analysis: TakeAnalysis; tip: SoundTip } | null;
+  /** This attempt's take is still being measured. */
+  soundPending?: boolean;
 }) {
+  // Earlier days on this song, for the coach to compare with. Sessions from
+  // this visit are already in the report's recent attempts.
+  const [visitStart] = useState(() => Date.now());
+  const saved = usePracticeSessions({ songId: coach.songId });
+  const history = useMemo(
+    () => saved.sessions.filter((x) => x.createdAt < visitStart),
+    [saved.sessions, visitStart],
+  );
   const patterns = useMemo(
     () =>
       attempt && quickTips && isCoachable(attempt)
@@ -94,9 +111,9 @@ export function CoachCard({
   const localTip = useMemo<QuickTip | null>(
     () =>
       attempt && patterns
-        ? quickTipFromAttempt({ attempt, patterns, checkNotes, countInEnabled })
+        ? quickTipFromAttempt({ attempt, patterns, checkNotes, countInEnabled, sound: sound?.tip ?? null })
         : null,
-    [attempt, patterns, checkNotes, countInEnabled],
+    [attempt, patterns, checkNotes, countInEnabled, sound],
   );
   const buildReport = useCallback(
     (a: Attempt, recent: readonly RecentAttempt[]) =>
@@ -113,9 +130,11 @@ export function CoachCard({
             latencyCalibrated: coach.latencyCalibrated,
             countInEnabled,
             recent,
+            sound,
+            history,
           })
         : null,
-    [coach, patterns, tuning, notes, checkNotes, countInEnabled],
+    [coach, patterns, tuning, notes, checkNotes, countInEnabled, sound, history],
   );
   const { tip, source, pending } = useQuickTip({
     songId: coach.songId,
@@ -123,6 +142,7 @@ export function CoachCard({
     local: localTip,
     enabled: quickTips,
     buildReport,
+    soundPending,
   });
 
   const coachChat = useCoachChat();
