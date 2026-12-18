@@ -39,6 +39,9 @@ interface MixerProps {
   tabOnly: boolean;
   onTabOnlyToggle: () => void;
   tabOnlyDisabled?: boolean;
+  /** The counting line ("1 & 2 &") under the tab. */
+  showCounts: boolean;
+  onShowCountsToggle: () => void;
   scoreAppearance: ScoreAppearance;
   /** Colours as drawn now, which follow the theme until one is picked. */
   scoreColors: Pick<
@@ -184,6 +187,8 @@ export function Mixer({
   tabOnly,
   onTabOnlyToggle,
   tabOnlyDisabled,
+  showCounts,
+  onShowCountsToggle,
   scoreAppearance,
   scoreColors,
   onScoreAppearance,
@@ -298,6 +303,13 @@ export function Mixer({
             label="Tab only"
             checked={tabOnly}
             onChange={onTabOnlyToggle}
+            disabled={tabOnlyDisabled}
+          />
+          <SwitchRow
+            label="Count under the tab"
+            detail="1 & 2 &, in bold where you pluck"
+            checked={showCounts}
+            onChange={onShowCountsToggle}
             disabled={tabOnlyDisabled}
           />
         </div>

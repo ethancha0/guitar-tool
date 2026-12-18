@@ -213,6 +213,19 @@ export function setTabOnly(value: boolean): void {
   window.localStorage.setItem(TAB_ONLY_KEY, value ? "1" : "0");
 }
 
+const SHOW_COUNTS_KEY = "learn-bass.show-counts";
+
+/** Whether the counting line ("1 & 2 &") shows under the tab. On by default. */
+export function getShowCounts(): boolean {
+  if (typeof window === "undefined") return true;
+  return window.localStorage.getItem(SHOW_COUNTS_KEY) !== "0";
+}
+
+export function setShowCounts(value: boolean): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(SHOW_COUNTS_KEY, value ? "1" : "0");
+}
+
 // --- Score appearance (global) ----------------------------------------------
 
 export interface ScoreAppearance {

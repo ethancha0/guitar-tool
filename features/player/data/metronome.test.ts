@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildClickGrid, firstAtOrAfter, heardBpm } from "./metronome";
+import { andAtFromTripletFeel, buildClickGrid, firstAtOrAfter, heardBpm } from "./metronome";
 
 // Two bars of 4/4 at 120 BPM: a beat every 0.5 s.
 const beats = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5];
-const bars = [0, 2];
+const bars = [{ startSec: 0 }, { startSec: 2 }];
 
 describe("buildClickGrid", () => {
   it("clicks every beat and accents beat 1", () => {
@@ -21,10 +21,51 @@ describe("buildClickGrid", () => {
     expect(grid.filter((c) => c.offbeat).every((c) => !c.accent)).toBe(true);
   });
 
+  it("puts the swung and two-thirds of the way through the beat", () => {
+    const swung = bars.map((b) => ({ ...b, andAt: 2 / 3 }));
+    const ands = buildClickGrid(beats, swung, { eighths: true })
+      .filter((c) => c.offbeat)
+      .map((c) => c.scoreTime);
+    expect(ands[0]).toBeCloseTo(1 / 3);
+    expect(ands[1]).toBeCloseTo(0.5 + 1 / 3);
+  });
+
+  it("clicks 6/8 in two, with the 8ths between as the softer clicks", () => {
+    // Two bars of 6/8: an 8th every 0.25 s.
+    const eighths = Array.from({ length: 12 }, (_, i) => i * 0.25);
+    const sixEight = [
+      { startSec: 0, beats: 6, denominator: 8 },
+      { startSec: 1.5, beats: 6, denominator: 8 },
+    ];
+    const plain = buildClickGrid(eighths, sixEight);
+    expect(plain.map((c) => c.scoreTime)).toEqual([0, 0.75, 1.5, 2.25]);
+    expect(plain.filter((c) => c.accent).map((c) => c.scoreTime)).toEqual([0, 1.5]);
+
+    const sub = buildClickGrid(eighths, sixEight, { eighths: true });
+    expect(sub).toHaveLength(12);
+    expect(sub.filter((c) => !c.offbeat).map((c) => c.scoreTime)).toEqual([0, 0.75, 1.5, 2.25]);
+  });
+
+  it("follows a change of time signature", () => {
+    // A bar of 4/4 at 0.5 s a beat, then a bar of 6/8 at 0.25 s an 8th.
+    const mixed = [0, 0.5, 1, 1.5, 2, 2.25, 2.5, 2.75, 3, 3.25];
+    const grid = buildClickGrid(mixed, [{ startSec: 0 }, { startSec: 2, beats: 6, denominator: 8 }]);
+    expect(grid.map((c) => c.scoreTime)).toEqual([0, 0.5, 1, 1.5, 2, 2.75]);
+  });
+
   it("keeps clicks in time order", () => {
     const grid = buildClickGrid(beats, bars, { eighths: true });
     const times = grid.map((c) => c.scoreTime);
     expect([...times].sort((a, b) => a - b)).toEqual(times);
+  });
+});
+
+describe("andAtFromTripletFeel", () => {
+  it("moves the and for 8th-note feels only", () => {
+    expect(andAtFromTripletFeel(2)).toBeCloseTo(2 / 3);
+    expect(andAtFromTripletFeel(4)).toBe(0.75);
+    expect(andAtFromTripletFeel(1)).toBeUndefined();
+    expect(andAtFromTripletFeel(0)).toBeUndefined();
   });
 });
 

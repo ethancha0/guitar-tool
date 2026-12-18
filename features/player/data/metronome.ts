@@ -16,6 +16,9 @@
 
 import { AudioClock, type Anchor } from "./audioClock";
 import { scheduleClick } from "./clickTrack";
+import { meterOf } from "./counting";
+
+export { andAtFromTripletFeel } from "./counting";
 import type { SyncMap } from "./syncMap";
 
 export interface MetronomeClick {
@@ -29,26 +32,65 @@ export interface MetronomeClick {
 
 const EPS = 1e-3;
 
+/** A bar, as far as the clicks care. */
+export interface ClickBar {
+  /** Score time of the bar's first beat, seconds. */
+  startSec: number;
+  /** Time signature. Without it, 4/4. */
+  beats?: number;
+  denominator?: number;
+  /**
+   * Where the "and" falls, as a fraction of the click: 0.5 straight, 2/3 in a
+   * swing or shuffle. From the score's triplet feel.
+   */
+  andAt?: number;
+}
+
 /**
  * Every click in the song, in order. `beatSec` is every beat (downbeats
- * included); `barStartSec` marks which ones get the accent.
+ * included), one per time-signature unit; `bars` says where each bar starts
+ * and how it is counted (`meterOf`, the same rule as the counting line).
+ *
+ * - Simple time: a click per beat, the "and" between them when `eighths`.
+ * - 6/8, 9/8, 12/8: a click every third 8th, the two between them when
+ *   `eighths`, so 6/8 is "1 & a 2 & a", not six equal clicks.
+ * - Swing: the "and" falls at `andAt`, not halfway.
  */
 export function buildClickGrid(
   beatSec: readonly number[],
-  barStartSec: readonly number[],
+  bars: readonly ClickBar[],
   opts: { eighths?: boolean } = {},
 ): MetronomeClick[] {
-  const bars = [...barStartSec].sort((a, b) => a - b);
-  let bar = 0;
+  const sorted = [...bars].sort((a, b) => a.startSec - b.startSec);
+  let bar = -1;
+  let inBar = 0;
   const out: MetronomeClick[] = [];
   for (let i = 0; i < beatSec.length; i++) {
     const t = beatSec[i];
-    while (bar < bars.length && bars[bar] < t - EPS) bar++;
-    out.push({ scoreTime: t, accent: bar < bars.length && Math.abs(bars[bar] - t) <= EPS, offbeat: false });
+    let moved = false;
+    while (bar + 1 < sorted.length && sorted[bar + 1].startSec <= t + EPS) {
+      bar++;
+      moved = true;
+    }
+    inBar = moved ? 0 : inBar + 1;
+    const b = bar >= 0 ? sorted[bar] : undefined;
+    const accent = b !== undefined && Math.abs(b.startSec - t) <= EPS;
+    const meter = meterOf(b?.beats ?? 4, b?.denominator ?? 4);
+
+    if (meter.compound) {
+      // The beats here are 8ths: every third one is the click.
+      const main = inBar % 3 === 0;
+      if (main) out.push({ scoreTime: t, accent, offbeat: false });
+      else if (opts.eighths) out.push({ scoreTime: t, accent: false, offbeat: true });
+      continue;
+    }
+
+    out.push({ scoreTime: t, accent, offbeat: false });
     if (!opts.eighths) continue;
     const next = beatSec[i + 1] ?? (i > 0 ? t + (t - beatSec[i - 1]) : null);
     if (next !== null && next - t > EPS) {
-      out.push({ scoreTime: (t + next) / 2, accent: false, offbeat: true });
+      const at = b?.andAt ?? 0.5;
+      out.push({ scoreTime: t + (next - t) * at, accent: false, offbeat: true });
     }
   }
   return out;

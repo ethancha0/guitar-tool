@@ -1,6 +1,7 @@
 "use client";
 
 import { deleteBackingAudio } from "@/features/player/data/audioStore";
+import { deleteSongSessions } from "@/features/progress/data/practiceSessions";
 import { removeImportedSong } from "./songStore";
 import { deleteSongFromAccount } from "./supabaseSongStore";
 
@@ -18,6 +19,11 @@ import { deleteSongFromAccount } from "./supabaseSongStore";
 export async function deleteSong(songId: string): Promise<void> {
   await deleteSongFromAccount(songId);
   removeImportedSong(songId);
+  try {
+    await deleteSongSessions(songId);
+  } catch (err) {
+    console.error("[deleteSong] could not delete practice sessions", err);
+  }
   try {
     await deleteBackingAudio(songId);
   } catch (err) {

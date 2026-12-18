@@ -97,3 +97,44 @@ create policy "Users can delete their song files"
     bucket_id = 'song-files'
     and (storage.foldername(name))[1] = (select auth.uid()::text)
   );
+
+-- Practice sessions: one graded take of a song or a drill, for progress charts.
+-- Only numbers are stored; the take's audio stays on the player's device, so
+-- audio_path is null for now (kept for a later, opt-in upload).
+-- song_id is text, like songs.id, and has no foreign key: bundled songs have no
+-- row in songs. The app deletes a song's sessions when it deletes the song.
+create table if not exists public.practice_sessions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  song_id text,
+  drill text check (drill in ('even-eighths', 'long-short', 'finger-check', 'the-shift')),
+  bpm integer not null check (bpm between 1 and 1000),
+  scores jsonb not null,
+  notes jsonb not null default '[]'::jsonb,
+  audio_path text,
+  created_at timestamptz not null default now(),
+  constraint practice_sessions_song_or_drill check ((song_id is null) <> (drill is null))
+);
+
+create index if not exists practice_sessions_user_created
+  on public.practice_sessions (user_id, created_at desc);
+
+alter table public.practice_sessions enable row level security;
+
+drop policy if exists "Users can read their practice sessions" on public.practice_sessions;
+create policy "Users can read their practice sessions"
+  on public.practice_sessions for select
+  to authenticated
+  using (user_id = (select auth.uid()));
+
+drop policy if exists "Users can insert their practice sessions" on public.practice_sessions;
+create policy "Users can insert their practice sessions"
+  on public.practice_sessions for insert
+  to authenticated
+  with check (user_id = (select auth.uid()));
+
+drop policy if exists "Users can delete their practice sessions" on public.practice_sessions;
+create policy "Users can delete their practice sessions"
+  on public.practice_sessions for delete
+  to authenticated
+  using (user_id = (select auth.uid()));

@@ -624,6 +624,10 @@ export interface BarTimeline {
     occurence?: number;
     /** Beats in the bar (time-signature numerator), for the count-in. */
     beats?: number;
+    /** Time-signature denominator, for the metronome. */
+    denominator?: number;
+    /** Where a swung "and" falls, for the metronome. */
+    andAt?: number;
   }>;
   /** Score end time in seconds. */
   endSec: number;
