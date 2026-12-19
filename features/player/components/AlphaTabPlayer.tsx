@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AudioWaveform,
+  ListMusic,
   Music,
   Printer,
   SkipBack,
@@ -111,6 +112,17 @@ import { CountingOverlay } from "./CountingOverlay";
 import { PlayAlongSetupDialog } from "./playAlong/PlayAlongSetupDialog";
 import { PlayAlongStrip } from "./playAlong/PlayAlongStrip";
 import { TakeReview } from "./playAlong/TakeReview";
+import { RecordingsPanel, type RecordingListen } from "./playAlong/RecordingsPanel";
+import {
+  formatSec,
+  recordingSec,
+  recordState,
+  type Recording,
+} from "@/features/player/data/playAlong/recordings";
+import { useCleanBass } from "@/features/player/data/playAlong/useCleanBass";
+import { floatToPcm } from "@/features/player/data/playAlong/cleanBassRender";
+import { encodeWav } from "@/features/player/data/playAlong/wav";
+import { takeForFile } from "@/features/player/data/playAlong/takeRecorder";
 import { SongSoundPanel } from "./playAlong/SongSoundPanel";
 import { useTakeAnalyses } from "@/features/player/data/playAlong/useTakeAnalyses";
 import { soundTip } from "@/features/player/data/playAlong/soundTip";
@@ -1545,6 +1557,11 @@ export function AlphaTabPlayer({
   // --- play along ---------------------------------------------------------
   const [playAlongOn, setPlayAlongOn] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
+  /** What the setup dialog was opened for: Play Along, or a first Record. */
+  const [setupPurpose, setSetupPurpose] = useState<"play-along" | "record">("play-along");
+  // --- recorder: the Record button and the Recordings panel ---------------
+  const [recordArmed, setRecordArmed] = useState(false);
+  const [recordingsOpen, setRecordingsOpen] = useState(false);
   const tuningMidi = useMemo(() => {
     const staff = apiRef.current?.score?.tracks?.[selectedTrack]?.staves?.[0];
     const t: number[] = staff?.tuning ?? [];
@@ -1565,6 +1582,8 @@ export function AlphaTabPlayer({
   }, [looping, loopEndScoreSec, syncMap]);
   const pa = usePlayAlong({
     enabled: playAlongOn,
+    recording: recordArmed,
+    songId,
     prepare: setupOpen,
     tabData,
     selectedTrack,
@@ -1709,16 +1728,184 @@ export function AlphaTabPlayer({
         break;
     }
   };
-  // Release the input once play along is off and the setup is closed.
+  // Release the input once play along and Record are off and the setup is
+  // closed. A moment later, so a take that just stopped gets its last note.
   useEffect(() => {
-    if (!playAlongOn && !setupOpen && pa.inputStatus === "live") void pa.closeInput();
+    if (playAlongOn || setupOpen || recordArmed || pa.inputStatus !== "live") return;
+    const t = setTimeout(() => void pa.closeInput(), 1500);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playAlongOn, setupOpen, pa.inputStatus]);
+  }, [playAlongOn, setupOpen, recordArmed, pa.inputStatus]);
+
+  /** Record was pressed and playback hasn't been started for it yet. */
+  const recordStartPending = useRef(false);
+  /** Playback ran since Record was pressed, so a stop now ends the recording. */
+  const recordSawPlaying = useRef(false);
+  // A side panel takes ~360 px from the playback bar: drop the button labels
+  // until the window is wide enough for both.
+  // Speed and count-in are in the mixer too, so they go first.
+  const panelOpen = mixerOpen || recordingsOpen;
+  const barLabel = panelOpen ? "hidden 2xl:inline" : "hidden lg:inline";
+  const recState = recordState({
+    armed: recordArmed,
+    inputStatus: pa.inputStatus,
+    countingIn,
+    playing,
+  });
+
+  const beginRecording = () => {
+    recordStartPending.current = true;
+    setRecordArmed(true);
+    if (pa.inputStatus !== "live" && pa.inputStatus !== "starting") void pa.openInput();
+  };
+
+  const stopRecording = useCallback(() => {
+    recordStartPending.current = false;
+    cancelCountIn();
+    apiRef.current?.pause();
+    setRecordArmed(false);
+    setMixerOpen(false);
+    setRecordingsOpen(true);
+  }, [cancelCountIn]);
+
+  function toggleRecord() {
+    unlockAudio();
+    if (recordArmed) return stopRecording();
+    if (controlsDisabled || !hasBacking) return;
+    // Set up before (the input's delay is measured): straight in. Otherwise
+    // the setup dialog first, for the interface and its timing.
+    if (pa.inputStatus === "live" || pa.settings.latencyMs[pa.deviceKey()] !== undefined) {
+      beginRecording();
+    } else {
+      setSetupPurpose("record");
+      setSetupOpen(true);
+    }
+  }
+
+  // Once the input is live, start the song (with the count-in, if on).
+  useEffect(() => {
+    if (!recordArmed || !recordStartPending.current) return;
+    if (pa.inputStatus === "error") {
+      recordStartPending.current = false;
+      setRecordArmed(false);
+      return;
+    }
+    if (pa.inputStatus !== "live") return;
+    recordStartPending.current = false;
+    // Already playing: the take starts now (see `usePlayAlong`).
+    if (playing || countingIn) return;
+    if (countInEnabled && startCountIn()) return;
+    apiRef.current?.play();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordArmed, pa.inputStatus]);
+
+  // Playback stopping (pause, song end, a stop sheet) ends the recording. Not
+  // at once: a loop with a count-in pauses for a moment between passes.
+  useEffect(() => {
+    if (!recordArmed) {
+      recordSawPlaying.current = false;
+      return;
+    }
+    if (playing || countingIn) {
+      recordSawPlaying.current = true;
+      return;
+    }
+    if (!recordSawPlaying.current) return;
+    const t = setTimeout(() => {
+      setRecordArmed(false);
+      setMixerOpen(false);
+      setRecordingsOpen(true);
+    }, 400);
+    return () => clearTimeout(t);
+  }, [recordArmed, playing, countingIn]);
+
+  // How long this recording has run, for the button.
+  const [recElapsed, setRecElapsed] = useState(0);
+  useEffect(() => {
+    if (recState !== "recording") return;
+    const started = performance.now();
+    setRecElapsed(0);
+    const id = window.setInterval(() => setRecElapsed((performance.now() - started) / 1000), 250);
+    return () => window.clearInterval(id);
+  }, [recState]);
+
+  // Playing a recording back.
+  const [recSelectedId, setRecSelectedId] = useState<number | null>(null);
+  const [recCursor, setRecCursor] = useState(0);
+  const [recListen, setRecListen] = useState<RecordingListen>("song");
+  const selectedRec: Recording | null =
+    pa.recordings.find((r) => r.id === recSelectedId) ?? pa.recordings[0] ?? null;
+  // A new take is the one shown.
+  const newestRecId = pa.recordings[0]?.id;
+  useEffect(() => {
+    if (newestRecId === undefined) return;
+    setRecSelectedId(newestRecId);
+    setRecCursor(0);
+  }, [newestRecId]);
+  const cleanBass = useCleanBass(pa.recordings, recordingsOpen ? selectedRec : null);
+  const cleanOn = pa.settings.cleanBass;
+  const recPlaying =
+    selectedRec !== null &&
+    takePlayer.sounding?.takeId === selectedRec.id &&
+    takePlayer.sounding.note === "all";
+  const recPlayhead = usePlayhead(takePlayer.position, recPlaying);
+  const recPosition = recPlaying ? (recPlayhead ?? recCursor) : recCursor;
+  useEffect(() => {
+    takePlayer.setSongLevel(pa.settings.recordingSongLevel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pa.settings.recordingSongLevel]);
+
+  const playRecording = (rec: Recording, fromSec: number, listen = recListen) => {
+    const from = fromSec < recordingSec(rec) - 0.2 ? fromSec : 0;
+    setRecCursor(from);
+    void takePlayer.play(rec, "all", listen, {
+      fromSec: from,
+      clean: cleanBass.clean,
+      cleanOn,
+    });
+  };
+  const pauseRecording = () => {
+    setRecCursor(takePlayer.position() ?? recCursor);
+    takePlayer.stop();
+  };
+  // The song starting, or a new recording, stops a take playing back.
+  useEffect(() => {
+    if ((playing || countingIn || recordArmed) && takePlayer.sounding?.takeId !== undefined) {
+      if (takePlayer.sounding.takeId < 0) takePlayer.stop();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, countingIn, recordArmed]);
+  // A take that played to its end starts from the top next time.
+  useEffect(() => {
+    if (!recPlaying && selectedRec && recCursor >= recordingSec(selectedRec) - 0.2) setRecCursor(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recPlaying]);
+
+  function saveRecording(rec: Recording) {
+    const clean = cleanOn ? cleanBass.clean : null;
+    const samples = clean && rec.id === selectedRec?.id ? floatToPcm(clean) : rec.samples;
+    const { pcm, aligned } = takeForFile({ ...rec, samples });
+    const url = URL.createObjectURL(
+      new Blob([encodeWav(pcm, rec.sampleRate)], { type: "audio/wav" }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    const song =
+      (songInfo?.title ?? heading.title).replace(/[\\/:*?"<>|]+/g, " ").trim() || "Song";
+    const bars = rec.barRange ? `, bars ${rec.barRange.from}-${rec.barRange.to}` : "";
+    const kind = samples === rec.samples ? "raw" : "clean";
+    a.download = `${song} - take ${rec.number} (${kind})${bars}${aligned ? "" : " (slowed)"}.wav`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
 
   function togglePlayAlong() {
     unlockAudio();
     if (playAlongOn) setPlayAlongOn(false);
-    else setSetupOpen(true);
+    else {
+      setSetupPurpose("play-along");
+      setSetupOpen(true);
+    }
   }
 
   function selectTrack(index: number) {
@@ -2134,15 +2321,8 @@ export function AlphaTabPlayer({
             className="glass pointer-events-auto mx-auto flex max-w-[1040px] flex-col rounded-xl px-5 pb-3 pt-2 md:flex-row md:items-center md:gap-1.5 md:rounded-full md:px-3 md:py-2.5"
           >
             <div className="order-last flex items-center justify-between gap-2 md:contents">
-              {/* Phone speed readout; the slider itself lives in the mixer. */}
-              <Button
-                variant="secondary"
-                aria-label={`Playback speed, ${speedToPercent(speed)} percent`}
-                onClick={() => setMixerOpen(true)}
-                className="w-14 px-0 text-sm md:hidden"
-              >
-                {speedToPercent(speed)}%
-              </Button>
+              {/* No speed readout on a phone: Record took its place. Speed is
+                  in the mixer. */}
               <Button
                 variant="ghost"
                 size="icon"
@@ -2169,7 +2349,7 @@ export function AlphaTabPlayer({
 
               <div className="hidden min-w-0 flex-1 md:block">{scrubber}</div>
 
-              <div className="hidden md:block">
+              <div className={cn("hidden", panelOpen ? "2xl:block" : "md:block")}>
                 <SpeedStepper
                   percent={speedToPercent(speed)}
                   onSlower={() => adjustSpeed("slower")}
@@ -2189,13 +2369,74 @@ export function AlphaTabPlayer({
               />
               <Button
                 variant="ghost"
+                aria-label={
+                  recState === "recording" || recState === "counting"
+                    ? "Stop recording"
+                    : recState === "starting"
+                      ? "Starting to record. Press to cancel"
+                      : recState === "error"
+                        ? `Record. ${pa.inputError?.message ?? "The input isn’t working."}`
+                        : "Record your bass with the song"
+                }
+                title={
+                  !hasBacking
+                    ? "Record needs the song’s recording"
+                    : recState === "error"
+                      ? (pa.inputError?.message ?? "Record")
+                      : "Record"
+                }
+                aria-pressed={recordArmed}
+                disabled={!recordArmed && (controlsDisabled || !hasBacking)}
+                className={cn(
+                  "px-3",
+                  recordArmed && "bg-accent text-paper hover:bg-accent/90",
+                )}
+                onClick={toggleRecord}
+              >
+                {recordArmed ? (
+                  <span aria-hidden className="h-3 w-3 rounded-[3px] bg-paper" />
+                ) : (
+                  <span aria-hidden className="h-3.5 w-3.5 rounded-full bg-accent" />
+                )}
+                <span
+                  className={cn(
+                    "text-sm tabular-nums",
+                    recState === "recording" ? "inline" : barLabel,
+                  )}
+                >
+                  {recState === "recording"
+                    ? formatSec(recElapsed)
+                    : recState === "starting" || recState === "counting"
+                      ? "Starting"
+                      : "Record"}
+                </span>
+              </Button>
+              <Button
+                variant="ghost"
+                aria-label={`Recordings, ${pa.recordings.length}`}
+                title="Recordings"
+                aria-expanded={recordingsOpen}
+                className={cn("hidden px-3 md:inline-flex", recordingsOpen && "bg-ink/[0.09]")}
+                onClick={() => {
+                  setMixerOpen(false);
+                  setRecordingsOpen((o) => !o);
+                }}
+              >
+                <ListMusic className="h-5 w-5" strokeWidth={1.75} />
+                {pa.recordings.length > 0 && (
+                  <span className="text-sm tabular-nums">{pa.recordings.length}</span>
+                )}
+              </Button>
+              <Button
+                variant="ghost"
                 size="icon"
                 aria-label="Count-in before playing"
                 title="Count-in before playing"
                 aria-pressed={countInEnabled}
                 disabled={controlsDisabled}
                 className={cn(
-                  "hidden md:inline-flex",
+                  "hidden",
+                  panelOpen ? "2xl:inline-flex" : "md:inline-flex",
                   countInEnabled && engagedKey,
                 )}
                 onClick={toggleCountIn}
@@ -2212,7 +2453,7 @@ export function AlphaTabPlayer({
                 onClick={togglePlayAlong}
               >
                 <AudioWaveform className="h-5 w-5" strokeWidth={1.75} />
-                <span className="hidden text-sm lg:inline">Play along</span>
+                <span className={cn("text-sm", barLabel)}>Play along</span>
               </Button>
               <Button
                 variant="ghost"
@@ -2221,7 +2462,10 @@ export function AlphaTabPlayer({
                 title="Mixer"
                 aria-expanded={mixerOpen}
                 className={cn(mixerOpen && "bg-ink/[0.09]")}
-                onClick={() => setMixerOpen((o) => !o)}
+                onClick={() => {
+                  setRecordingsOpen(false);
+                  setMixerOpen((o) => !o);
+                }}
               >
                 <SlidersHorizontal className="h-5 w-5" strokeWidth={1.75} />
               </Button>
@@ -2269,6 +2513,7 @@ export function AlphaTabPlayer({
             soundPending={pa.attempt !== null && !attemptAnalysis}
             onOpenSetup={() => {
               pa.stopActions.dismiss();
+              setSetupPurpose("play-along");
               setSetupOpen(true);
             }}
             onAction={handleCoachAction}
@@ -2328,6 +2573,56 @@ export function AlphaTabPlayer({
             shownTrackIndex={selectedTrack}
             onShowTrack={selectTrack}
             onClose={() => setMixerOpen(false)}
+            recordings={{
+              count: pa.recordings.length,
+              onOpen: () => {
+                setMixerOpen(false);
+                setRecordingsOpen(true);
+              },
+            }}
+          />
+        )}
+        {recordingsOpen && (
+          <RecordingsPanel
+            key="recordings"
+            recordings={pa.recordings}
+            selected={selectedRec}
+            playing={recPlaying}
+            positionSec={recPosition}
+            listen={recListen}
+            songLevel={pa.settings.recordingSongLevel}
+            cleanOn={cleanOn}
+            clean={{ ready: cleanBass.clean !== null, failed: cleanBass.failed }}
+            recordingNow={recordArmed}
+            dropped={pa.recordingsDropped}
+            saveFailed={pa.recordingSaveFailed}
+            onSelect={(id) => {
+              takePlayer.stop();
+              setRecSelectedId(id);
+              setRecCursor(0);
+            }}
+            onPlay={() => selectedRec && playRecording(selectedRec, recCursor)}
+            onPause={pauseRecording}
+            onSeek={(sec) => {
+              if (recPlaying && selectedRec) playRecording(selectedRec, sec);
+              else setRecCursor(sec);
+            }}
+            onListen={(m) => {
+              setRecListen(m);
+              if (recPlaying && selectedRec) playRecording(selectedRec, recPosition, m);
+            }}
+            onSongLevel={(v) => pa.updateSettings({ recordingSongLevel: v })}
+            onClean={() => {
+              pa.updateSettings({ cleanBass: !cleanOn });
+              takePlayer.setClean(!cleanOn);
+            }}
+            onSave={saveRecording}
+            onDelete={(r) => {
+              if (takePlayer.sounding?.takeId === r.id) takePlayer.stop();
+              pa.deleteRecording(r.id);
+            }}
+            onDismissDropped={pa.clearRecordingsDropped}
+            onClose={() => setRecordingsOpen(false)}
           />
         )}
       </AnimatePresence>
@@ -2360,9 +2655,11 @@ export function AlphaTabPlayer({
         tuning={tuningMidi}
         hasBacking={hasBacking}
         trackReady={pa.notes.length > 0}
+        purpose={setupPurpose}
         onStart={() => {
           setSetupOpen(false);
-          setPlayAlongOn(true);
+          if (setupPurpose === "record") beginRecording();
+          else setPlayAlongOn(true);
         }}
       />
 

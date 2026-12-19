@@ -8,6 +8,7 @@ alone does not show.
 | --- | --- | --- |
 | Play Along scoring, and the open bug list | [play-along-plan.md](play-along-plan.md) | Pluck detection, note matching, loops, synth timing |
 | Recording takes, Review take, sound feedback | [take-recording-plan.md](take-recording-plan.md) | `takeRecorder.ts`, `takes.ts`, `useTakePlayer.ts`, anything that keeps or plays back the player's bass |
+| Record button, Recordings panel, Clean bass | [recorder-plan.md](recorder-plan.md) | `recordings.ts`, `RecordingsPanel.tsx`, `cleanBass.ts`, `cleanBassRender.ts`, the recording parts of `usePlayAlong.ts` and `useTakePlayer.ts` |
 | Metronome, rhythm under the tab and the counting line, drills, sound grades (timing, volume, length), saved sessions and progress | [practice-feedback.md](practice-feedback.md) | `metronome.ts`, `counting.ts`, `CountingOverlay.tsx`, `features/drills/`, `takeAnalysis.ts`, `TargetBoxes.tsx`, `practiceSessions.ts`, `supabase/schema.sql` |
 | The coach | [coach.md](coach.md) | Tips, chat, prompts, what is sent to Claude |
 | Score-to-recording sync | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md) | `SyncMap`, anchors, alphaTab sync points |

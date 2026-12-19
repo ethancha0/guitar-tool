@@ -48,8 +48,10 @@ import {
   type PlayAlongSettings,
 } from "./playAlongSettings";
 import type { Attempt, AttemptContext } from "./coach";
-import { TakeRecorder } from "./takeRecorder";
+import { TakeRecorder, type TakeAudio } from "./takeRecorder";
 import { makeTake, MAX_TAKES, type Take } from "./takes";
+import { addRecording, makeRecording, type Recording } from "./recordings";
+import { askToPersist, deviceRecordingStore } from "./recordingStore";
 import {
   diagnoseStop,
   fasterSpeed,
@@ -91,6 +93,13 @@ export interface LastResult {
 
 interface Args {
   enabled: boolean;
+  /** Recordings are kept on this device per song and part. */
+  songId?: string;
+  /**
+   * The Record button is on: keep what is played as a recording. Works with
+   * Play Along off too, as long as the input is open.
+   */
+  recording?: boolean;
   /** Build the notes before turning on, e.g. while the setup dialog is open. */
   prepare?: boolean;
   tabData: string;
@@ -150,6 +159,8 @@ export function usePlayAlong(a: Args) {
   const [devices, setDevices] = useState<InputDevice[]>([]);
 
   const [notes, setNotes] = useState<ScoredNote[]>([]);
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
   const [trackInfo, setTrackInfo] = useState<TrackInfo | null>(null);
   const [bassTrack, setBassTrack] = useState<number | null>(null);
   const [marks, setMarks] = useState<ReadonlyMap<string, NoteResult>>(new Map());
@@ -163,6 +174,23 @@ export function usePlayAlong(a: Args) {
   /** The player's own bass from the latest stretches of playing, newest first. */
   const [takes, setTakes] = useState<readonly Take[]>([]);
   const takeIdRef = useRef(0);
+  /** Takes made with Record, newest first. */
+  const [recordings, setRecordings] = useState<readonly Recording[]>([]);
+  /** Recordings dropped to make room, since the panel last said so. */
+  const [recordingsDropped, setRecordingsDropped] = useState(0);
+  const recordingCountRef = useRef(0);
+  const recordingsRef = useRef(recordings);
+  recordingsRef.current = recordings;
+  /** Recording ids count down from -1, across loads, so they never repeat. */
+  const recordingIdRef = useRef(0);
+  /** A recording couldn't be kept on this device: it's gone after a reload. */
+  const [recordingSaveFailed, setRecordingSaveFailed] = useState(false);
+  const partRef = useRef({ songId: a.songId, track: a.selectedTrack });
+  partRef.current = { songId: a.songId, track: a.selectedTrack };
+  /** Pass of the current press of Record. */
+  const passRef = useRef(0);
+  /** Starts or arms a take when Record is pressed with the song already playing. */
+  const armRef = useRef<(() => void) | null>(null);
 
   // Everything the audio callbacks read lives in refs so they never go stale.
   const args = useRef(a);
@@ -294,11 +322,95 @@ export function usePlayAlong(a: Args) {
 
   // --- notes ---------------------------------------------------------------
 
-  // Takes belong to one part of one song.
-  useEffect(() => setTakes([]), [a.tabData, a.selectedTrack]);
+  // Takes belong to one part of one song. Recordings saved on this device for
+  // it come back.
+  useEffect(() => {
+    setTakes([]);
+    recordingsRef.current = [];
+    setRecordings([]);
+    setRecordingsDropped(0);
+    setRecordingSaveFailed(false);
+    recordingCountRef.current = 0;
+    const store = deviceRecordingStore();
+    if (!store || !a.songId) return;
+    let cancelled = false;
+    store
+      .load(a.songId, a.selectedTrack)
+      .then(({ recordings: saved, lastNumber }) => {
+        if (cancelled || !saved.length) return;
+        recordingCountRef.current = Math.max(recordingCountRef.current, lastNumber);
+        // Any made while loading stay in front.
+        const made = new Set(recordingsRef.current.map((r) => r.number));
+        const list = [
+          ...recordingsRef.current,
+          ...saved.filter((r) => !made.has(r.number)).map((r) => ({ ...r, id: --recordingIdRef.current })),
+        ];
+        recordingsRef.current = list;
+        setRecordings(list);
+      })
+      .catch((err) => console.warn("[recordings] could not load saved takes", err));
+    return () => {
+      cancelled = true;
+    };
+  }, [a.songId, a.tabData, a.selectedTrack]);
+
+  const storeRecordingChange = useCallback((added: Recording | null, removed: readonly Recording[]) => {
+    const store = deviceRecordingStore();
+    const { songId, track } = partRef.current;
+    if (!store || !songId) return;
+    if (added) askToPersist();
+    const jobs = [
+      ...(added ? [store.save(songId, track, added)] : []),
+      ...removed.map((r) => store.remove(songId, track, r.number)),
+    ];
+    Promise.all(jobs).catch((err) => {
+      console.warn("[recordings] could not save on this device", err);
+      if (added) setRecordingSaveFailed(true);
+    });
+  }, []);
+
+  /** Keep a finished stretch as a recording; `scored` is Play Along's take of it. */
+  const keepRecording = useCallback(
+    (pass: number, sound: TakeAudio, scored: Take | null) => {
+      recordingCountRef.current += 1;
+      const rec = makeRecording(
+        --recordingIdRef.current,
+        recordingCountRef.current,
+        pass,
+        sound,
+        notesRef.current,
+        scored,
+      );
+      const before = recordingsRef.current;
+      const { list, dropped } = addRecording(before, rec);
+      recordingsRef.current = list;
+      setRecordings(list);
+      if (dropped) setRecordingsDropped((d) => d + dropped);
+      storeRecordingChange(rec, before.filter((r) => !list.includes(r)));
+    },
+    [storeRecordingChange],
+  );
+
+  const deleteRecording = useCallback(
+    (id: number) => {
+      const gone = recordingsRef.current.filter((r) => r.id === id);
+      const list = recordingsRef.current.filter((r) => r.id !== id);
+      recordingsRef.current = list;
+      setRecordings(list);
+      storeRecordingChange(null, gone);
+    },
+    [storeRecordingChange],
+  );
+
+  // A new press of Record starts counting passes again.
+  useEffect(() => {
+    if (!a.recording) return;
+    passRef.current = 0;
+    armRef.current?.();
+  }, [a.recording]);
 
   useEffect(() => {
-    if (!(a.enabled || a.prepare) || !a.syncMap || !a.hasBacking) return;
+    if (!(a.enabled || a.prepare || a.recording) || !a.syncMap || !a.hasBacking) return;
     let cancelled = false;
     const map = a.syncMap;
     const bytes = base64ToBytes(a.tabData);
@@ -338,7 +450,7 @@ export function usePlayAlong(a: Args) {
     return () => {
       cancelled = true;
     };
-  }, [a.enabled, a.prepare, a.syncMap, a.hasBacking, a.tabData, a.selectedTrack]);
+  }, [a.enabled, a.prepare, a.recording, a.syncMap, a.hasBacking, a.tabData, a.selectedTrack]);
 
   // Is the visible track the bass? Offer the right one if not.
   useEffect(() => {
@@ -575,12 +687,24 @@ export function usePlayAlong(a: Args) {
       scheduleFlush();
     };
 
-    const startTake = () => recorder.begin({ ...clock.position });
+    /** The take running now is also a recording. */
+    let armed = false;
+    const startTake = () => {
+      armed = !!args.current.recording;
+      recorder.begin({ ...clock.position });
+    };
+    // Record pressed while already playing: this take counts from here on.
+    armRef.current = () => {
+      if (recorder.recording) armed = true;
+    };
     /** Results are copied now: the next loop pass clears the session's. */
     const endTake = () => {
       const results = session.allResults();
+      const pass = armed && recorder.recording ? ++passRef.current : 0;
+      armed = false;
       recorder.finish(ctx.currentTime, latencySec(), (sound) => {
         const take = makeTake(takeIdRef.current + 1, sound, notes, results);
+        if (pass) keepRecording(pass, sound, take);
         if (!take) return;
         // The attempt made as this take ended, if any (a plain pause makes none).
         const paired = attemptTimesRef.current
@@ -746,6 +870,7 @@ export function usePlayAlong(a: Args) {
       endTake();
       recorder.flush();
       loopWrappedRef.current = null;
+      armRef.current = null;
       cancelAnimationFrame(raf);
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
@@ -757,7 +882,58 @@ export function usePlayAlong(a: Args) {
     };
     // `notes` is in the deps because the session is rebuilt with them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [a.enabled, a.audioRef, inputStatus, notes, input, applyChanges, makeAttempt, scheduleFlush, showStop]);
+  }, [a.enabled, a.audioRef, inputStatus, notes, input, applyChanges, makeAttempt, scheduleFlush, showStop, keepRecording]);
+
+  // Record with Play Along off: only the sound, no scoring. The same take rules
+  // as above: a take ends on pause, seek, loop wrap and song end.
+  useEffect(() => {
+    const audio = a.audioRef.current;
+    const ctx = getAudioContext();
+    if (a.enabled || !audio || !ctx || inputStatus !== "live") return;
+    const recorder = new TakeRecorder(ctx.sampleRate);
+    const clock = new AudioClock(audio, {
+      context: ctx,
+      settle: true,
+      onAnchor: (p, refined) => recorder.mark({ ...p }, refined),
+    });
+    const startTake = () => {
+      if (args.current.recording && !recorder.recording) recorder.begin({ ...clock.position });
+    };
+    const endTake = () => {
+      if (!recorder.recording) return;
+      const pass = ++passRef.current;
+      recorder.finish(ctx.currentTime, latencySec(), (sound) => keepRecording(pass, sound, null));
+    };
+    armRef.current = () => {
+      if (!audio.paused) startTake();
+    };
+    const onPlay = () => startTake();
+    const onPause = () => endTake();
+    const onSeeked = () => {
+      if (!audio.paused) startTake();
+    };
+    audio.addEventListener("play", onPlay);
+    audio.addEventListener("pause", onPause);
+    audio.addEventListener("seeking", endTake);
+    audio.addEventListener("seeked", onSeeked);
+    audio.addEventListener("ended", endTake);
+    if (!audio.paused) startTake();
+    const off = input.onSamples((samples, time) => recorder.push(samples, time));
+    return () => {
+      off();
+      endTake();
+      recorder.flush();
+      armRef.current = null;
+      audio.removeEventListener("play", onPlay);
+      audio.removeEventListener("pause", onPause);
+      audio.removeEventListener("seeking", endTake);
+      audio.removeEventListener("seeked", onSeeked);
+      audio.removeEventListener("ended", endTake);
+      clock.dispose();
+    };
+    // latencySec reads refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a.enabled, a.audioRef, inputStatus, input, keepRecording]);
 
   // Cancel any queued frame on unmount.
   useEffect(() => () => cancelAnimationFrame(flushRafRef.current), []);
@@ -875,6 +1051,11 @@ export function usePlayAlong(a: Args) {
     },
     lastPass,
     takes,
+    recordings,
+    recordingsDropped,
+    clearRecordingsDropped: () => setRecordingsDropped(0),
+    deleteRecording,
+    recordingSaveFailed,
     /**
      * Call as the player loops back, before it rewinds. Ends the pass; true
      * when it was held for the stop sheet, so nothing should start playing.

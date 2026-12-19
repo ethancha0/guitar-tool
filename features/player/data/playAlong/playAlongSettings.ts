@@ -66,6 +66,10 @@ export interface PlayAlongSettings {
    * they are dropped and the player is asked to measure again.
    */
   latencyClock: number;
+  /** Recordings play back with Clean bass on. */
+  cleanBass: boolean;
+  /** How loud the song is behind a recording, 0 to 1. */
+  recordingSongLevel: number;
 }
 
 const LATENCY_CLOCK = 2;
@@ -80,6 +84,8 @@ export const DEFAULT_PLAY_ALONG_SETTINGS: PlayAlongSettings = {
   profile: EMPTY_PROFILE,
   latencyMs: {},
   latencyClock: LATENCY_CLOCK,
+  cleanBass: true,
+  recordingSongLevel: 0.55,
 };
 
 const KEY = "learn-bass.play-along";
@@ -122,6 +128,12 @@ export function sanitizePlayAlongSettings(
     profile: sanitizeProfile(value?.profile),
     latencyMs,
     latencyClock: LATENCY_CLOCK,
+    cleanBass:
+      typeof value?.cleanBass === "boolean" ? value.cleanBass : DEFAULT_PLAY_ALONG_SETTINGS.cleanBass,
+    recordingSongLevel:
+      typeof value?.recordingSongLevel === "number" && Number.isFinite(value.recordingSongLevel)
+        ? Math.min(1, Math.max(0, value.recordingSongLevel))
+        : DEFAULT_PLAY_ALONG_SETTINGS.recordingSongLevel,
   };
 }
 

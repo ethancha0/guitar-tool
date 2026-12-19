@@ -90,7 +90,16 @@ describe("play along settings", () => {
       profile: { level: null, style: [], goal: "" },
       latencyMs: { abc: 23, huge: 500 },
       latencyClock: 2,
+      cleanBass: true,
+      recordingSongLevel: 0.55,
     });
+  });
+
+  it("keeps the recorder's choices and clamps the song level", () => {
+    expect(sanitizePlayAlongSettings({ cleanBass: false }).cleanBass).toBe(false);
+    expect(sanitizePlayAlongSettings({ recordingSongLevel: 0.2 }).recordingSongLevel).toBe(0.2);
+    expect(sanitizePlayAlongSettings({ recordingSongLevel: 7 }).recordingSongLevel).toBe(1);
+    expect(sanitizePlayAlongSettings({ recordingSongLevel: Number.NaN }).recordingSongLevel).toBe(0.55);
   });
 
   it("round-trips through storage and survives corrupt data", () => {

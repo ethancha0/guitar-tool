@@ -80,6 +80,8 @@ interface MixerProps {
   shownTrackIndex: number;
   onShowTrack: (index: number) => void;
   onClose: () => void;
+  /** On a phone the playback bar has no room for the Recordings button, so it is here. */
+  recordings?: { count: number; onOpen: () => void };
 }
 
 function SettingSlider({
@@ -219,6 +221,7 @@ export function Mixer({
   shownTrackIndex,
   onShowTrack,
   onClose,
+  recordings,
 }: MixerProps) {
   // A picked colour is saved together with the ones on screen, so the palette
   // someone adjusted in dark mode stays the palette they were looking at.
@@ -227,6 +230,21 @@ export function Mixer({
 
   return (
     <Panel title="Mixer" onClose={onClose}>
+      {recordings && (
+        <div className="pb-5 md:hidden">
+          <button
+            type="button"
+            onClick={recordings.onOpen}
+            className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg bg-ink/[0.045] px-4 text-left text-sm focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent dark:bg-ink/[0.07]"
+          >
+            <span>Recordings</span>
+            <span className="flex items-center gap-1 text-ink-muted">
+              {recordings.count}
+              <ChevronRight className="h-4 w-4" strokeWidth={2} />
+            </span>
+          </button>
+        </div>
+      )}
       {(hasBacking || hasSynth) && (
         <PanelSection title="Levels">
           {hasBacking && (

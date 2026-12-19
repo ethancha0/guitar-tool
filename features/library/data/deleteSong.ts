@@ -1,6 +1,7 @@
 "use client";
 
 import { deleteBackingAudio } from "@/features/player/data/audioStore";
+import { deviceRecordingStore } from "@/features/player/data/playAlong/recordingStore";
 import { deleteSongSessions } from "@/features/progress/data/practiceSessions";
 import { removeImportedSong } from "./songStore";
 import { deleteSongFromAccount } from "./supabaseSongStore";
@@ -8,7 +9,7 @@ import { deleteSongFromAccount } from "./supabaseSongStore";
 /**
  * Removes a song from everywhere it lives: the account (Supabase row + stored
  * files), this device's song list and per-song settings, and the cached backing
- * audio in IndexedDB.
+ * audio and the Record takes in IndexedDB.
  *
  * The account goes first and is allowed to throw — a failure there leaves the
  * song whole and retryable, which is better than a row that survives a library
@@ -28,5 +29,10 @@ export async function deleteSong(songId: string): Promise<void> {
     await deleteBackingAudio(songId);
   } catch (err) {
     console.error("[deleteSong] could not evict cached audio", err);
+  }
+  try {
+    await deviceRecordingStore()?.removeSong(songId);
+  } catch (err) {
+    console.error("[deleteSong] could not delete recordings", err);
   }
 }
