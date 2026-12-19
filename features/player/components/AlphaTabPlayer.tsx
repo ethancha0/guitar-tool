@@ -112,7 +112,15 @@ import { CountingOverlay } from "./CountingOverlay";
 import { PlayAlongSetupDialog } from "./playAlong/PlayAlongSetupDialog";
 import { PlayAlongStrip } from "./playAlong/PlayAlongStrip";
 import { TakeReview } from "./playAlong/TakeReview";
-import { RecordingsPanel, type RecordingListen } from "./playAlong/RecordingsPanel";
+import {
+  LivePreview,
+  RecordingsPanel,
+  type RecordingListen,
+  type VideoSaving,
+} from "./playAlong/RecordingsPanel";
+import { useCamera } from "@/features/player/data/playAlong/useCamera";
+import { exportVideo, VideoExportCancelled } from "@/features/player/data/playAlong/videoExport";
+import { videoExtension } from "@/features/player/data/playAlong/videoTake";
 import {
   formatSec,
   recordingSec,
@@ -1580,10 +1588,13 @@ export function AlphaTabPlayer({
         : null,
     );
   }, [looping, loopEndScoreSec, syncMap]);
+  /** The camera's stream for Record video, read when a take starts. */
+  const cameraRef = useRef<MediaStream | null>(null);
   const pa = usePlayAlong({
     enabled: playAlongOn,
     recording: recordArmed,
     songId,
+    cameraRef,
     prepare: setupOpen,
     tabData,
     selectedTrack,
@@ -1737,6 +1748,12 @@ export function AlphaTabPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playAlongOn, setupOpen, recordArmed, pa.inputStatus]);
 
+  // Record video: the camera is open while recording, and while Recordings is
+  // open so you can line yourself up.
+  const videoOn = pa.settings.recordVideo;
+  const camera = useCamera(videoOn && (recordArmed || recordingsOpen));
+  cameraRef.current = camera.stream;
+
   /** Record was pressed and playback hasn't been started for it yet. */
   const recordStartPending = useRef(false);
   /** Playback ran since Record was pressed, so a stop now ends the recording. */
@@ -1791,13 +1808,15 @@ export function AlphaTabPlayer({
       return;
     }
     if (pa.inputStatus !== "live") return;
+    // Wait for the camera too, or the take's first seconds have no picture.
+    if (videoOn && camera.status === "starting") return;
     recordStartPending.current = false;
     // Already playing: the take starts now (see `usePlayAlong`).
     if (playing || countingIn) return;
     if (countInEnabled && startCountIn()) return;
     apiRef.current?.play();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recordArmed, pa.inputStatus]);
+  }, [recordArmed, pa.inputStatus, camera.status]);
 
   // Playback stopping (pause, song end, a stop sheet) ends the recording. Not
   // at once: a loop with a count-in pauses for a moment between passes.
@@ -1881,22 +1900,77 @@ export function AlphaTabPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recPlaying]);
 
+  /** "Song - take 3", for file names. */
+  function recordingFileBase(rec: Recording) {
+    const song =
+      (songInfo?.title ?? heading.title).replace(/[\\/:*?"<>|]+/g, " ").trim() || "Song";
+    return `${song} - take ${rec.number}`;
+  }
+
+  function download(blob: Blob, name: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+
+  const [videoSaving, setVideoSaving] = useState<VideoSaving>(null);
+  const [videoSaveError, setVideoSaveError] = useState<string | null>(null);
+  const videoAbort = useRef<AbortController | null>(null);
+
+  async function saveVideo(rec: Recording) {
+    const ctx = unlockAudio() ?? getAudioContext();
+    if (!rec.video || videoAbort.current || !ctx) return;
+    const ac = new AbortController();
+    videoAbort.current = ac;
+    setVideoSaveError(null);
+    setVideoSaving({ progress: 0 });
+    setRecCursor(0);
+    const clean = cleanOn && rec.id === selectedRec?.id ? cleanBass.clean : null;
+    let shown = 0;
+    try {
+      const { blob, mimeType } = await exportVideo({
+        ctx,
+        video: rec.video,
+        durationSec: recordingSec(rec),
+        play: (tap) =>
+          void takePlayer.play(rec, "all", recListen, { fromSec: 0, clean, cleanOn: clean !== null, tap }),
+        position: takePlayer.position,
+        onProgress: (p) => {
+          const pct = Math.floor(p * 100);
+          if (pct === shown) return;
+          shown = pct;
+          setVideoSaving({ progress: p });
+        },
+        signal: ac.signal,
+      });
+      const bars = rec.barRange ? `, bars ${rec.barRange.from}-${rec.barRange.to}` : "";
+      const sound = `${clean ? "clean" : "raw"}${recListen === "song" ? " with song" : ""}`;
+      download(blob, `${recordingFileBase(rec)} (${sound})${bars}.${videoExtension(mimeType)}`);
+    } catch (err) {
+      if (!(err instanceof VideoExportCancelled)) {
+        console.warn("[video] could not save the video", err);
+        setVideoSaveError("The video couldn’t be saved in this browser.");
+      }
+    } finally {
+      videoAbort.current = null;
+      takePlayer.stop();
+      setVideoSaving(null);
+    }
+  }
+
   function saveRecording(rec: Recording) {
     const clean = cleanOn ? cleanBass.clean : null;
     const samples = clean && rec.id === selectedRec?.id ? floatToPcm(clean) : rec.samples;
     const { pcm, aligned } = takeForFile({ ...rec, samples });
-    const url = URL.createObjectURL(
-      new Blob([encodeWav(pcm, rec.sampleRate)], { type: "audio/wav" }),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    const song =
-      (songInfo?.title ?? heading.title).replace(/[\\/:*?"<>|]+/g, " ").trim() || "Song";
     const bars = rec.barRange ? `, bars ${rec.barRange.from}-${rec.barRange.to}` : "";
     const kind = samples === rec.samples ? "raw" : "clean";
-    a.download = `${song} - take ${rec.number} (${kind})${bars}${aligned ? "" : " (slowed)"}.wav`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    download(
+      new Blob([encodeWav(pcm, rec.sampleRate)], { type: "audio/wav" }),
+      `${recordingFileBase(rec)} (${kind})${bars}${aligned ? "" : " (slowed)"}.wav`,
+    );
   }
 
   function togglePlayAlong() {
@@ -2596,6 +2670,13 @@ export function AlphaTabPlayer({
             recordingNow={recordArmed}
             dropped={pa.recordingsDropped}
             saveFailed={pa.recordingSaveFailed}
+            videoOn={videoOn}
+            camera={camera}
+            videoSaving={videoSaving}
+            videoSaveError={videoSaveError}
+            onVideo={() => pa.updateSettings({ recordVideo: !videoOn })}
+            onSaveVideo={(r) => void saveVideo(r)}
+            onCancelSaveVideo={() => videoAbort.current?.abort()}
             onSelect={(id) => {
               takePlayer.stop();
               setRecSelectedId(id);
@@ -2622,10 +2703,24 @@ export function AlphaTabPlayer({
               pa.deleteRecording(r.id);
             }}
             onDismissDropped={pa.clearRecordingsDropped}
-            onClose={() => setRecordingsOpen(false)}
+            onClose={() => {
+              videoAbort.current?.abort();
+              setRecordingsOpen(false);
+            }}
           />
         )}
       </AnimatePresence>
+
+      {/* Recording on camera with the panel shut: a small picture to stay in frame. */}
+      {recordArmed && !recordingsOpen && camera.stream && (
+        <div className="pointer-events-none fixed bottom-28 right-4 z-30 w-40 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule md:w-56">
+          <LivePreview stream={camera.stream} className="rounded-none" />
+          <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
+            <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-accent" />
+            Rec
+          </span>
+        </div>
+      )}
 
       {diagEnabled && diagOpen && (
         <SyncDiagnostics

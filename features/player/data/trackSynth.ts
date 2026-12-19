@@ -43,6 +43,12 @@ export interface SynthNote {
   pos?: { bar: number; voice: number; beat: number };
   /** Where the note sits in the written bar, for the practice coach. */
   meta: NoteMeta;
+  /**
+   * How the note is reached, when not a plain pluck: from the note before
+   * without a new pluck (hammer, pull, slide), or slapped / popped. Read by the
+   * voice coach in tab mode.
+   */
+  technique?: "hammer" | "pull" | "slide" | "slap" | "pop";
 }
 
 /** A note's place in the written music, read from the tab during extraction. */
@@ -218,6 +224,7 @@ export async function extractTrackTab(
               string: note.isStringed ? note.string : undefined,
               fret: note.isStringed ? note.fret : undefined,
               ...(note.isDead ? { dead: true } : null),
+              ...techniqueOf(note, beat),
               pos: {
                 bar: lookupBar.masterBar?.index ?? bar.index,
                 voice: voice.index,
@@ -263,6 +270,21 @@ export async function extractTrackTab(
     barCount: score.masterBars.length,
     timeSignatures,
   };
+}
+
+/** A note's technique as the coach names it, from alphaTab's model. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function techniqueOf(note: any, beat: any): { technique?: SynthNote["technique"] } {
+  const origin = note.hammerPullOrigin;
+  if (origin && Number.isFinite(origin.realValue)) {
+    return { technique: note.realValue >= origin.realValue ? "hammer" : "pull" };
+  }
+  // Shift (1) and legato (2) slides carry on into the target note unplucked.
+  const from = note.slideOrigin;
+  if (from && (from.slideOutType === 1 || from.slideOutType === 2)) return { technique: "slide" };
+  if (beat.slap) return { technique: "slap" };
+  if (beat.pop) return { technique: "pop" };
+  return {};
 }
 
 /**

@@ -11,6 +11,7 @@
 import { takeCovers, takeRate, type TakeAudio, type TakeMarker } from "./takeRecorder";
 import type { Take } from "./takes";
 import type { ScoredNote } from "./usePlayAlong";
+import type { RecordingVideo } from "./videoTake";
 
 export interface Recording extends Take {
   /** Which pass of one press of Record this is: a loop makes one take a pass. */
@@ -21,6 +22,8 @@ export interface Recording extends Take {
   scored: boolean;
   /** Bars the take covers, or null when it covers no written note. */
   barRange: { from: number; to: number } | null;
+  /** The camera's clip, when Record video was on. */
+  video?: RecordingVideo;
 }
 
 /** Most recordings kept, and most minutes of them, before the oldest go. */

@@ -85,6 +85,56 @@ apart, with hum), on the `align/fixtures/monster` song:
 **Not checked:** a real bass or mic, Safari, a loop of several passes while
 recording, deleting during playback, and the 10-take limit outside the tests.
 
+## Video (Record video)
+
+Added on 2026-12-18. A "Record video" switch at the top of Recordings (setting
+`recordVideo`, off by default) films the player with each take.
+
+| File | Job |
+| --- | --- |
+| `videoTake.ts` | `VideoTakeRecorder` (one `MediaRecorder` per take), formats, and lining a clip up with its take (pure parts tested) |
+| `useCamera.ts` | Opens the camera (picture only, front-facing, 720p) while wanted; plain-words errors |
+| `videoExport.ts` | Save video, and `followTake`, which keeps a `<video>` at the take's playhead |
+| `usePlayAlong.ts` | `cameraRef`: both take effects start a clip with each recorded take and stop it at the take's end |
+| `useTakePlayer.ts` | `tap`: everything a playback sounds also goes to a node, for Save video |
+| `RecordingsPanel.tsx` | The switch with a live preview, the take's video, Save video with progress and Cancel |
+| `AlphaTabPlayer.tsx` | When the camera is open, the floating preview while recording, `saveVideo` |
+
+Rules the code depends on:
+
+- **Only the picture is recorded.** The sound is the take, so Clean bass and the
+  song volume still apply to it. The clip is `Recording.video` (a Blob, saved
+  with the take in IndexedDB), with `startSec`: take seconds at its first frame.
+- **Lining up:** the clip's start is the audio clock's time at the recorder's
+  `start` event. The take's sample 0 was played at `startCtx - latencySec`, so
+  `startSec = clipStartCtx - (startCtx - latencySec)`. It is about 0.5 s, the
+  take's pre-roll. Camera delay isn't measured; in the browser test playback kept
+  within 20 ms of the sound.
+- **MP4 first** (`video/mp4;codecs=avc1`, then WebM): Chrome's WebM blobs from
+  `MediaRecorder` have no duration and seek badly. 2.5 Mbit/s, about 19 MB a
+  minute, kept on the device with the take.
+- **The camera is open while recording and while Recordings is open,** so you can
+  frame yourself. Record waits for it to be live before starting the song.
+  The live preview is mirrored; the take's video is not.
+- **Save video plays the take through once** and records a canvas (the clip
+  drawn at the playhead) with the playback's sound from `tap`, through a limiter
+  at -6 dB: bass and song together went over full scale. Frames come from a
+  30 fps timer, not animation frames, which stop in a hidden tab (timers there
+  slow to about 1 a second: it finishes, but the picture stutters). To record
+  the song, its element is moved into the audio graph once (`songGain`), and
+  from then on its level is set there with `el.volume = 1`. That is skipped for
+  a song from another site without CORS, which would go silent: such a file has
+  no song.
+- Stopping playback part way, picking another take, closing the panel or Cancel
+  ends Save video with no file.
+
+Checked in the browser with a simulated camera and bass: the floating preview
+while recording, a 13 s take saved with a 1.2 MB MP4 clip, synced playback (within
+20 ms), Save video as an MP4 with picture and sound (bass clean, with the song,
+peak 0.91), the clip still there and saving after a reload, and the "No camera
+found" message. **Not checked:** a real camera, Safari and iPhone, the phone
+sheet with video, and long takes (memory while saving).
+
 ## What already exists
 
 Most of the work is already in [take-recording-plan.md](take-recording-plan.md):

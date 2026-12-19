@@ -52,6 +52,7 @@ import { TakeRecorder, type TakeAudio } from "./takeRecorder";
 import { makeTake, MAX_TAKES, type Take } from "./takes";
 import { addRecording, makeRecording, type Recording } from "./recordings";
 import { askToPersist, deviceRecordingStore } from "./recordingStore";
+import { VideoTakeRecorder, videoStartSec, type VideoClip } from "./videoTake";
 import {
   diagnoseStop,
   fasterSpeed,
@@ -95,6 +96,8 @@ interface Args {
   enabled: boolean;
   /** Recordings are kept on this device per song and part. */
   songId?: string;
+  /** The camera, when Record video is on: each recording gets a clip. */
+  cameraRef?: { readonly current: MediaStream | null };
   /**
    * The Record button is on: keep what is played as a recording. Works with
    * Play Along off too, as long as the input is open.
@@ -369,18 +372,24 @@ export function usePlayAlong(a: Args) {
     });
   }, []);
 
-  /** Keep a finished stretch as a recording; `scored` is Play Along's take of it. */
+  /**
+   * Keep a finished stretch as a recording; `scored` is Play Along's take of
+   * it, `video` the camera's clip of it.
+   */
   const keepRecording = useCallback(
-    (pass: number, sound: TakeAudio, scored: Take | null) => {
+    async (pass: number, sound: TakeAudio, scored: Take | null, video?: Promise<VideoClip | null>) => {
       recordingCountRef.current += 1;
-      const rec = makeRecording(
-        --recordingIdRef.current,
-        recordingCountRef.current,
-        pass,
-        sound,
-        notesRef.current,
-        scored,
-      );
+      const id = --recordingIdRef.current;
+      const number = recordingCountRef.current;
+      const notesNow = notesRef.current;
+      const part = partRef.current;
+      const clip = video ? await video : null;
+      // The song or part changed while the camera was stopping.
+      if (partRef.current.songId !== part.songId || partRef.current.track !== part.track) return;
+      const rec = makeRecording(id, number, pass, sound, notesNow, scored);
+      if (clip) {
+        rec.video = { blob: clip.blob, mimeType: clip.mimeType, startSec: videoStartSec(clip, sound) };
+      }
       const before = recordingsRef.current;
       const { list, dropped } = addRecording(before, rec);
       recordingsRef.current = list;
@@ -689,22 +698,27 @@ export function usePlayAlong(a: Args) {
 
     /** The take running now is also a recording. */
     let armed = false;
+    const video = cameraTakes(ctx, () => args.current.cameraRef?.current);
     const startTake = () => {
       armed = !!args.current.recording;
       recorder.begin({ ...clock.position });
+      if (armed) video.begin();
     };
     // Record pressed while already playing: this take counts from here on.
     armRef.current = () => {
-      if (recorder.recording) armed = true;
+      if (!recorder.recording) return;
+      armed = true;
+      video.begin();
     };
     /** Results are copied now: the next loop pass clears the session's. */
     const endTake = () => {
       const results = session.allResults();
       const pass = armed && recorder.recording ? ++passRef.current : 0;
       armed = false;
+      const clip = video.end();
       recorder.finish(ctx.currentTime, latencySec(), (sound) => {
         const take = makeTake(takeIdRef.current + 1, sound, notes, results);
-        if (pass) keepRecording(pass, sound, take);
+        if (pass) void keepRecording(pass, sound, take, clip);
         if (!take) return;
         // The attempt made as this take ended, if any (a plain pause makes none).
         const paired = attemptTimesRef.current
@@ -896,13 +910,17 @@ export function usePlayAlong(a: Args) {
       settle: true,
       onAnchor: (p, refined) => recorder.mark({ ...p }, refined),
     });
+    const video = cameraTakes(ctx, () => args.current.cameraRef?.current);
     const startTake = () => {
-      if (args.current.recording && !recorder.recording) recorder.begin({ ...clock.position });
+      if (!args.current.recording || recorder.recording) return;
+      recorder.begin({ ...clock.position });
+      video.begin();
     };
     const endTake = () => {
       if (!recorder.recording) return;
       const pass = ++passRef.current;
-      recorder.finish(ctx.currentTime, latencySec(), (sound) => keepRecording(pass, sound, null));
+      const clip = video.end();
+      recorder.finish(ctx.currentTime, latencySec(), (sound) => void keepRecording(pass, sound, null, clip));
     };
     armRef.current = () => {
       if (!audio.paused) startTake();
@@ -1083,4 +1101,27 @@ export function useInputMeter(input: BassInput, active: boolean) {
     return () => window.clearInterval(id);
   }, [input, active]);
   return meter;
+}
+
+/**
+ * The camera's side of a take: a clip from `begin` to `end`, when the camera is
+ * on. A new recorder whenever the camera's stream changes.
+ */
+function cameraTakes(ctx: AudioContext, stream: () => MediaStream | null | undefined) {
+  let rec: VideoTakeRecorder | null = null;
+  let recStream: MediaStream | null = null;
+  return {
+    begin() {
+      const s = stream();
+      if (!s) return;
+      if (s !== recStream) {
+        rec = new VideoTakeRecorder(s, () => ctx.currentTime);
+        recStream = s;
+      }
+      rec!.begin();
+    },
+    end(): Promise<VideoClip | null> | undefined {
+      return rec?.recording ? rec.end() : undefined;
+    },
+  };
 }
