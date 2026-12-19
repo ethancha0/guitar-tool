@@ -1,0 +1,125 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import type { ExpectedNote } from "../data/exercise";
+import type { RingTail } from "../data/analyzeTake";
+import type { NoteMatch } from "../data/match";
+import { cn } from "@/lib/cn";
+
+const STRINGS = [4, 3, 2, 1];
+const NAMES: Record<number, string> = { 1: "E", 2: "A", 3: "D", 4: "G" };
+const TECH: Record<string, string> = { hammer: "h", pull: "p", slide: "/", slap: "T", pop: "P" };
+const TECH_NAME: Record<string, string> = { hammer: "hammer-on", pull: "pull-off", slide: "slide", slap: "slap", pop: "pop" };
+
+/**
+ * The expected notes as a small tab, coloured as they are played: green tight,
+ * yellow loose, red off, wrong or missed. Each note also says it in text for
+ * screen readers, so colour is never the only cue.
+ */
+export function MiniTab({
+  notes,
+  marks,
+  beat,
+  bpm,
+  beatsPerBar,
+  slips = 0,
+  rings = [],
+}: {
+  notes: readonly ExpectedNote[];
+  marks: readonly NoteMatch[];
+  beat: number | null;
+  bpm: number;
+  beatsPerBar: number;
+  /** Goes up on each wrong or missed note; every change flashes the tab once. */
+  slips?: number;
+  /** Notes that kept sounding after they should have stopped, once the take is measured. */
+  rings?: readonly RingTail[];
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!slips || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    box.current?.animate([{ boxShadow: "inset 0 0 0 3px rgb(var(--mark-pink))" }, { boxShadow: "inset 0 0 0 3px transparent" }], { duration: 350, easing: "ease-out" });
+  }, [slips]);
+  if (!notes.length) return null;
+  const beatMs = 60000 / bpm;
+  const totalBeats = Math.max(beatsPerBar, Math.ceil((notes[notes.length - 1].timeMs + notes[notes.length - 1].lengthMs) / beatMs / beatsPerBar) * beatsPerBar);
+  const pxPerBeat = 44;
+  const width = totalBeats * pxPerBeat + 40;
+  const rowH = 22;
+  const byId = new Map(marks.map((m) => [m.expected.id, m]));
+  // Only what's on this tab, so a first lesson isn't full of signs it doesn't use.
+  const used = new Set<string>(notes.map((n) => n.technique));
+  const legend = Object.entries(TECH_NAME).filter(([t]) => used.has(t)).map(([t, name]) => `${TECH[t]} ${name}`);
+  if (rings.length > 0) legend.push("pink dots: kept ringing");
+
+  return (
+    <div ref={box} className="overflow-x-auto rounded-lg border border-rule p-3" role="img" aria-label="The exercise as tab">
+      <svg width={width} height={rowH * 4 + 16} className="block">
+        {STRINGS.map((s, i) => (
+          <g key={s}>
+            <text x={2} y={12 + i * rowH + 4} className="fill-ink-muted text-[11px]">
+              {NAMES[s]}
+            </text>
+            <line x1={20} x2={width} y1={12 + i * rowH} y2={12 + i * rowH} className="stroke-rule" strokeWidth={1} />
+          </g>
+        ))}
+        {Array.from({ length: totalBeats / beatsPerBar + 1 }, (_, b) => (
+          <line key={b} x1={24 + b * beatsPerBar * pxPerBeat} x2={24 + b * beatsPerBar * pxPerBeat} y1={12} y2={12 + 3 * rowH} className="stroke-ink-muted" strokeWidth={1} />
+        ))}
+        {beat !== null && beat >= 0 && (
+          <line x1={24 + beat * pxPerBeat} x2={24 + beat * pxPerBeat} y1={4} y2={rowH * 4} className="stroke-accent" strokeWidth={2} />
+        )}
+        {rings.map((r) => {
+          const n = notes.find((q) => q.id === r.expectedId);
+          if (!n) return null;
+          const y = 12 + STRINGS.indexOf(n.string) * rowH;
+          const x = (ms: number) => 30 + (ms / beatMs) * pxPerBeat;
+          return (
+            <path
+              key={`r${n.id}`}
+              d={`M${x(n.timeMs)} ${y}H${Math.min(width, x(r.toMs))}`}
+              className="stroke-[rgb(var(--mark-pink))]"
+              strokeWidth={5}
+              strokeLinecap="round"
+              strokeDasharray="1 8"
+              aria-label={`${NAMES[n.string]} string fret ${n.fret}: kept ringing`}
+            />
+          );
+        })}
+        {notes.map((n) => {
+          const m = byId.get(n.id);
+          const x = 24 + (n.timeMs / beatMs) * pxPerBeat + 6;
+          const y = 12 + STRINGS.indexOf(n.string) * rowH;
+          const tone = !m || (!m.final && !m.played) ? "idle" : m.band === "tight" ? "tight" : m.band === "loose" ? "loose" : "off";
+          const label = `${NAMES[n.string]} string fret ${n.fret}${m?.final || m?.played ? `: ${m.verdict === "hit" ? m.band : m.verdict}` : ""}`;
+          return (
+            <g key={n.id} aria-label={label}>
+              <rect
+                x={x - 9}
+                y={y - 9}
+                width={18}
+                height={18}
+                rx={5}
+                className={cn(
+                  tone === "idle" && "fill-paper stroke-rule",
+                  tone === "tight" && "fill-[rgb(var(--mark-mint))] stroke-[rgb(var(--mark-mint))]",
+                  tone === "loose" && "fill-[rgb(var(--mark-yellow))] stroke-[rgb(var(--mark-yellow))]",
+                  tone === "off" && "fill-[rgb(var(--mark-pink))] stroke-[rgb(var(--mark-pink))]",
+                )}
+              />
+              <text x={x} y={y + 4} textAnchor="middle" className={cn("text-[12px] font-semibold", tone === "idle" ? "fill-ink" : "fill-paper")}>
+                {n.fret}
+              </text>
+              {n.technique !== "pluck" && (
+                <text x={x - 14} y={y - 8} className="fill-ink-muted text-[10px]">
+                  {TECH[n.technique]}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+      {legend.length > 0 && <p className="mt-1 text-[12px] text-ink-muted">{legend.join(" · ")}</p>}
+    </div>
+  );
+}

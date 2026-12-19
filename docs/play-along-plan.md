@@ -18,6 +18,9 @@ Built differently from the plan below:
   Quick re-plucks are spotted by the sharpness of the attack, not its loudness,
   which had made a ringing low B read as many plucks. Soft, fully connected
   notes 0.15 s apart are still only about half to three quarters heard.
+- **1.1, replaced (Dec 2026):** the detector was rewritten and no longer has a
+  loudness floor or gate, so 1.1's plan below is history. How it works now and
+  how well: [ai-coach.md](ai-coach.md#the-ears-how-good-they-are).
 - **1.5:** two more false misses turned up and are fixed: each pass counted the
   note just before the loop, and the first note of the bar after it.
 

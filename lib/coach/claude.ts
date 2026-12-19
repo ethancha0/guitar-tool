@@ -58,6 +58,8 @@ export interface StructuredCall<T> {
   /** Runs on the parsed reply; only a reply that passes is returned. */
   guard: (x: unknown) => x is T;
   signal?: AbortSignal;
+  /** Told what was used, whether or not the reply was good. */
+  onUsage?: (model: string, usage: Anthropic.Usage) => Promise<void>;
 }
 
 /** One structured-output request. Never throws. */
@@ -84,6 +86,8 @@ export async function structuredCall<T>(
   } catch (err) {
     return { ok: false, reason: failureOf(err) };
   }
+
+  if (message.usage) await call.onUsage?.(message.model, message.usage);
 
   // Check why it stopped before reading the content.
   if (message.stop_reason === "refusal") return { ok: false, reason: "refusal" };

@@ -37,7 +37,9 @@ function render(plucks: Pluck[], seconds: number, noise = 0.0015): Float32Array 
       const midi = p.legatoTo && t >= p.legatoTo.at - p.at ? p.legatoTo.midi : p.midi;
       const f = midiToFreq(midi);
       const attack = Math.min(1, t / 0.003);
-      const env = attack * Math.exp(-t * (p.legatoTo ? 1.5 : 4));
+      // A damped string takes a few ms to stop; chopping it mid-wave would add a click.
+      const release = Math.min(1, (len - n) / (0.01 * SR));
+      const env = attack * release * Math.exp(-t * (p.legatoTo ? 1.5 : 4));
       let v = 0;
       phase = phase.map((ph, k) => ph + (2 * Math.PI * f * (k + 1)) / SR);
       for (let k = 0; k < harm.length; k++) v += harm[k] * Math.sin(phase[k]);

@@ -151,6 +151,12 @@ export class AudioClock {
     this.onAnchor?.(this.anchor, false);
   }
 
+  /** For a caller that sees the clock and the sound disagree: anchor now, then measure properly. */
+  remeasure(): void {
+    this.resync();
+    this.settle(false);
+  }
+
   private settle(starting: boolean): void {
     if (this.settleTimer !== null) clearInterval(this.settleTimer);
     this.settleTimer = null;

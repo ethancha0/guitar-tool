@@ -199,17 +199,30 @@ export function makeDrillAudio(
   score: DrillScore,
   opts: { eighths?: boolean; sampleRate?: number } = {},
 ): DrillAudio {
+  return makeClickTrack(score, opts);
+}
+
+/**
+ * The same click for anything with a tempo, a bar length and a number of bars:
+ * the coach's exercises and tab sections use it too, so they share the drills'
+ * timing path.
+ */
+export function makeClickTrack(
+  score: Pick<DrillScore, "bpm" | "beatsPerBar" | "bars">,
+  opts: { eighths?: boolean; sampleRate?: number; countInBars?: number } = {},
+): DrillAudio {
   const sr = opts.sampleRate ?? 44100;
   const beat = beatSec(score.bpm);
-  const firstBeatSec = LEAD_IN_SEC + score.beatsPerBar * beat;
+  const countInBeats = score.beatsPerBar * Math.max(1, opts.countInBars ?? 1);
+  const firstBeatSec = LEAD_IN_SEC + countInBeats * beat;
   const totalBeats = score.bars * score.beatsPerBar;
   const durationSec = firstBeatSec + totalBeats * beat + TAIL_SEC;
   const clicks: Array<{ t: number; kind: ClickKind }> = [];
   const countInSec: number[] = [];
-  for (let b = 0; b < score.beatsPerBar; b++) {
+  for (let b = 0; b < countInBeats; b++) {
     const t = LEAD_IN_SEC + b * beat;
     countInSec.push(t);
-    clicks.push({ t, kind: b === 0 ? "accent" : "beat" });
+    clicks.push({ t, kind: b % score.beatsPerBar === 0 ? "accent" : "beat" });
   }
   for (let b = 0; b < totalBeats; b++) {
     const t = firstBeatSec + b * beat;

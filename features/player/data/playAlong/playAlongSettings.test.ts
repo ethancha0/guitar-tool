@@ -92,6 +92,7 @@ describe("play along settings", () => {
       latencyClock: 2,
       cleanBass: true,
       recordingSongLevel: 0.55,
+      recordVideo: false,
     });
   });
 

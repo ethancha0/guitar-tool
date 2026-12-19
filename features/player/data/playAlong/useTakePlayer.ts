@@ -54,6 +54,8 @@ export interface PlayOptions {
   clean?: Float32Array | null;
   /** Start on the clean version (when there is one) rather than the raw. */
   cleanOn?: boolean;
+  /** Everything this playback sounds also goes here (Save video records it). */
+  tap?: AudioNode;
 }
 
 /** Switching between raw and clean while playing. */
@@ -69,6 +71,16 @@ function load(ctx: AudioContext, take: Take): Loaded {
     if (Math.abs(v) > peak) peak = Math.abs(v);
   }
   return { takeId: take.id, buffer, boost: peak > 0 ? Math.min(MAX_BOOST, TARGET_PEAK / peak) : 1 };
+}
+
+function canCapture(el: HTMLMediaElement): boolean {
+  const src = el.currentSrc || el.src;
+  if (src.startsWith("blob:") || src.startsWith("data:") || el.crossOrigin !== null) return true;
+  try {
+    return new URL(src, location.href).origin === location.origin;
+  } catch {
+    return false;
+  }
 }
 
 export function useTakePlayer(
@@ -92,8 +104,17 @@ export function useTakePlayer(
   /** The two paths of the sounding recording, to crossfade between. */
   const mix = useRef<{ ctx: AudioContext; raw: GainNode; clean: GainNode | null; boost: number } | null>(null);
 
+  /** The song goes through the audio graph (to be recorded) from now on. */
+  const songGain = useRef<GainNode | null>(null);
+  /** Taps to let go of when playback stops. */
+  const tapped = useRef<Array<() => void>>([]);
+
   const applySongLevel = useCallback((el: HTMLAudioElement) => {
-    if (mediaVolumeIsSettable()) el.volume = songLevel.current;
+    if (songGain.current) {
+      // Once in the graph, the level is set there only, so it isn't applied twice.
+      el.volume = 1;
+      songGain.current.gain.value = songLevel.current;
+    } else if (mediaVolumeIsSettable()) el.volume = songLevel.current;
     else {
       const ctx = getAudioContext();
       const gain = ctx?.state === "running" ? captureMediaElement(el) : null;
@@ -133,6 +154,8 @@ export function useTakePlayer(
     mix.current = null;
     song.current?.pause();
     synth.current?.stop();
+    for (const off of tapped.current) off();
+    tapped.current = [];
     setSounding(null);
   }, []);
 
@@ -161,10 +184,11 @@ export function useTakePlayer(
    * Starts the song at `mediaTime` and tells where it really is once that is
    * certain; null if it won't play. Call it straight from the click.
    */
-  const startSong = useCallback(
-    (ctx: AudioContext, mediaTime: number, rate: number): Promise<Readonly<Anchor> | null> => {
+  /** The song's own element, made on first use; null without a recording. */
+  const songElement = useCallback(
+    (ctx: AudioContext): HTMLAudioElement | null => {
       const src = recordingRef.current?.currentSrc || recordingRef.current?.src;
-      if (!src) return Promise.resolve(null);
+      if (!src) return null;
       let el = song.current;
       if (!el) {
         el = new Audio();
@@ -178,6 +202,15 @@ export function useTakePlayer(
         });
       }
       if (el.src !== src) el.src = src;
+      return el;
+    },
+    [recordingRef],
+  );
+
+  const startSong = useCallback(
+    (ctx: AudioContext, mediaTime: number, rate: number): Promise<Readonly<Anchor> | null> => {
+      const el = songElement(ctx);
+      if (!el) return Promise.resolve(null);
       applySongLevel(el);
       const a = el;
       return new Promise((resolve) => {
@@ -194,7 +227,7 @@ export function useTakePlayer(
         a.play().catch(() => finish(null));
       });
     },
-    [recordingRef, applySongLevel],
+    [songElement, applySongLevel],
   );
 
   const play = useCallback(
@@ -242,8 +275,32 @@ export function useTakePlayer(
       }
       const cleanOn = cleanBuffer !== null && opts.cleanOn === true;
 
+      const tap = opts.tap;
+      const link = (node: AudioNode) => {
+        if (!tap) return;
+        node.connect(tap);
+        tapped.current.push(() => {
+          try {
+            node.disconnect(tap);
+          } catch {
+            /* already apart */
+          }
+        });
+      };
+
       let when = ctx.currentTime + 0.03;
       let from = clip.from;
+      if (mode === "song" && tap) {
+        // Bring the song into the graph so it can be recorded.
+        const el = songElement(ctx);
+        // A song from another site without CORS would go silent in the graph,
+        // here and for good after; it stays out of the file instead.
+        if (el && !songGain.current && canCapture(el)) {
+          songGain.current = captureMediaElement(el);
+          applySongLevel(el);
+        }
+        if (songGain.current) link(songGain.current);
+      }
       if (mode === "song") {
         const at = await startSong(ctx, clip.mediaFrom - SONG_LEAD_SEC * clip.rate, clip.rate);
         if (request.current !== mine) return;
@@ -270,6 +327,7 @@ export function useTakePlayer(
       gain.gain.setValueAtTime(1, Math.max(when + FADE_SEC, when + duration - FADE_SEC * 3));
       gain.gain.linearRampToValueAtTime(0, when + duration);
       gain.connect(ctx.destination);
+      link(gain);
       const path = (b: AudioBuffer, level: number) => {
         const source = ctx.createBufferSource();
         const g = ctx.createGain();
@@ -296,7 +354,7 @@ export function useTakePlayer(
         }
       };
     },
-    [startSong, stop],
+    [startSong, songElement, stop, applySongLevel],
   );
 
   return { play, stop, sounding, position, setClean, setSongLevel };

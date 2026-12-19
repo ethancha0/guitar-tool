@@ -10,3 +10,5 @@ next-env.d.ts
 /align/**/__pycache__
 /align/fixtures
 /align/.cache
+# Trained on recordings that may not be shared (see docs/ai-coach-plan.md)
+/public/local-models
