@@ -161,6 +161,7 @@ export function PlayAlongSetupDialog({
   hasBacking,
   trackReady,
   onStart,
+  purpose = "play-along",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -170,7 +171,10 @@ export function PlayAlongSetupDialog({
   hasBacking: boolean;
   trackReady: boolean;
   onStart: () => void;
+  /** Recording only needs the input and its timing, not the scoring choices. */
+  purpose?: "play-along" | "record";
 }) {
+  const recordOnly = purpose === "record";
   const live = pa.inputStatus === "live";
   const { level, reading } = useInputMeter(pa.input, open && live);
   const [tuned, setTuned] = useState<Set<number>>(new Set());
@@ -240,7 +244,8 @@ export function PlayAlongSetupDialog({
 
         {!hasBacking && (
           <p role="alert" className="rounded-lg bg-accent-wash px-4 py-3 text-[15px] text-accent">
-            This song has no recording yet. Import one in the mixer, then play along.
+            This song has no recording yet. Import one in the mixer, then{" "}
+            {recordOnly ? "record" : "play along"}.
           </p>
         )}
 
@@ -363,117 +368,125 @@ export function PlayAlongSetupDialog({
           </Button>
         </section>
 
-        <section className="flex flex-col gap-3">
-          <div>
-            <h3 className="text-[17px] font-semibold">Listen for</h3>
-            <p className="mt-1 text-sm leading-5 text-ink-muted">
-              {LISTEN_HELP[pa.settings.checkNotes ? "notes" : "timing"]}
-            </p>
-          </div>
-          <Segmented
-            label="Listen for"
-            value={pa.settings.checkNotes ? "notes" : "timing"}
-            options={LISTEN_OPTIONS}
-            onChange={(v) => pa.updateSettings({ checkNotes: v === "notes" })}
-          />
-        </section>
+        {!recordOnly && (
+          <>
+            <section className="flex flex-col gap-3">
+              <div>
+                <h3 className="text-[17px] font-semibold">Listen for</h3>
+                <p className="mt-1 text-sm leading-5 text-ink-muted">
+                  {LISTEN_HELP[pa.settings.checkNotes ? "notes" : "timing"]}
+                </p>
+              </div>
+              <Segmented
+                label="Listen for"
+                value={pa.settings.checkNotes ? "notes" : "timing"}
+                options={LISTEN_OPTIONS}
+                onChange={(v) => pa.updateSettings({ checkNotes: v === "notes" })}
+              />
+            </section>
 
-        <section className="flex flex-col gap-3">
-          <div>
-            <h3 className="text-[17px] font-semibold">Timing window</h3>
-            <p className="mt-1 text-sm leading-5 text-ink-muted">
-              {timingHelp(pa.settings.timingWindow)}
-            </p>
-          </div>
-          <Segmented
-            label="Timing window"
-            value={pa.settings.timingWindow}
-            options={TIMING_WINDOWS.map((w) => ({ id: w, label: TIMING_LABEL[w] }))}
-            onChange={(timingWindow) => pa.updateSettings({ timingWindow })}
-          />
-        </section>
+            <section className="flex flex-col gap-3">
+              <div>
+                <h3 className="text-[17px] font-semibold">Timing window</h3>
+                <p className="mt-1 text-sm leading-5 text-ink-muted">
+                  {timingHelp(pa.settings.timingWindow)}
+                </p>
+              </div>
+              <Segmented
+                label="Timing window"
+                value={pa.settings.timingWindow}
+                options={TIMING_WINDOWS.map((w) => ({ id: w, label: TIMING_LABEL[w] }))}
+                onChange={(timingWindow) => pa.updateSettings({ timingWindow })}
+              />
+            </section>
 
-        <section className="flex flex-col gap-3">
-          <div>
-            <h3 className="text-[17px] font-semibold">Stop early</h3>
-            <p className="mt-1 text-sm leading-5 text-ink-muted">{STOP_HELP[pa.settings.stopMode]}</p>
-          </div>
-          <Segmented
-            label="Stop early"
-            value={pa.settings.stopMode}
-            options={STOP_MODES.map((m) => ({ id: m, label: STOP_LABEL[m] }))}
-            onChange={(stopMode) => pa.updateSettings({ stopMode })}
-          />
-        </section>
+            <section className="flex flex-col gap-3">
+              <div>
+                <h3 className="text-[17px] font-semibold">Stop early</h3>
+                <p className="mt-1 text-sm leading-5 text-ink-muted">{STOP_HELP[pa.settings.stopMode]}</p>
+              </div>
+              <Segmented
+                label="Stop early"
+                value={pa.settings.stopMode}
+                options={STOP_MODES.map((m) => ({ id: m, label: STOP_LABEL[m] }))}
+                onChange={(stopMode) => pa.updateSettings({ stopMode })}
+              />
+            </section>
 
-        <section className="flex flex-col gap-3">
-          <div>
-            <h3 className="text-[17px] font-semibold">Quick tips</h3>
-            <p className="mt-1 text-sm leading-5 text-ink-muted">
-              {pa.settings.quickTips
-                ? "After each run, stop and loop, the coach says what to practise next."
-                : "Results only, no coaching tips."}
-            </p>
-          </div>
-          <Segmented
-            label="Quick tips after each run"
-            value={pa.settings.quickTips ? "on" : "off"}
-            options={[
-              { id: "on", label: "On" },
-              { id: "off", label: "Off" },
-            ]}
-            onChange={(v) => pa.updateSettings({ quickTips: v === "on" })}
-          />
-        </section>
+            <section className="flex flex-col gap-3">
+              <div>
+                <h3 className="text-[17px] font-semibold">Quick tips</h3>
+                <p className="mt-1 text-sm leading-5 text-ink-muted">
+                  {pa.settings.quickTips
+                    ? "After each run, stop and loop, the coach says what to practise next."
+                    : "Results only, no coaching tips."}
+                </p>
+              </div>
+              <Segmented
+                label="Quick tips after each run"
+                value={pa.settings.quickTips ? "on" : "off"}
+                options={[
+                  { id: "on", label: "On" },
+                  { id: "off", label: "Off" },
+                ]}
+                onChange={(v) => pa.updateSettings({ quickTips: v === "on" })}
+              />
+            </section>
 
-        {pa.settings.quickTips && (
-          <section className="flex flex-col gap-3">
-            <div>
-              <h3 className="text-[17px] font-semibold">About me</h3>
-              <p className="mt-1 text-sm leading-5 text-ink-muted">
-                Optional. Helps the coach fit its advice to you.
-              </p>
-            </div>
-            <Toggles
-              label="Level"
-              values={pa.settings.profile.level ? [pa.settings.profile.level] : []}
-              options={PLAYER_LEVELS.map((l) => ({ id: l, label: LEVEL_LABEL[l] }))}
-              onChange={(v) =>
-                pa.updateSettings({
-                  profile: {
-                    ...pa.settings.profile,
-                    // One level at a time: the newest pick wins, and tapping it again clears it.
-                    level: v.find((l) => l !== pa.settings.profile.level) ?? null,
-                  },
-                })
-              }
-            />
-            <Toggles
-              label="How you play"
-              values={pa.settings.profile.style}
-              options={PLAY_STYLES.map((s) => ({ id: s, label: STYLE_LABEL[s] }))}
-              onChange={(style) =>
-                pa.updateSettings({ profile: { ...pa.settings.profile, style } })
-              }
-            />
-            <Input
-              aria-label="Your goal"
-              placeholder="Your goal, e.g. tighter funk grooves"
-              maxLength={GOAL_MAX}
-              value={pa.settings.profile.goal}
-              onChange={(e) =>
-                pa.updateSettings({ profile: { ...pa.settings.profile, goal: e.target.value } })
-              }
-            />
-          </section>
+            {pa.settings.quickTips && (
+              <section className="flex flex-col gap-3">
+                <div>
+                  <h3 className="text-[17px] font-semibold">About me</h3>
+                  <p className="mt-1 text-sm leading-5 text-ink-muted">
+                    Optional. Helps the coach fit its advice to you.
+                  </p>
+                </div>
+                <Toggles
+                  label="Level"
+                  values={pa.settings.profile.level ? [pa.settings.profile.level] : []}
+                  options={PLAYER_LEVELS.map((l) => ({ id: l, label: LEVEL_LABEL[l] }))}
+                  onChange={(v) =>
+                    pa.updateSettings({
+                      profile: {
+                        ...pa.settings.profile,
+                        // One level at a time: the newest pick wins, and tapping it again clears it.
+                        level: v.find((l) => l !== pa.settings.profile.level) ?? null,
+                      },
+                    })
+                  }
+                />
+                <Toggles
+                  label="How you play"
+                  values={pa.settings.profile.style}
+                  options={PLAY_STYLES.map((s) => ({ id: s, label: STYLE_LABEL[s] }))}
+                  onChange={(style) =>
+                    pa.updateSettings({ profile: { ...pa.settings.profile, style } })
+                  }
+                />
+                <Input
+                  aria-label="Your goal"
+                  placeholder="Your goal, e.g. tighter funk grooves"
+                  maxLength={GOAL_MAX}
+                  value={pa.settings.profile.goal}
+                  onChange={(e) =>
+                    pa.updateSettings({ profile: { ...pa.settings.profile, goal: e.target.value } })
+                  }
+                />
+              </section>
+            )}
+
+          </>
         )}
 
         <DialogFooter className="border-t border-rule pt-5">
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button disabled={!live || !hasBacking || !trackReady} onClick={onStart}>
-            Start playing
+          <Button
+            disabled={!live || !hasBacking || (!recordOnly && !trackReady)}
+            onClick={onStart}
+          >
+            {recordOnly ? "Start recording" : "Start playing"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -19,6 +19,7 @@ import {
 import { AudioClock, mediaTimeAtCtx, type Anchor } from "@/features/player/data/audioClock";
 import { TrackSynth } from "@/features/player/data/trackSynth";
 import { noteClip, wholeClip, type Take, type TakeNote } from "./takes";
+import { recordingClip } from "./recordings";
 
 export type ListenMode = "bass" | "song" | "written";
 
@@ -45,6 +46,18 @@ interface Loaded {
   buffer: AudioBuffer;
   boost: number;
 }
+
+/** For a whole recording: where to start, and its Clean bass version. */
+export interface PlayOptions {
+  fromSec?: number;
+  /** The take with Clean bass on, sample for sample with the raw one. */
+  clean?: Float32Array | null;
+  /** Start on the clean version (when there is one) rather than the raw. */
+  cleanOn?: boolean;
+}
+
+/** Switching between raw and clean while playing. */
+const CROSSFADE_SEC = 0.03;
 
 function load(ctx: AudioContext, take: Take): Loaded {
   const buffer = ctx.createBuffer(1, take.samples.length, take.sampleRate);
@@ -74,12 +87,50 @@ export function useTakePlayer(
   const request = useRef(0);
   /** Where the sounding bass is in its take, for a playhead. */
   const at = useRef<{ ctx: AudioContext; when: number; from: number; end: number } | null>(null);
+  const songLevel = useRef(SONG_LEVEL);
+  const cleanLoaded = useRef<{ takeId: number; source: Float32Array; buffer: AudioBuffer } | null>(null);
+  /** The two paths of the sounding recording, to crossfade between. */
+  const mix = useRef<{ ctx: AudioContext; raw: GainNode; clean: GainNode | null; boost: number } | null>(null);
+
+  const applySongLevel = useCallback((el: HTMLAudioElement) => {
+    if (mediaVolumeIsSettable()) el.volume = songLevel.current;
+    else {
+      const ctx = getAudioContext();
+      const gain = ctx?.state === "running" ? captureMediaElement(el) : null;
+      if (gain) gain.gain.value = songLevel.current;
+    }
+  }, []);
+
+  /** How loud the song is behind the bass, 0 to 1; applies at once. */
+  const setSongLevel = useCallback(
+    (level: number) => {
+      songLevel.current = Math.max(0, Math.min(1, level));
+      if (song.current) applySongLevel(song.current);
+    },
+    [applySongLevel],
+  );
+
+  /** Crossfade the sounding recording to Clean bass or back. */
+  const setClean = useCallback((on: boolean) => {
+    const m = mix.current;
+    if (!m || !m.clean) return;
+    const now = m.ctx.currentTime;
+    for (const [g, v] of [
+      [m.raw, on ? 0 : m.boost],
+      [m.clean, on ? 1 : 0],
+    ] as const) {
+      g.gain.cancelScheduledValues(now);
+      g.gain.setValueAtTime(g.gain.value, now);
+      g.gain.linearRampToValueAtTime(v, now + CROSSFADE_SEC);
+    }
+  }, []);
 
   const stop = useCallback(() => {
     request.current += 1;
     stopNow.current?.();
     stopNow.current = null;
     at.current = null;
+    mix.current = null;
     song.current?.pause();
     synth.current?.stop();
     setSounding(null);
@@ -127,11 +178,7 @@ export function useTakePlayer(
         });
       }
       if (el.src !== src) el.src = src;
-      if (mediaVolumeIsSettable()) el.volume = SONG_LEVEL;
-      else {
-        const gain = ctx.state === "running" ? captureMediaElement(el) : null;
-        if (gain) gain.gain.value = SONG_LEVEL;
-      }
+      applySongLevel(el);
       const a = el;
       return new Promise((resolve) => {
         const finish = (at: Readonly<Anchor> | null) => {
@@ -147,15 +194,21 @@ export function useTakePlayer(
         a.play().catch(() => finish(null));
       });
     },
-    [recordingRef],
+    [recordingRef, applySongLevel],
   );
 
   const play = useCallback(
-    async (take: Take, what: TakeNote | "all", mode: ListenMode) => {
+    async (take: Take, what: TakeNote | "all", mode: ListenMode, opts: PlayOptions = {}) => {
       stop();
       const ctx = unlockAudio() ?? getAudioContext();
       const one = what === "all" ? null : noteClip(take, what);
-      const clip = one ?? (what === "all" ? wholeClip(take) : null);
+      const clip =
+        one ??
+        (what !== "all"
+          ? null
+          : opts.fromSec !== undefined
+            ? recordingClip(take, opts.fromSec)
+            : wholeClip(take));
       if (!ctx || !clip) return;
       const mine = request.current;
       setSounding({ takeId: take.id, note: what === "all" ? "all" : what.note.id });
@@ -177,6 +230,17 @@ export function useTakePlayer(
 
       if (loaded.current?.takeId !== take.id) loaded.current = load(ctx, take);
       const { buffer, boost } = loaded.current;
+      let cleanBuffer: AudioBuffer | null = null;
+      if (opts.clean && opts.clean.length === take.samples.length) {
+        const c = cleanLoaded.current;
+        if (c && c.takeId === take.id && c.source === opts.clean) cleanBuffer = c.buffer;
+        else {
+          cleanBuffer = ctx.createBuffer(1, opts.clean.length, take.sampleRate);
+          cleanBuffer.getChannelData(0).set(opts.clean);
+          cleanLoaded.current = { takeId: take.id, source: opts.clean, buffer: cleanBuffer };
+        }
+      }
+      const cleanOn = cleanBuffer !== null && opts.cleanOn === true;
 
       let when = ctx.currentTime + 0.03;
       let from = clip.from;
@@ -198,23 +262,35 @@ export function useTakePlayer(
       const duration = clip.from + clip.duration - from;
       if (duration <= 0) return ended();
 
-      const source = ctx.createBufferSource();
+      // Fades in and out on `gain`; raw and clean each have their own level
+      // under it, so switching Clean bass crossfades without a restart.
       const gain = ctx.createGain();
-      source.buffer = buffer;
       gain.gain.setValueAtTime(0, when);
-      gain.gain.linearRampToValueAtTime(boost, when + FADE_SEC);
-      gain.gain.setValueAtTime(boost, Math.max(when + FADE_SEC, when + duration - FADE_SEC * 3));
+      gain.gain.linearRampToValueAtTime(1, when + FADE_SEC);
+      gain.gain.setValueAtTime(1, Math.max(when + FADE_SEC, when + duration - FADE_SEC * 3));
       gain.gain.linearRampToValueAtTime(0, when + duration);
-      source.connect(gain).connect(ctx.destination);
-      source.start(when, from, duration);
+      gain.connect(ctx.destination);
+      const path = (b: AudioBuffer, level: number) => {
+        const source = ctx.createBufferSource();
+        const g = ctx.createGain();
+        source.buffer = b;
+        g.gain.value = level;
+        source.connect(g).connect(gain);
+        source.start(when, from, duration);
+        return { source, g };
+      };
+      const raw = path(buffer, cleanOn ? 0 : boost);
+      const clean = cleanBuffer ? path(cleanBuffer, cleanOn ? 1 : 0) : null;
+      const sources = clean ? [raw.source, clean.source] : [raw.source];
+      mix.current = { ctx, raw: raw.g, clean: clean?.g ?? null, boost };
       at.current = { ctx, when, from, end: from + duration };
-      source.onended = ended;
+      raw.source.onended = ended;
       stopNow.current = () => {
-        source.onended = null;
+        raw.source.onended = null;
         try {
           gain.gain.cancelScheduledValues(ctx.currentTime);
           gain.gain.setTargetAtTime(0, ctx.currentTime, 0.008);
-          source.stop(ctx.currentTime + 0.05);
+          for (const s of sources) s.stop(ctx.currentTime + 0.05);
         } catch {
           /* already over */
         }
@@ -223,5 +299,5 @@ export function useTakePlayer(
     [startSong, stop],
   );
 
-  return { play, stop, sounding, position };
+  return { play, stop, sounding, position, setClean, setSongLevel };
 }
