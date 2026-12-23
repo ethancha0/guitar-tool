@@ -147,7 +147,7 @@ for (const c of clips) {
   const r = run(ref.open);
   if (r.match) {
     const m = r.match.summary;
-    console.log(`the coach judges the notes: ${m.hits} right, ${m.wrong} wrong, ${m.missed} missed, of ${m.expected}`);
+    console.log(`the coach judges the notes: ${m.hits} right, ${m.unnamed} unclear, ${m.wrong} wrong, ${m.missed} missed, of ${m.expected}`);
     const by4 = new Map();
     for (const n of r.match.notes) by4.set(n.expected.bar, 0);
     for (const e of r.match.extras) {

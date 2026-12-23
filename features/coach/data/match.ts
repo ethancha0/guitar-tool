@@ -13,8 +13,9 @@
  *  - An expected note left over with a wrong-pitch note close by is "wrong";
  *    with nothing near it is "missed". Played notes left over are extras.
  *  - A played note with no pitch (heard but not named) matches on timing alone,
- *    but a named one is preferred, and it is counted as `unnamed`: it was in time,
- *    and nobody knows whether it was right. Too many of those is not "clean".
+ *    but a named one is preferred, and it is counted as `unnamed`, never as a hit: it
+ *    was in time, and nobody knows whether it was right. Strumming across the strings
+ *    gives nothing but these. Too many of them is not "clean".
  *  - Ghost notes in the tab take the plucks played on them. Leaving one out is
  *    never a mistake, and playing one is never an extra.
  *
@@ -57,11 +58,12 @@ export interface NoteMatch {
 
 export interface MatchSummary {
   expected: number;
+  /** Right notes. One whose pitch wasn't heard isn't in here: see `unnamed`. */
   hits: number;
   wrong: number;
   missed: number;
   extras: number;
-  /** Hits with no pitch heard, slaps and pops aside (those are hard to name). */
+  /** In time but with no pitch heard, slaps and pops aside (those are hard to name). */
   unnamed: number;
   tight: number;
   loose: number;
@@ -74,7 +76,7 @@ export interface MatchSummary {
   spreadMs: number | null;
   /** Share of expected notes in the tight band, 0..100. */
   tightPct: number;
-  /** Every note a hit, none off, at most one extra, at least half tight, and nearly all of them named. */
+  /** Every note a hit, none off, next to no extras, at least half tight, and nearly all of them named. */
   clean: boolean;
 }
 
@@ -185,6 +187,12 @@ export function tooManyUnnamed(unnamed: number, notes: number): boolean {
   return unnamed > Math.max(notes >= 4 ? 1 : 0, notes * 0.1);
 }
 
+/**
+ * This many strays in a take are let go: one, or one in 25 notes. Careful playing on a
+ * real bass leaves about two noises in 52 notes that sound like notes. More are being played.
+ */
+export const extrasAllowed = (notes: number) => Math.max(1, Math.floor(notes / 25));
+
 export function summarize(notes: readonly NoteMatch[], extras: number): MatchSummary {
   const hits = notes.filter((n) => n.verdict === "hit");
   const offsets = hits.map((n) => n.offsetMs ?? 0);
@@ -197,7 +205,7 @@ export function summarize(notes: readonly NoteMatch[], extras: number): MatchSum
   const unnamed = notes.filter(isUnnamed).length;
   return {
     expected: notes.length,
-    hits: hits.length,
+    hits: hits.length - unnamed,
     wrong,
     missed,
     extras,
@@ -212,9 +220,9 @@ export function summarize(notes: readonly NoteMatch[], extras: number): MatchSum
         ? Math.round(Math.sqrt(mean(offsets.map((o) => (o - bias) ** 2))))
         : null,
     tightPct: notes.length ? Math.round((100 * tight) / notes.length) : 0,
-    // Every note right and none off, at most one stray, and mostly tight: a
+    // Every note right and none off, next to no strays, and mostly tight: a
     // steady 45 ms rush is all "loose" but not clean.
-    clean: notes.length > 0 && notes.every((n) => n.verdict === "hit" && n.band !== "off") && extras <= 1 && tight * 2 >= notes.length && !tooManyUnnamed(unnamed, notes.length),
+    clean: notes.length > 0 && notes.every((n) => n.verdict === "hit" && n.band !== "off") && extras <= extrasAllowed(notes.length) && tight * 2 >= notes.length && !tooManyUnnamed(unnamed, notes.length),
   };
 }
 
@@ -324,7 +332,9 @@ export function alignFree(expected: readonly ExpectedNote[], played: readonly Pl
     } else if (mv === 2) i--;
     else j--;
   }
-  if (pairs.length < Math.max(2, Math.ceil(n * ALIGN_MIN_SHARE))) return null;
+  // A pluck with no pitch fits any note, so strumming would always line up. Slaps are hard to name.
+  const known = pairs.filter((q) => played[q.p].midi !== null || exp[q.e].technique === "slap" || exp[q.e].technique === "pop");
+  if (known.length < Math.max(2, Math.ceil(n * ALIGN_MIN_SHARE))) return null;
 
   // Least squares: played = scale * expected + offset.
   const xs = pairs.map((q) => exp[q.e].timeMs);

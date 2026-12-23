@@ -7,7 +7,7 @@
 
 import { expandGhosts, openMidi, type Exercise, type ExpectedNote } from "./exercise";
 import { pickKeyframes, type KeyframeCandidate } from "./keyframes";
-import { alignFree, matchTake, type AlignedTake, type MatchResult, type PlayedNote } from "./match";
+import { alignFree, matchTake, MATCH_WINDOW_MS, type AlignedTake, type MatchResult, type PlayedNote } from "./match";
 import { fingerOnNote, habitsOf, pickFrettingHand, readHand, type Hand, type HandReading, type NeckFrame } from "./posture";
 import {
   attackDbAt,
@@ -133,17 +133,19 @@ function stringForMidi(midi: number | null): number | null {
  * nearly all the noise between them is 10 or more below (docs/ai-coach.md, "Raw clips").
  */
 const NOISE_DB = 10;
+/** With too few right notes to know the usual level: plucks stay this close to the loudest one's. */
+const PLUCK_RANGE_DB = 5;
 
 /**
  * What was heard between the notes without being one: anything unmatched and very
  * quiet, the pitch sagging as a finger lets go, and a buzzing note settling. Right notes and ghost notes are
  * never noise, however quiet.
  */
-function noiseBetween(match: MatchResult, played: readonly PlayedNote[], level: ReadonlyMap<number, number>, buzzing: readonly Buzzing[]): Set<number> {
+export function noiseBetween(match: MatchResult, played: readonly PlayedNote[], level: ReadonlyMap<number, number>, buzzing: readonly Buzzing[] = []): Set<number> {
   const hits = new Set(match.notes.flatMap((n) => (n.verdict === "hit" && n.played ? [n.played.id] : [])));
   const ghosts = new Set(match.ghosts.map((n) => n.id));
   const right = [...hits].flatMap((id) => level.get(id) ?? []);
-  const typical = right.length >= 4 ? median(right) : null;
+  const typical = right.length >= 4 ? median(right) : level.size ? Math.max(...level.values()) - PLUCK_RANGE_DB : null;
   const noise = new Set<number>();
   let before: number | null = null;
   for (const n of played) {
@@ -155,6 +157,15 @@ function noiseBetween(match: MatchResult, played: readonly PlayedNote[], level: 
     else if (n.midi !== null) before = n.midi;
   }
   return noise;
+}
+
+/**
+ * While they play: the notes that aren't in the tab, once it's certain they don't
+ * belong to one that is. The same rule for noise as when the take is judged.
+ */
+export function straysSoFar(match: MatchResult, played: readonly PlayedNote[], level: ReadonlyMap<number, number>, nowMs: number): PlayedNote[] {
+  const noise = noiseBetween(match, played, level);
+  return match.extras.filter((n) => n.timeMs + MATCH_WINDOW_MS < nowMs && !noise.has(n.id));
 }
 
 export function analyzeTake(input: TakeInput): TakeResult {

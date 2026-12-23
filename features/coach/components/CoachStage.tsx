@@ -232,7 +232,7 @@ export function CoachStage() {
 
         {ex && first && (
           <div className="flex min-w-0 flex-col gap-3">
-            <MiniTab notes={coach.expected} marks={coach.live} beat={coach.beat} bpm={ex.bpm} beatsPerBar={ex.beatsPerBar} slips={coach.slips} rings={tails} ghosts={ghosts} />
+            <MiniTab notes={coach.expected} marks={coach.live} beat={coach.beat} bpm={ex.bpm} beatsPerBar={ex.beatsPerBar} slips={coach.slips} strays={coach.strays} rings={tails} ghosts={ghosts} />
             <div className="flex flex-wrap items-center gap-3">
               <p className="mr-auto text-[15px] text-ink-muted">
                 Start on the {stringName(first.string)} string ({STRING_PLACE[first.string - 1]}), {first.fret ? `fret ${first.fret}` : "open"}. {ex.bpm} bpm.

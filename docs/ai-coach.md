@@ -154,6 +154,10 @@ five tables at the end of `supabase/schema.sql`.
   which made it not ready and moved it back: 702 openings in 6 s, stuck on "Opening…".
 - **Colours stay up while the take is discussed.** The next tempo is applied
   when the click starts (`armAfterSpeech(next)`), not when the coach talks.
+- **The click is a soft knock:** plain 880 and 660 Hz tones (`CLICK` in `drills.ts`, shared with
+  the drills and the played example). It was a square wave at 1600 and 1000 Hz, piercing in
+  earphones; this is about 8 to 9 dB quieter as the ear hears it. Clicks start at the same times.
+  The song player's metronome is separate and unchanged.
 - **The click's clock is checked during the count-in.** An audio output can say
   "playing" and then stand still for a while; without the check the whole take
   is graded against a clock running ahead.
@@ -182,13 +186,23 @@ five tables at the end of `supabase/schema.sql`.
   `eager_input_streaming` is off.
 - **Matching:** a played note counts for an expected one within ±150 ms and the
   same pitch class (octave errors forgiven). Bands: tight < 25 ms, loose 25–60,
-  off > 60. A take is "clean" only if every note hit, none off, at most one
-  extra, at least half tight, and nearly every note named.
+  off > 60. A take is "clean" only if every note hit, none off, next to no
+  extras (one, or one in 25 notes), at least half tight, and nearly every note named.
 - **A note with no pitch isn't a right note.** It counts as in time (`unnamed`), never as
-  correct: with more than one or a tenth of them the coach says it couldn't make them out,
+  a hit, and on the tab it's a dashed outline, not green: with more than one or a tenth of them the coach says it couldn't make them out,
   and song bars with that many are left out. It can still be found dead. Slaps and pops are
   exempt: the detector often can't name them. A named note beats an unnamed one 75 ms
   closer, because a finger landing just before the pluck is heard as an unnamed note.
+- **Strumming earns nothing.** A strum has no one pitch, so it used to match every note on
+  timing alone: strums on the beat were about 80% "right", and without the click they passed as
+  a try at the exercise. Now they score 0 to 1% (the owner's notes mixed into strums), the coach
+  says to pluck one string at a time (`mostlyUnnamed`), and lining up without the click needs
+  notes with a pitch (`alignFree`). Single wrong notes were always judged properly.
+- **Extra notes show and count.** A pink + under the tab, the flash and the optional thud, once
+  the note can't belong to a written one (`straysSoFar`, same noise rule as the judging). Half as
+  many extras as written notes is "a lot of that isn't in the tab", before any smaller problem,
+  unless notes buzz or die, which makes extra sounds. Careful playing on the owner's bass leaves
+  about 2 noises in 52 notes: that's what the allowance is for.
 - **Ghost notes in the tab** are kept apart from the graded notes (`Exercise.ghosts`), drawn
   as an x, and take the plucks played on them. Playing or skipping one is never a mistake.
 - **Two clocks.** Notes have the input delay taken off; the sample ring doesn't. Always cut a
@@ -392,7 +406,8 @@ Built 23 Dec 2026 to the owner's approved design.
 3. **Progress is measured per bar** (`barResults`), never judged by a model. *Learning*:
    tried. *Solid*, which counts as learned: three clean takes in a row at the goal's
    speed. *Mastered*: clean again on a later day. Two poor takes in a row drop it a step.
-   Clean means every note right, none off, half of them tight, at most one extra. Sound
+   Clean means every note right, none off, half of them tight, at most one extra (none, when the
+   take is full of them). Sound
    problems don't count against a bar, and bars that can't be judged are left out.
 4. **Each lesson** starts with one question ("Chorus 1 next, or something else?"). It is
    written locally, costs nothing, and is the only time the coach asks before deciding.

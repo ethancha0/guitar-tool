@@ -10,7 +10,7 @@
 
 import { noteName, stringName, type Exercise, type ExpectedNote } from "./exercise";
 import type { MatchResult, NoteMatch, PlayedNote } from "./match";
-import { gapSpreadMs, tooManyUnnamed, transcribe } from "./match";
+import { extrasAllowed, gapSpreadMs, isUnnamed, tooManyUnnamed, transcribe } from "./match";
 import type { Habit, FingerName } from "./posture";
 import type { CutShort } from "./cutShort";
 import type { Muting } from "./lingering";
@@ -96,11 +96,31 @@ export function deadNotes(m: TakeMeasurements): Set<number> {
 /** Above this share of wrong and missed notes, the notes themselves come first. */
 const UNSURE_SHARE = 0.25;
 
+/** This many extra notes for each written one, and it isn't the tab they are playing. */
+const STRAY_SHARE = 0.5;
+
+/** Strumming, or strings left open: most of the plucks were no single note. */
+function mostlyUnnamed(m: TakeMeasurements): boolean {
+  // A slap often can't be named and a dead note never can: neither is strumming.
+  const written = m.match?.notes ?? [];
+  if (written.some((n) => n.expected.technique === "slap" || n.expected.technique === "pop") || (m.sound.counts.dead ?? 0) > 0) return false;
+  const loose = m.match ? [...written.filter(isUnnamed).map((n) => n.played!), ...m.match.extras.filter((n) => n.midi === null)] : m.played.filter((n) => n.midi === null);
+  return loose.length >= 3 && loose.length * 2 > m.played.length;
+}
+
 /** The one biggest problem, or clean. */
 export function localVerdict(m: TakeMeasurements): LocalVerdict {
   const bpm = m.exercise?.bpm ?? null;
   const s = m.match?.summary;
   if (!m.played.length) return { fix: "nothing", word: "Again", say: "I didn't hear anything. Play it when you're ready.", nextBpm: bpm };
+  // Before anything about single notes: these mean the tab wasn't what was played.
+  if (mostlyUnnamed(m)) {
+    return { fix: "unclear", word: "Again", say: "I can't hear single notes in that. Pluck one string at a time, and keep the others quiet.", nextBpm: bpm };
+  }
+  // Buzzing and dead strings make extra sounds of their own.
+  if (s && s.extras > extrasAllowed(s.expected) && s.extras >= s.expected * STRAY_SHARE && !m.sound.counts.buzz && !m.sound.counts.dead) {
+    return { fix: "extra_notes", word: "Again", say: "A lot of that isn't in the tab. Play only the notes you see.", nextBpm: bpm };
+  }
   if (s && s.expected > 0) {
     const wrongShare = (s.wrong + s.missed) / s.expected;
     if (s.clean && !problemTechnique(m) && !soundProblem(m)) {
@@ -148,8 +168,8 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
   if (s && tooManyUnnamed(s.unnamed, s.expected)) {
     return { fix: "unclear", word: "Again", say: "I couldn't make out all of those notes. Play it once more, and let each one ring.", nextBpm: bpm };
   }
-  // Noise is already left out (`analyzeTake`), so these were played. Two or more keep a take, and a bar, from being clean.
-  if (s && s.extras > 1) {
+  // Noise is already left out (`analyzeTake`), so these were played. More than a stray one keeps a take from being clean.
+  if (s && s.extras > extrasAllowed(s.expected)) {
     return { fix: "extra_notes", word: "Close", say: "All the right notes, but a few extra ones got in. Play only what's written.", nextBpm: bpm };
   }
   const habit = m.posture.habits[0];
@@ -349,5 +369,5 @@ export function takeLine(m: TakeMeasurements): string {
   if (!s) return `free play: ${m.played.length} notes`;
   const what = m.section ? `bars ${m.section.fromBar}-${m.section.toBar} @${m.section.speedPercent}%` : m.exercise ? `${m.exercise.label} @${m.exercise.bpm}` : "take";
   const tempo = m.ownTempoBpm ? ` (no click, own tempo ${m.ownTempoBpm})` : "";
-  return `${what}${tempo}: ${s.hits}/${s.expected} right, mean ${s.meanAbsMs ?? "-"} ms, main issue ${v.fix}`;
+  return `${what}${tempo}: ${s.hits}/${s.expected} right${s.unnamed ? `, ${s.unnamed} unclear` : ""}${s.extras ? `, ${s.extras} extra` : ""}, mean ${s.meanAbsMs ?? "-"} ms, main issue ${v.fix}`;
 }

@@ -125,6 +125,8 @@ describe("bars of a take", () => {
     const x = (id: number) => ({ id, timeMs: 2250 + id, midi: 40, kind: "pluck" as const });
     expect(barResults({ ...m, extras: [x(1)] }, opts)[1].clean).toBe(true);
     expect(barResults({ ...m, extras: [x(1), x(2)] }, opts)).toMatchObject([{ clean: true }, { clean: false }, { clean: true }]);
+    // One in every bar is something being played, not a slip.
+    expect(barResults({ ...m, extras: [500, 2500, 4500].map((timeMs, id) => ({ ...x(id), timeMs })) }, opts).some((r) => r.clean)).toBe(false);
   });
 });
 

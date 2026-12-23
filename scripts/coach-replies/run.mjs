@@ -15,11 +15,11 @@ const only = process.argv.slice(3);
 const spots = [[1, 0], [1, 3], [2, 0], [2, 2]];
 const ex = { label: "E and A walk", bpm: 60, reps: 2, beatsPerBar: 4, notes: spots.map(([string, fret], i) => ({ string, fret, beat: i, beats: 1, technique: "pluck" })) };
 
-function take({ off = () => 0, wrong = [], missed = [], muting = null, cutShort = null } = {}) {
+function take({ off = () => 0, wrong = [], missed = [], strummed = false, muting = null, cutShort = null } = {}) {
   const expected = expandExercise(ex);
   const notes = expected
     .filter((e) => !missed.includes(e.id))
-    .map((e) => ({ id: e.id, ctx: 10 + (e.timeMs + off(e.id)) / 1000, timeMs: e.timeMs + off(e.id), midi: e.midi + (wrong.includes(e.id) ? 1 : 0), cents: 0, kind: "pluck" }));
+    .map((e) => ({ id: e.id, ctx: 10 + (e.timeMs + off(e.id)) / 1000, timeMs: e.timeMs + off(e.id), midi: strummed ? null : e.midi + (wrong.includes(e.id) ? 1 : 0), cents: 0, kind: "pluck" }));
   const m = analyzeTake({
     mode: "coach", exercise: ex, expected, section: null, notes, samples: new Float32Array(0), sampleRate: 48000, samplesStart: 9.8,
     durationSec: 9, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true,
@@ -64,6 +64,7 @@ const scenarios = {
   clean: { req: ofTake(take({ off: steady })), want: ["exercise"], not: /wrong|late|behind|ring/i },
   wrong: { req: ofTake(take({ off: steady, wrong: [1, 5] })), want: NEXT, say: /\bG\b|fret|third|\bE\b/i },
   late: { req: ofTake(take({ off: late })), want: NEXT, say: /late|behind|drag|click|beat|ahead|sooner|earl/i },
+  strummed: { req: ofTake(take({ off: steady, strummed: true })), want: NEXT, say: /one string|single|one at a time|one note|quiet|mute|strum/i, not: /clean|nice|good|great/i },
   muting: { req: ofTake(take({ off: steady, muting: openE })), want: NEXT, say: /ring|touch|rest|mute|quiet|stop/i },
   better: { req: ofTake(take({ off: steady, missed: [6] }), take({ off: late, missed: [2, 5, 6] })), want: NEXT, say: /better|closer|steadi|nice|good|clean|more|improv|tight|on time/i },
   stuck: { req: ofTake(take({ off: late, wrong: [1, 5] }), take({ off: late, wrong: [1, 5] })), want: NEXT },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SynthNote, TrackTab } from "@/features/player/data/trackSynth";
-import { analyzeTake, type RawNote } from "./analyzeTake";
+import { analyzeTake, straysSoFar, type RawNote } from "./analyzeTake";
 import { expandExercise, expandGhosts, type Exercise } from "./exercise";
 import { matchTake, summarize, type PlayedNote } from "./match";
 import { barResults } from "./songPlan";
@@ -62,7 +62,7 @@ describe("sound is measured where the note is, whatever the input delay", () => 
 describe("a pluck whose pitch wasn't heard", () => {
   it("isn't praised when there are many", () => {
     const m = matchTake(expected, heard({ 1: { midi: null }, 2: { midi: null }, 5: { midi: null } }));
-    expect(m.summary).toMatchObject({ hits: 8, unnamed: 3, clean: false });
+    expect(m.summary).toMatchObject({ hits: 5, unnamed: 3, clean: false });
     expect(matchTake(expected, heard({ 1: { midi: null } })).summary).toMatchObject({ unnamed: 1, clean: true });
   });
 
@@ -282,5 +282,44 @@ describe("buzz, from the pitch", () => {
     });
     expect(r.match!.summary.hits).toBe(8);
     expect(r.measurements.sound.counts.buzz).toBeUndefined();
+  });
+});
+
+describe("strumming and playing something else", () => {
+  const strum = (everyMs: number, midi: (i: number) => number | null) => Array.from({ length: Math.ceil(4000 / everyMs) }, (_, i) => ({ id: 100 + i, timeMs: i * everyMs + 8, midi: midi(i), kind: "pluck" as const }));
+  const judged = (notes: PlayedNote[], align = false) =>
+    analyzeTake({
+      mode: "coach", exercise: line, expected, section: null, notes: notes.map((n) => ({ id: n.id, ctx: 0.5 + n.timeMs / 1000, timeMs: align ? null : n.timeMs, midi: n.midi, cents: 0, kind: n.kind })),
+      samples: new Float32Array(0), sampleRate: SR, samplesStart: 0, durationSec: 5, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true,
+      align: align ? { notesPerRep: line.notes.length } : undefined,
+    });
+
+  it("strums, which have no one pitch, earn nothing even right on the beat", () => {
+    for (const every of [500, 250, 170]) {
+      const r = judged(strum(every, () => null));
+      expect(r.match!.summary).toMatchObject({ hits: 0, clean: false });
+      expect(localVerdict(r.measurements)).toMatchObject({ fix: "unclear", word: "Again" });
+      expect(localVerdict(r.measurements).say).toMatch(/one string at a time/);
+    }
+  });
+
+  it("without the click, strumming isn't an attempt at the exercise", () => {
+    expect(judged(strum(500, () => null), true).match).toBeNull();
+    expect(judged(heard(), true).match!.summary.hits).toBe(8);
+  });
+
+  it("the right notes buried in others are not a good take", () => {
+    const r = judged([...heard(), ...strum(500, (i) => 45 + (i % 3)).map((n) => ({ ...n, timeMs: n.timeMs + 240 }))]);
+    expect(r.match!.summary).toMatchObject({ hits: 8, extras: 8, clean: false });
+    expect(localVerdict(r.measurements)).toMatchObject({ fix: "extra_notes", word: "Again" });
+  });
+
+  it("extra notes show while playing, once they can't be anything else, and finger noise doesn't", () => {
+    const played = [...heard(), { id: 50, timeMs: 240, midi: 45, kind: "pluck" as const }, { id: 51, timeMs: 740, midi: 45, kind: "pluck" as const }].sort((a, b) => a.timeMs - b.timeMs);
+    const level = new Map(played.map((n) => [n.id, n.id === 51 ? -30 : -12]));
+    const at = (ms: number) => straysSoFar(matchTake(expected, played.filter((n) => n.timeMs <= ms), ms), played.filter((n) => n.timeMs <= ms), level, ms).map((n) => n.id);
+    expect(at(300)).toEqual([]);
+    expect(at(1000)).toEqual([50]);
+    expect(at(4000)).toEqual([50]);
   });
 });

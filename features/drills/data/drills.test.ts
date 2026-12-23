@@ -65,6 +65,8 @@ describe("makeDrillAudio", () => {
     expect(peak(a.firstBeatSec)).toBeGreaterThan(peak(a.firstBeatSec + 1));
     expect(peak(a.firstBeatSec + 1)).toBeGreaterThan(1000);
     expect(peak(a.firstBeatSec + 0.5)).toBe(0);
+    // Easy on the ears.
+    expect(peak(a.firstBeatSec)).toBeLessThan(0.4 * 32767);
     const eighths = new Int16Array(makeDrillAudio(d, { sampleRate: sr, eighths: true }).bytes.buffer, 44);
     expect(Math.abs(eighths[Math.round((a.firstBeatSec + 0.5) * sr) + 10])).toBeGreaterThan(0);
   });

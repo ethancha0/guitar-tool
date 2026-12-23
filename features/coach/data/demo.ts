@@ -9,6 +9,7 @@
  * plays them. The player's sound comes from the buffer in memory and stays there.
  */
 
+import { CLICK } from "@/features/drills/data/drills";
 import type { RawNote } from "./analyzeTake";
 import { expandExercise, repBeats, LEGATO, type Exercise, type ExpectedNote } from "./exercise";
 import type { MatchResult, NoteMatch } from "./match";
@@ -80,7 +81,7 @@ export function renderNotes(notes: readonly ExpectedNote[], opts: { bpm: number;
     const len = Math.round(0.02 * sr);
     for (let b = 0; b * beat < end - 0.01; b++) {
       const s = Math.round((LEAD_SEC + b * beat) * sr);
-      const f = b % (opts.beatsPerBar ?? 4) === 0 ? 1600 : 1000;
+      const f = b % (opts.beatsPerBar ?? 4) === 0 ? CLICK.accent.freq : CLICK.beat.freq;
       for (let i = 0; i < len && s + i < out.length; i++) out[s + i] += 0.12 * Math.exp((-6 * i) / len) * Math.sin((2 * Math.PI * f * i) / sr);
     }
   }

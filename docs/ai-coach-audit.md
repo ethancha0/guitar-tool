@@ -136,6 +136,8 @@ before fixing.
 | 56 | **A silent take turned every note pink** and said nothing. | Seen by the owner; ran | No colours until a note is heard; the coach says it heard nothing | **Done 23 Dec** |
 | 57 | **A warm-up instead of the part they picked.** | Seen by the owner | Start any part they name without Claude; no question when the goal is one part; prompt rule | **Done 23 Dec**, the prompt rule not run with real Claude |
 | 58 | **Talking was ignored when the voice reached the bass input,** and counted as notes. Those may also have become weak spots. | Seen in the owner's recording; ran, before and after | Speech counts outside a take; notes heard while talking are dropped; a warning with the channel choice | **Done 23 Dec.** During a take the voice can still add notes |
+| 59 | **Strumming passed as right notes,** and extra notes weren't shown while playing. | Seen by the owner; ran, before and after | No pitch, no hit; extras marked live and counted; strumming isn't a try without the click | **Done 23 Dec.** Strums on the beat: about 80% right before, 1% now. Not tried on the real bass live |
+| 60 | **The click was piercing in earphones.** | Heard by the owner; measured | Lower, plain tones, about 8 to 9 dB quieter to the ear | **Done 23 Dec.** By numbers, not by ear |
 
 ## Money and safety
 

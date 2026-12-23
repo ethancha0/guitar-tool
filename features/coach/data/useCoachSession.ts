@@ -24,7 +24,7 @@ import { getAudioContext, unlockAudio } from "@/features/player/data/audioEngine
 import type { BassInput } from "@/features/player/data/playAlong/bassInput";
 import type { TrackTab } from "@/features/player/data/trackSynth";
 import { makeClickTrack } from "@/features/drills/data/drills";
-import { analyzeTake, habitReason, type HandSample, type RawNote, type TakeResult } from "./analyzeTake";
+import { analyzeTake, habitReason, straysSoFar, type HandSample, type RawNote, type TakeResult } from "./analyzeTake";
 import { loadUsage, reviewSession, streamCoach, type CoachUsage } from "./coachApi";
 import { loadLastLesson, loadWeakSpots, saveLastLesson, saveSession, saveWeakSpots, type CoachSetup, type StoredTake } from "./coachStore";
 import { expandExercise, expandGhosts, totalBars, withBpm, type Exercise, type ExpectedNote } from "./exercise";
@@ -33,7 +33,8 @@ import type { HeardPhrase } from "./liveRules";
 import { LiveVoice, LiveVoiceError, type LiveClosed } from "./liveVoice";
 import { cutReplay, exampleNotes, exerciseKey, noteToReplay, renderNotes, replayIntro, type Demo, type TakeAudio } from "./demo";
 import { addCandidate, addStill, handCrop, MAX_KEYFRAMES, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
-import { matchTake, MATCH_WINDOW_MS, type NoteMatch } from "./match";
+import { attackDbAt } from "./soundDescriptors";
+import { isUnnamed, matchTake, MATCH_WINDOW_MS, tooManyUnnamed, type NoteMatch } from "./match";
 import { loadNoteModel, type NoteModel } from "./noteModel";
 import { HAND_CHECKS, neckFrame, pickFrettingHand, readHand, type Hand, type HandReading } from "./posture";
 import type { LastLesson, LiveEvent, LiveRequest, Turn, WeakSpot } from "./protocol";
@@ -175,6 +176,12 @@ export function useCoachSession(deps: CoachSessionDeps) {
     setVerdictOnlyState(setup.verdictOnly);
   }, [setup.verdictOnly]);
   const [slips, setSlips] = useState(0);
+  /** Notes played that aren't in the tab, ms from its first beat. */
+  const [strays, setStrays] = useState<number[]>([]);
+  const clearLive = useCallback(() => {
+    setLive([]);
+    setStrays([]);
+  }, []);
   const [voiceMode, setVoiceModeState] = useState<VoiceMode>("quiet");
   const voiceModeRef = useRef<VoiceMode>("quiet");
   const setVoiceMode = (v: VoiceMode) => {
@@ -337,7 +344,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const show = () => {
       setExerciseState(ex);
       setExpected(exp);
-      setLive([]);
+      clearLive();
       setBeat(null);
     };
     showNextRef.current = afterTalking ? show : null;
@@ -422,7 +429,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const ex = exerciseRef.current;
     if (!ex) return false;
     showNext();
-    setLive([]);
+    clearLive();
     shownRef.current.add(exerciseKey(ex));
     return playDemo("example", renderNotes(exampleNotes(ex, barOffsetRef.current), { bpm: ex.bpm, beatsPerBar: ex.beatsPerBar, click: true }), ex.bpm);
   }, [playDemo, showNext]);
@@ -469,10 +476,11 @@ export function useCoachSession(deps: CoachSessionDeps) {
     stillsRef.current = [];
     takeStartRef.current = ctx.currentTime;
     segRef.current.stop();
-    setLive([]);
+    clearLive();
     setPhase("countin");
     const beatMsLen = 60000 / ex.bpm;
-    const slipped = new Set<number>();
+    const slipped = new Set<string>();
+    const levels = new Map<number, number>();
     const ghosts = expandGhosts(ex);
     const last = expectedRef.current[expectedRef.current.length - 1];
     const lastNoteMs = last ? last.timeMs + Math.min(last.lengthMs, 1500) : 0;
@@ -487,14 +495,26 @@ export function useCoachSession(deps: CoachSessionDeps) {
       setBeat(nowMs / beatMsLen);
       if (nowMs >= 0 && phaseRef.current === "countin") setPhase("playing");
       const played = notesRef.current.filter((n) => n.timeMs !== null).map((n) => ({ id: n.id, timeMs: n.timeMs!, midi: n.midi, kind: n.kind }));
-      const marks = matchTake(expectedRef.current, played, nowMs, ghosts).notes;
+      const match = matchTake(expectedRef.current, played, nowMs, ghosts);
+      const marks = match.notes;
+      for (const n of notesRef.current) {
+        if (levels.has(n.id) || !ringRef.current) continue;
+        const { samples, startTime } = takeSound(ringRef.current, n.ctx, depsRef.current.latencySec(), n.ctx + depsRef.current.latencySec() + 0.1);
+        if (samples.length) levels.set(n.id, attackDbAt(samples, ringRef.current.sampleRate, n.ctx - startTime));
+      }
+      const extra = straysSoFar(match, played, levels, nowMs);
       // Nothing heard yet: no colours. Silence isn't a row of mistakes, and a tab full of them reads as a take.
       const heard = notesRef.current.length > 0;
       setLive(heard ? marks : []);
+      setStrays((was) => (was.length === extra.length && was.every((t, i) => t === extra[i].timeMs) ? was : extra.map((n) => n.timeMs)));
       // A note is only called wrong or missed once its time has passed.
-      const fresh = heard ? marks.filter((n) => n.final && n.verdict !== "hit" && !slipped.has(n.expected.id)) : [];
+      const past = marks.filter((n) => n.final);
+      // One note nobody could name is let go; strumming gives nothing else.
+      const vague = tooManyUnnamed(past.filter(isUnnamed).length, past.length);
+      const bad = heard ? [...past.filter((n) => n.verdict !== "hit" || (vague && isUnnamed(n))).map((n) => `n${n.expected.id}`), ...extra.map((n) => `x${n.id}`)] : [];
+      const fresh = bad.filter((k) => !slipped.has(k));
       if (fresh.length) {
-        fresh.forEach((n) => slipped.add(n.expected.id));
+        fresh.forEach((k) => slipped.add(k));
         setSlips((n) => n + 1);
         if (setupRef.current.slipSound) slipTick(ctx);
       }
@@ -796,7 +816,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (phaseRef.current !== "off") setPhase("listening");
       if (late && !words && phaseRef.current !== "off") void armAfterSpeech(late.next);
       if (exerciseMode && phaseRef.current !== "off") {
-        setLive([]);
+        clearLive();
         say("coach", NOTHING_HEARD);
         setCaption(NOTHING_HEARD);
         setPhase("speaking");
@@ -859,7 +879,10 @@ export function useCoachSession(deps: CoachSessionDeps) {
     takeStillsRef.current = { at: performance.now(), stills: stillsRef.current };
     stillsRef.current = [];
     setLastTake(result);
-    if (result.match) setLive(result.match.notes);
+    if (result.match) {
+      setLive(result.match.notes);
+      setStrays(result.match.extras.map((n) => n.timeMs));
+    }
     const m = result.measurements;
     const attempt = result.match !== null;
     lastTakeMeasurementsRef.current = m;
@@ -1581,6 +1604,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     },
     /** Goes up by one each time a note is wrong or missed during the click. */
     slips,
+    strays,
     voiceMode,
     goLive: () => void goLive(),
     goQuiet: () => void goQuiet(),

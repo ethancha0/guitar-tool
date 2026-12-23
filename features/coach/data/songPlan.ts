@@ -12,7 +12,7 @@
  */
 
 import type { TrackTab } from "@/features/player/data/trackSynth";
-import { isUnnamed, tooManyUnnamed, type MatchResult } from "./match";
+import { extrasAllowed, isUnnamed, tooManyUnnamed, type MatchResult } from "./match";
 
 export const CLEAN_RUN = 3;
 /** This many poor takes in a row, at a speed it was good at, and it drops a step. */
@@ -292,6 +292,8 @@ export function barResults(m: MatchResult, o: { bpm: number; beatsPerBar: number
     const bar = o.barOffset + Math.floor(e.timeMs / barMs) + 1;
     extras.set(bar, (extras.get(bar) ?? 0) + 1);
   }
+  // One in a bar is let go, unless the take is full of them.
+  const strayLimit = m.extras.length <= extrasAllowed(m.notes.length) ? 1 : 0;
   const reached = Math.max(0, ...m.notes.filter((n) => n.played).map((n) => n.expected.bar));
   const out: BarResult[] = [];
   for (const [bar, notes] of by) {
@@ -300,7 +302,7 @@ export function barResults(m: MatchResult, o: { bpm: number; beatsPerBar: number
     const right = notes.every((n) => n.verdict === "hit" && n.band !== "off" && !(isUnnamed(n) && o.dead?.has(n.expected.id)));
     if (right && tooManyUnnamed(notes.filter(isUnnamed).length, notes.length)) continue;
     const tight = notes.filter((n) => n.band === "tight").length;
-    out.push({ bar, clean: right && tight * 2 >= notes.length && (extras.get(bar) ?? 0) <= 1 });
+    out.push({ bar, clean: right && tight * 2 >= notes.length && (extras.get(bar) ?? 0) <= strayLimit });
   }
   return out;
 }
