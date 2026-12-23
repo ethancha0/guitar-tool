@@ -10,8 +10,10 @@ import { pickKeyframes, type KeyframeCandidate } from "./keyframes";
 import { alignFree, matchTake, type AlignedTake, type MatchResult, type PlayedNote } from "./match";
 import { fingerOnNote, habitsOf, pickFrettingHand, readHand, type Hand, type HandReading, type NeckFrame } from "./posture";
 import {
+  attackDbAt,
   attackSpreadDb,
   measureNotes,
+  median,
   referenceFor,
   isSoundPattern,
   soundFlags,
@@ -124,10 +126,39 @@ function stringForMidi(midi: number | null): number | null {
   return 4;
 }
 
+/**
+ * A sound this far under the take's right notes is a finger landing or a string let
+ * go, not a note, dB. On real clean notes, plucks stay within 5 dB of the typical one and
+ * nearly all the noise between them is 10 or more below (docs/ai-coach.md, "Raw clips").
+ */
+const NOISE_DB = 10;
+
+/**
+ * What was heard between the notes without being one: anything unmatched and very
+ * quiet, and the pitch sagging as a finger lets go. Right notes and ghost notes are
+ * never noise, however quiet.
+ */
+function noiseBetween(match: MatchResult, played: readonly PlayedNote[], level: ReadonlyMap<number, number>): Set<number> {
+  const hits = new Set(match.notes.flatMap((n) => (n.verdict === "hit" && n.played ? [n.played.id] : [])));
+  const ghosts = new Set(match.ghosts.map((n) => n.id));
+  const right = [...hits].flatMap((id) => level.get(id) ?? []);
+  const typical = right.length >= 4 ? median(right) : null;
+  const noise = new Set<number>();
+  let before: number | null = null;
+  for (const n of played) {
+    const db = level.get(n.id);
+    const faint = typical !== null && db !== undefined && db < typical - NOISE_DB;
+    const letGo = n.kind === "change" && n.midi !== null && before !== null && n.midi < before;
+    if (!hits.has(n.id) && !ghosts.has(n.id) && (faint || letGo)) noise.add(n.id);
+    else if (n.midi !== null) before = n.midi;
+  }
+  return noise;
+}
+
 export function analyzeTake(input: TakeInput): TakeResult {
-  const sorted = [...input.notes].sort((a, b) => a.ctx - b.ctx);
+  let sorted = [...input.notes].sort((a, b) => a.ctx - b.ctx);
   const t0 = sorted[0]?.ctx ?? input.samplesStart;
-  const played: PlayedNote[] = sorted.map((n) => ({
+  let played: PlayedNote[] = sorted.map((n) => ({
     id: n.id,
     timeMs: n.timeMs ?? Math.round((n.ctx - t0) * 1000),
     midi: n.midi,
@@ -145,7 +176,20 @@ export function analyzeTake(input: TakeInput): TakeResult {
       matchPlayed = aligned.played;
     } else expectedNotes = null;
   }
-  const match = expectedNotes ? matchTake(expectedNotes, matchPlayed, Infinity, expandGhosts(input.exercise)) : null;
+  const ghostNotes = expandGhosts(input.exercise);
+  let match = expectedNotes ? matchTake(expectedNotes, matchPlayed, Infinity, ghostNotes) : null;
+
+  // Leave out what wasn't a note, before anything is judged or counted.
+  if (match && input.samples.length) {
+    const inside = sorted.filter((n) => n.ctx >= input.samplesStart && n.ctx < input.samplesStart + input.samples.length / input.sampleRate);
+    const level = new Map(inside.map((n) => [n.id, attackDbAt(input.samples, input.sampleRate, n.ctx - input.samplesStart)]));
+    const noise = noiseBetween(match, matchPlayed, level);
+    if (noise.size) {
+      sorted = sorted.filter((n) => !noise.has(n.id));
+      played = played.filter((n) => !noise.has(n.id));
+      match = matchTake(expectedNotes!, matchPlayed.filter((n) => !noise.has(n.id)), Infinity, ghostNotes);
+    }
+  }
   const ghostIds = new Set(match?.ghosts.map((n) => n.id));
   const expectedByPlayed = new Map<number, ExpectedNote>();
   match?.notes.forEach((m) => m.played && expectedByPlayed.set(m.played.id, m.expected));

@@ -12,7 +12,7 @@ Until a row is measured, don't claim it.
 | --- | --- | --- |
 | Last note to the coach's voice | under 1 s | 1.2 to 2.7 s to the first words with real Claude, plus the voice |
 | Question to the coach's voice | under 1.2 s | words in 1.2 to 1.6 s with real Claude, plus the voice |
-| Right notes named, real bass | 98% | 51 of 51 single notes, frets 0 to 12, one clip (23 Dec). Not measured in fast lines or slaps |
+| Right notes named, real bass | 98% | 52 of 52 single notes, frets 0 to 12, one raw clip (23 Dec). Not measured in fast lines or slaps |
 | Biggest problem picked the same as a bass teacher | 85% of takes | not measured |
 | Finger and fret read from the camera | 90%, and silent when unsure | not measured; switched off since 23 Dec |
 | Players better at the same exercise a week later | clearly more than with a plain metronome | not measured |

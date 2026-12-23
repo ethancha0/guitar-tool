@@ -129,9 +129,9 @@ before fixing.
 | 49 | **"Again" and "stop" didn't cancel the reply on its way.** Its exercise could swap the notes in the middle of the click. | Read | `dropReply` | **Done 23 Dec.** Not tried by voice |
 | 50 | **A knocked string became "the last take".** | Read | `isBump` | **Done 23 Dec.** Not tried with a bass |
 | 51 | **A finger landing just before the note could take the note's place,** and its timing. Seen in the first real clips. | Ran | Named notes are preferred | **Done 23 Dec.** |
-| 52 | **Buzz is judged against open strings only.** On the real clips it caught 4 of 56. | Ran, real bass | Take clean fretted notes too, or use the trained model. Set it on raw WAV | Open. **Next** |
-| 53 | **Small noises between notes are heard as extra notes:** 61 beside 51 real ones. A bar allows one. | Ran, real bass, but processed sound | Measure on raw WAV, then ignore what is far quieter than the notes around it | Open. **Next** |
-| 54 | The coach can say "Clean" after a take whose extra notes keep the bar from counting. | Read | Use one rule for both | Open, with 53 |
+| 52 | **Buzz is judged against open strings only.** On the real clips it caught 4 of 56. | Ran, real bass | Not clean fretted notes: tried on raw takes, it calls clean playing buzz. Try the trained model | Open. Waiting for a take that isn't clipped (`ai-coach.md`, "Raw clips") |
+| 53 | **Small noises between notes are heard as extra notes:** 61 beside 51 real ones. A bar allows one. | Ran, real bass, but processed sound | `noiseBetween` in `analyzeTake.ts` | **Done 23 Dec.** 42 extras down to 1 on a raw take. They were also flagged "weak" (27 times). Free play still lists them |
+| 54 | The coach can say "Clean" after a take whose extra notes keep the bar from counting. | Read | `extra_notes`: two or more extras is never "Clean" | **Done 23 Dec.** |
 
 ## Money and safety
 

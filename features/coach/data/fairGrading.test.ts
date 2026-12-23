@@ -10,7 +10,7 @@ import { deadNotes, localVerdict } from "./takeSummary";
 import { isBump } from "./turns";
 
 // Bugs found by the 23 December 2026 audit: the player was praised or blamed for
-// things the app got wrong (docs/ai-coach-audit.md, items 46 to 51).
+// things the app got wrong (docs/ai-coach-audit.md, items 46 to 54).
 
 const SR = 16000;
 const hz = (m: number) => 440 * 2 ** ((m - 69) / 12);
@@ -137,5 +137,68 @@ describe("a knocked string", () => {
     expect(isBump({ notes: 3, clicked: false, matched: false })).toBe(false);
     expect(isBump({ notes: 2, clicked: false, matched: true })).toBe(false);
     expect(isBump({ notes: 1, clicked: true, matched: true })).toBe(false);
+  });
+});
+
+describe("sounds between the notes", () => {
+  const n8 = expected.length;
+  /** The line played right, plus sounds of a given loudness 120 ms before some notes. */
+  function withSounds(db: number, before: readonly number[], midi: number | null, more: RawNote[] = [], hold = 0.36) {
+    const x = new Float32Array(SR * 6);
+    const tone = (sec: number, m: number, amp: number, len: number) => {
+      for (let i = 0; i < len * SR; i++) x[Math.round(sec * SR) + i] += amp * Math.exp(-i / SR / 0.6) * Math.sin((2 * Math.PI * hz(m) * i) / SR);
+    };
+    const notes: RawNote[] = [];
+    expected.forEach((e, id) => {
+      const at = 0.5 + e.timeMs / 1000;
+      // Let go before the next note, as a real finger does.
+      tone(at, e.midi, 0.4, hold);
+      notes.push({ id, ctx: at, timeMs: e.timeMs, midi: e.midi, cents: 0, kind: "pluck" });
+    });
+    before.forEach((k, i) => {
+      const at = 0.5 + expected[k].timeMs / 1000 - 0.12;
+      tone(at, midi ?? 40, 0.4 * 10 ** (db / 20), 0.08);
+      notes.push({ id: n8 + i, ctx: at, timeMs: expected[k].timeMs - 120, midi, cents: 0, kind: "pluck" });
+    });
+    return analyzeTake({
+      mode: "coach", exercise: line, expected, section: null, notes: [...notes, ...more], samples: x, sampleRate: SR, samplesStart: 0,
+      durationSec: 5, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true,
+    });
+  }
+
+  it("a finger landing isn't an extra note, nor a weak one", () => {
+    for (const midi of [null, 28]) {
+      const r = withSounds(-20, [1, 2, 3, 5, 6, 7], midi);
+      expect(r.match!.extras).toEqual([]);
+      expect(r.match!.summary.clean).toBe(true);
+      expect(r.measurements.sound.counts.weak).toBeUndefined();
+      expect(r.played).toHaveLength(n8);
+    }
+  });
+
+  it("extra notes really played still count, and the take isn't called clean", () => {
+    const r = withSounds(-3, [2, 5, 7], 28, [], 0.49);
+    expect(r.match!.extras).toHaveLength(3);
+    const v = localVerdict(r.measurements);
+    expect(v).toMatchObject({ fix: "extra_notes", word: "Close", nextBpm: 120 });
+  });
+
+  it("the pitch sagging as a finger lets go isn't a note; a hammer-on nobody wrote is", () => {
+    const change = (step: number): RawNote[] => [2, 4, 6].map((k, i) => ({ id: 80 + i, ctx: 0.5 + expected[k].timeMs / 1000 + 0.25, timeMs: expected[k].timeMs + 250, midi: expected[k].midi + step, cents: 0, kind: "change" }));
+    expect(withSounds(0, [], null, change(-1)).match!.extras).toEqual([]);
+    expect(withSounds(0, [], null, change(1)).match!.extras).toHaveLength(3);
+  });
+
+  it("a quiet note that was written is still a note", () => {
+    const soft = expected.map((e, id) => ({ id, ctx: 0.5 + e.timeMs / 1000, timeMs: e.timeMs, midi: e.midi, cents: 0, kind: "pluck" as const }));
+    const x = new Float32Array(SR * 6);
+    soft.forEach((q) => {
+      for (let i = 0; i < 0.4 * SR; i++) x[Math.round(q.ctx * SR) + i] = (q.id === 3 ? 0.02 : 0.4) * Math.exp(-i / SR / 0.6) * Math.sin((2 * Math.PI * hz(q.midi) * i) / SR);
+    });
+    const r = analyzeTake({
+      mode: "coach", exercise: line, expected, section: null, notes: soft, samples: x, sampleRate: SR, samplesStart: 0,
+      durationSec: 5, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true,
+    });
+    expect(r.match!.summary).toMatchObject({ hits: 8, extras: 0 });
   });
 });

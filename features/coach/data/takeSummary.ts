@@ -58,6 +58,7 @@ export type FixKind =
   | "weak"
   | "clank"
   | "unclear"
+  | "extra_notes"
   | "posture";
 
 export interface LocalVerdict {
@@ -143,6 +144,10 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
   // In time, but nobody could tell which notes they were: not clean, and not their fault either.
   if (s && tooManyUnnamed(s.unnamed, s.expected)) {
     return { fix: "unclear", word: "Again", say: "I couldn't make out all of those notes. Play it once more, and let each one ring.", nextBpm: bpm };
+  }
+  // Noise is already left out (`analyzeTake`), so these were played. Two or more keep a take, and a bar, from being clean.
+  if (s && s.extras > 1) {
+    return { fix: "extra_notes", word: "Close", say: "All the right notes, but a few extra ones got in. Play only what's written.", nextBpm: bpm };
   }
   const habit = m.posture.habits[0];
   if (habit) {

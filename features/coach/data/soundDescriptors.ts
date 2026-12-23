@@ -151,14 +151,21 @@ export function pitchAt(
   return yinPitch(seg, sr / factor, minHz, 450, 0.35);
 }
 
+/** How loud a note starts, dB: its peak just after the onset. */
+export function attackDbAt(samples: Float32Array, sr: number, startSec: number): number {
+  const s0 = Math.round(startSec * sr);
+  let peak = 0;
+  for (let i = Math.max(0, s0); i < Math.min(samples.length, s0 + SOUND.attackWindow * sr); i++) peak = Math.max(peak, Math.abs(samples[i]));
+  return toDb(peak);
+}
+
 export function measureNote(samples: Float32Array, sr: number, note: NoteSoundInput, hp?: Float32Array): NoteSoundStats {
   const high = hp ?? highPass(samples, sr, SOUND.hpHz);
   const s0 = Math.round(note.startSec * sr);
   const endSec = Math.min(note.nextSec ?? Infinity, note.startSec + SOUND.maxSustain, samples.length / sr);
   const s1 = Math.round(endSec * sr);
 
-  let peak = 0;
-  for (let i = s0; i < Math.min(samples.length, s0 + SOUND.attackWindow * sr); i++) peak = Math.max(peak, Math.abs(samples[i]));
+  const attackDb = attackDbAt(samples, sr, note.startSec);
 
   const b0 = s0 + Math.round(SOUND.buzzFrom * sr);
   const b1 = Math.min(s1, s0 + Math.round(SOUND.buzzTo * sr));
@@ -200,13 +207,13 @@ export function measureNote(samples: Float32Array, sr: number, note: NoteSoundIn
 
   return {
     id: note.id,
-    attackDb: Math.round(toDb(peak) * 10) / 10,
+    attackDb: Math.round(attackDb * 10) / 10,
     hfRatio: Math.round(hfRatio * 1000) / 1000,
     brightness: Math.round(brightness * 1000) / 1000,
     sustainSec: Math.round(sustainSec * 100) / 100,
     cutByNext: !decayed && note.nextSec !== null && note.nextSec < note.startSec + SOUND.maxSustain,
     clarity: clarityPitch ? Math.round(clarityPitch.clarity * 100) / 100 : null,
-    bodyDb: Math.round((toDb(bodyRms) - toDb(peak)) * 10) / 10,
+    bodyDb: Math.round((toDb(bodyRms) - attackDb) * 10) / 10,
     collapseDb,
   };
 }
@@ -261,7 +268,7 @@ export function isSoundPattern(count: number | undefined, notes: number): boolea
   return (count ?? 0) >= PATTERN_NOTES && (count ?? 0) >= notes * PATTERN_SHARE;
 }
 
-const median = (xs: number[]) => {
+export const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;

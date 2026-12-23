@@ -267,15 +267,38 @@ gated, compressed and limited. Run with `scripts/bass-clips`:
 | Same, if clean *fretted* notes were the comparison | 16 of 56, but 3 of 51 clean ones flagged |
 | Sounds heard between the 51 notes that weren't notes | 61, all but 10 quieter than a pluck |
 
-- **Buzz is compared with open strings** ("Your clean notes" takes only those). Open strings
-  ring far brighter than fretted ones, so the bar is much too high. Not fixed yet: the new
-  comparison should be set on raw recordings.
-- **The extra sounds** (a finger landing, a string let go) would keep every bar from being
-  clean, since only one extra is allowed. Roughly undoing the compression brought 61 down to
-  19 to 37, so measure on raw WAV before touching the detector.
 - The 56 are the loud notes in the clip; nobody has marked which ones really buzz.
-- If that clip is frets 0 to 12 in order, many of its notes sound a half to a whole fret
-  sharp (a guess: pressed hard or pulled sideways), so they'd be called wrong notes too.
+
+### Raw clips, 23 December 2026
+
+The same three, Clean bass off, WAV. **The input was too loud:** the fretted notes on the E
+and A strings of the buzz clip are nearly all clipped, which adds harshness of its own. Good for
+note names and noise, not for judging buzz.
+
+| | |
+| --- | --- |
+| Clean notes named right, frets 0 to 12 | 52 of 52 |
+| Extra notes counted in that clip | 42 before, **1** now (video clip: 61, now 8) |
+| Groups of four notes spoiled by them | 11 of 13 before, **0** now (video clip: 13, now 3) |
+| False "weak" flags | 27 before, 0 now |
+
+- **Noise between notes** (`noiseBetween`): a finger landing or lifting is heard as a quiet
+  note. Unmatched sounds 10 dB under the take's right notes, and the pitch sagging as a finger
+  lets go, are dropped before anything is judged. There was a clear gap: notes stayed within 5 dB of
+  their typical level, and nearly all the noise was 10 or more under it. Only with written notes; free play still lists
+  the noise. A noise under a note that's still loud can slip through.
+- **Buzz is not solved.** What the raw clips say, one player, two pairs of clips:
+  - *Don't* compare with clean fretted notes, as planned before. With frets 3, 5 and 7 as the
+    comparison, 43 to 47% of 12-note stretches of the raw **clean** clip were called a buzz
+    habit (thresholds of 8 and 10 dB).
+  - Above 4 kHz, 100 to 280 ms after the pluck, tells the clips apart better than above
+    1.8 kHz right after it. But on notes that didn't clip it is close to chance (0.60, where
+    0.5 is a coin flip), so clipping may be most of it.
+  - Unclipped buzzing notes on D and G die away faster (0.89). Seen in one clip only.
+  - Many "buzz" notes slide flat after a quarter second. That is the finger letting go, not
+    the buzz, and the first pitch is the right one.
+  - Next: one take, not clipped, clean then buzzing, and try the trained model on it.
+- The scorer has no note lengths, so "you let go too soon" means nothing there.
 
 Tried and dropped: a fixed look-back for steady ripple (a long one hid fast
 repeats, a short one split a low B in two), so it follows the note's period;

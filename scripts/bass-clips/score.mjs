@@ -140,6 +140,15 @@ for (const c of clips) {
     console.log(`${f.padEnd(5)} ${sure} on ${count(ref.open, f)} of ${judged.size}${f === "buzz" ? (hasRef ? `; ${count(ref.every, f)} if clean fretted notes were the comparison` : " (no clean clip to compare with, so buzz can't be heard)") : ""}`);
   }
   const r = run(ref.open);
+  if (r.match) {
+    const by4 = new Map();
+    for (const n of r.match.notes) by4.set(n.expected.bar, 0);
+    for (const e of r.match.extras) {
+      const at = r.match.notes.filter((n) => n.expected.timeMs <= e.timeMs).pop()?.expected.bar;
+      if (at !== undefined) by4.set(at, by4.get(at) + 1);
+    }
+    console.log(`the coach counts ${r.match.extras.length} extra notes; ${[...by4.values()].filter((k) => k > 1).length} of ${by4.size} groups of four spoiled by them`);
+  }
   const v = localVerdict(r.measurements);
   console.log(`habits it would report: ${Object.entries(r.measurements.sound.counts).map(([k, q]) => `${k} ${q}`).join(", ") || "none"}`);
   console.log(`the coach would say: "${v.say}"`);

@@ -9,7 +9,8 @@ scripts/bass-clips/run.sh ~/bass-clips     # any folder outside the repository; 
 
 **Never put recordings in the repository** (it is public). The script refuses a folder inside it.
 
-**Record it right:** Clean bass off, saved as WAV. Clean bass gates, compresses and
+**Record it right:** Clean bass off, saved as WAV, and the input turned down until the
+hardest pluck stays under the red. Clipping sounds like buzz. Clean bass gates, compresses and
 limits, and a video adds a limiter and lossy sound. That lifts quiet noises until the
 detector hears them as notes, and hides dead notes.
 
