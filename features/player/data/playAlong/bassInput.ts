@@ -114,6 +114,11 @@ export class BassInput {
     return this.stream?.getAudioTracks()[0]?.getSettings().deviceId ?? "";
   }
 
+  /** The open device's name, or "" when closed. */
+  get deviceLabel(): string {
+    return this.stream?.getAudioTracks()[0]?.label ?? "";
+  }
+
   /**
    * The browser's estimate of round-trip delay, seconds. Used until a
    * calibration has been saved for the device.

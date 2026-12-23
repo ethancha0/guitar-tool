@@ -22,7 +22,6 @@ import {
   type Recording,
 } from "@/features/player/data/playAlong/recordings";
 import { waveformPeaks } from "@/features/player/data/playAlong/waveform";
-import type { CameraState } from "@/features/player/data/playAlong/useCamera";
 import { followTake } from "@/features/player/data/playAlong/videoExport";
 import type { RecordingVideo } from "@/features/player/data/playAlong/videoTake";
 
@@ -49,11 +48,8 @@ export function RecordingsPanel({
   recordingNow,
   dropped,
   saveFailed,
-  videoOn,
-  camera,
   videoSaving,
   videoSaveError,
-  onVideo,
   onSaveVideo,
   onCancelSaveVideo,
   onSelect,
@@ -81,12 +77,8 @@ export function RecordingsPanel({
   dropped: number;
   /** A take couldn't be kept on this device, so it goes on reload. */
   saveFailed: boolean;
-  /** Record films with the camera too. */
-  videoOn: boolean;
-  camera: CameraState;
   videoSaving: VideoSaving;
   videoSaveError: string | null;
-  onVideo: () => void;
   onSaveVideo: (r: Recording) => void;
   onCancelSaveVideo: () => void;
   onSelect: (id: number) => void;
@@ -134,14 +126,6 @@ export function RecordingsPanel({
             {videoSaveError}
           </p>
         )}
-
-        <CameraSection
-          on={videoOn}
-          camera={camera}
-          // The live picture would compete with a take's own video.
-          showPreview={!playing || recordingNow}
-          onToggle={onVideo}
-        />
 
         {selected ? (
           <TakeCard
@@ -389,60 +373,6 @@ function TakeCard({
         </Button>
       </div>
     </section>
-  );
-}
-
-/** The Record video switch, and the camera's live picture to line yourself up. */
-function CameraSection({
-  on,
-  camera,
-  showPreview,
-  onToggle,
-}: {
-  on: boolean;
-  camera: CameraState;
-  showPreview: boolean;
-  onToggle: () => void;
-}) {
-  const detail = !on
-    ? "Off: sound only"
-    : camera.status === "error"
-      ? camera.error ?? "Couldn’t open the camera."
-      : camera.status === "live"
-        ? "Films you with each take. Saved with the take on this device."
-        : "Opening the camera…";
-  return (
-    <section aria-label="Camera" className="rounded-lg bg-ink/[0.045] px-4 pb-1 pt-1 dark:bg-ink/[0.07]">
-      <SwitchRow label="Record video" detail={detail} checked={on} onChange={onToggle} />
-      {on && showPreview && camera.stream && (
-        <div className="mb-3 mt-1">
-          <LivePreview stream={camera.stream} />
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** Mirrored, like a selfie camera: moving your hand right moves it right. */
-export function LivePreview({ stream, className }: { stream: MediaStream; className?: string }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.srcObject = stream;
-    void el.play().catch(() => undefined);
-    return () => {
-      el.srcObject = null;
-    };
-  }, [stream]);
-  return (
-    <video
-      ref={ref}
-      muted
-      playsInline
-      aria-label="Camera preview"
-      className={cn("aspect-video w-full -scale-x-100 rounded-md bg-black object-cover", className)}
-    />
   );
 }
 

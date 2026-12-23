@@ -9,7 +9,9 @@ along with it. Stop, then open **Recordings** to play the take back alone or wit
 the song, with one **Clean bass** switch that makes it sound evened out and clean.
 
 **Status:** steps 1 to 5 built on 2026-12-18. Clean bass's settings still need
-tuning on real bass recordings.
+tuning on real bass recordings. What comes next (sound quality, an editor, clips)
+is in [recording-studio-plan.md](recording-studio-plan.md), which also covers when
+Record opens setup and the menu beside it.
 
 ## What is built
 
@@ -87,8 +89,8 @@ recording, deleting during playback, and the 10-take limit outside the tests.
 
 ## Video (Record video)
 
-Added on 2026-12-18. A "Record video" switch at the top of Recordings (setting
-`recordVideo`, off by default) films the player with each take.
+Added on 2026-12-18. A "Record video" switch (setting `recordVideo`,
+off by default; in the menu beside Record since 2026-12-23) films the player with each take.
 
 | File | Job |
 | --- | --- |
@@ -97,7 +99,8 @@ Added on 2026-12-18. A "Record video" switch at the top of Recordings (setting
 | `videoExport.ts` | Save video, and `followTake`, which keeps a `<video>` at the take's playhead |
 | `usePlayAlong.ts` | `cameraRef`: both take effects start a clip with each recorded take and stop it at the take's end |
 | `useTakePlayer.ts` | `tap`: everything a playback sounds also goes to a node, for Save video |
-| `RecordingsPanel.tsx` | The switch with a live preview, the take's video, Save video with progress and Cancel |
+| `CameraSection.tsx` | The switch with a live preview |
+| `RecordingsPanel.tsx` | The take's video, Save video with progress and Cancel |
 | `AlphaTabPlayer.tsx` | When the camera is open, the floating preview while recording, `saveVideo` |
 
 Rules the code depends on:
@@ -113,8 +116,8 @@ Rules the code depends on:
 - **MP4 first** (`video/mp4;codecs=avc1`, then WebM): Chrome's WebM blobs from
   `MediaRecorder` have no duration and seek badly. 2.5 Mbit/s, about 19 MB a
   minute, kept on the device with the take.
-- **The camera is open while recording and while Recordings is open,** so you can
-  frame yourself. Record waits for it to be live before starting the song.
+- **The camera is open while recording and while the menu beside Record is open,**
+  so you can frame yourself, and for 1.5 s after. Record waits for it to be live before starting the song.
   The live preview is mirrored; the take's video is not.
 - **Save video plays the take through once** and records a canvas (the clip
   drawn at the playhead) with the playback's sound from `tap`, through a limiter

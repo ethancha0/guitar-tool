@@ -51,6 +51,7 @@ import type { Attempt, AttemptContext } from "./coach";
 import { TakeRecorder, type TakeAudio } from "./takeRecorder";
 import { makeTake, MAX_TAKES, type Take } from "./takes";
 import { addRecording, makeRecording, type Recording } from "./recordings";
+import { inputName, isKnownInput, rememberInput } from "./recordSetup";
 import { askToPersist, deviceRecordingStore } from "./recordingStore";
 import { VideoTakeRecorder, videoStartSec, type VideoClip } from "./videoTake";
 import {
@@ -195,9 +196,25 @@ export function usePlayAlong(a: Args) {
   /** Starts or arms a take when Record is pressed with the song already playing. */
   const armRef = useRef<(() => void) | null>(null);
 
+  /** Inputs the player said to record from anyway, until the page is left. */
+  const [acceptedInputs, setAcceptedInputs] = useState<readonly string[]>([]);
+  const liveInput = inputName(inputStatus === "live" ? input.deviceLabel : "");
+  /**
+   * The open input's name when it isn't one that was set up: the interface is
+   * unplugged and the browser took the microphone. Nothing is recorded from it
+   * until the player says so.
+   */
+  const unknownInput =
+    liveInput &&
+    !acceptedInputs.includes(liveInput) &&
+    !isKnownInput(settings, { label: liveInput, deviceId: input.deviceId })
+      ? liveInput
+      : null;
+  const recording = a.recording === true && unknownInput === null;
+
   // Everything the audio callbacks read lives in refs so they never go stale.
   const args = useRef(a);
-  args.current = a;
+  args.current = { ...a, recording };
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const sessionRef = useRef<PlayAlongSession | null>(null);
@@ -287,8 +304,14 @@ export function usePlayAlong(a: Args) {
     async (deviceId: string) => {
       updateSettings({ deviceId });
       await openInput({ deviceId });
+      // Picked by hand, so it is one of the player's own from now on.
+      if (input.deviceLabel) {
+        updateSettings({
+          recordInputs: rememberInput(settingsRef.current.recordInputs, input.deviceLabel),
+        });
+      }
     },
-    [openInput, updateSettings],
+    [input, openInput, updateSettings],
   );
 
   const selectChannel = useCallback(
@@ -413,10 +436,10 @@ export function usePlayAlong(a: Args) {
 
   // A new press of Record starts counting passes again.
   useEffect(() => {
-    if (!a.recording) return;
+    if (!recording) return;
     passRef.current = 0;
     armRef.current?.();
-  }, [a.recording]);
+  }, [recording]);
 
   useEffect(() => {
     if (!(a.enabled || a.prepare || a.recording) || !a.syncMap || !a.hasBacking) return;
@@ -1047,6 +1070,14 @@ export function usePlayAlong(a: Args) {
     closeInput,
     selectDevice,
     selectChannel,
+    /** The open input's name, or "" when closed. */
+    inputName: liveInput,
+    unknownInput,
+    /** Record from the unknown input this time; it isn't remembered. */
+    acceptInput: () => liveInput && setAcceptedInputs((l) => [...l, liveInput]),
+    /** The open input is the player's own: Record goes straight to it from now on. */
+    rememberInput: () =>
+      updateSettings({ recordInputs: rememberInput(settingsRef.current.recordInputs, liveInput) }),
     notes,
     trackInfo,
     ready: inputStatus === "live" && notes.length > 0,

@@ -27,6 +27,12 @@ describe("play along settings", () => {
     expect(DEFAULT_PLAY_ALONG_SETTINGS.timingWindow).toBe("relaxed");
   });
 
+  it("keeps remembered inputs and drops junk ones", () => {
+    expect(sanitizePlayAlongSettings({ recordInputs: ["Scarlett"] }).recordInputs).toEqual(["Scarlett"]);
+    expect(sanitizePlayAlongSettings({ recordInputs: ["A", 3, ""] } as never).recordInputs).toEqual(["A"]);
+    expect(sanitizePlayAlongSettings({ recordInputs: "A" } as never).recordInputs).toEqual([]);
+  });
+
   it("keeps the scoring choices and drops junk ones", () => {
     expect(sanitizePlayAlongSettings({ checkNotes: true, timingWindow: "loose" })).toMatchObject({
       checkNotes: true,
@@ -93,6 +99,7 @@ describe("play along settings", () => {
       cleanBass: true,
       recordingSongLevel: 0.55,
       recordVideo: false,
+      recordInputs: [],
     });
   });
 
