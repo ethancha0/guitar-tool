@@ -33,7 +33,7 @@ import type { HeardPhrase } from "./liveRules";
 import { LiveVoice, LiveVoiceError, type LiveClosed } from "./liveVoice";
 import { cutReplay, exampleNotes, exerciseKey, noteToReplay, renderNotes, replayIntro, type Demo, type TakeAudio } from "./demo";
 import { addCandidate, addStill, handCrop, MAX_KEYFRAMES, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
-import { attackDbAt } from "./soundDescriptors";
+import { heldSounds, LEVEL_AFTER_SEC, LEVEL_BEFORE_SEC, noteLevel, withoutHeld, type NoteLevel } from "./heldSound";
 import { isUnnamed, matchTake, MATCH_WINDOW_MS, tooManyUnnamed, type NoteMatch } from "./match";
 import { loadNoteModel, type NoteModel } from "./noteModel";
 import { HAND_CHECKS, neckFrame, pickFrettingHand, readHand, type Hand, type HandReading } from "./posture";
@@ -480,7 +480,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     setPhase("countin");
     const beatMsLen = 60000 / ex.bpm;
     const slipped = new Set<string>();
-    const levels = new Map<number, number>();
+    const levels = new Map<number, NoteLevel>();
     const ghosts = expandGhosts(ex);
     const last = expectedRef.current[expectedRef.current.length - 1];
     const lastNoteMs = last ? last.timeMs + Math.min(last.lengthMs, 1500) : 0;
@@ -495,14 +495,15 @@ export function useCoachSession(deps: CoachSessionDeps) {
       setBeat(nowMs / beatMsLen);
       if (nowMs >= 0 && phaseRef.current === "countin") setPhase("playing");
       const played = notesRef.current.filter((n) => n.timeMs !== null).map((n) => ({ id: n.id, timeMs: n.timeMs!, midi: n.midi, kind: n.kind }));
-      const match = matchTake(expectedRef.current, played, nowMs, ghosts);
-      const marks = match.notes;
       for (const n of notesRef.current) {
         if (levels.has(n.id) || !ringRef.current) continue;
-        const { samples, startTime } = takeSound(ringRef.current, n.ctx, depsRef.current.latencySec(), n.ctx + depsRef.current.latencySec() + 0.1);
-        if (samples.length) levels.set(n.id, attackDbAt(samples, ringRef.current.sampleRate, n.ctx - startTime));
+        const { samples, startTime } = takeSound(ringRef.current, n.ctx - LEVEL_BEFORE_SEC, depsRef.current.latencySec(), n.ctx + depsRef.current.latencySec() + LEVEL_AFTER_SEC);
+        if (samples.length) levels.set(n.id, noteLevel(samples, ringRef.current.sampleRate, n.ctx - startTime));
       }
-      const extra = straysSoFar(match, played, levels, nowMs);
+      const sure = withoutHeld(played, heldSounds(played, levels, expectedRef.current));
+      const match = matchTake(expectedRef.current, sure, nowMs, ghosts);
+      const marks = match.notes;
+      const extra = straysSoFar(match, sure, new Map([...levels].map(([id, l]) => [id, l.at])), nowMs);
       // Nothing heard yet: no colours. Silence isn't a row of mistakes, and a tab full of them reads as a take.
       const heard = notesRef.current.length > 0;
       setLive(heard ? marks : []);

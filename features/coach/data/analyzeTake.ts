@@ -24,6 +24,7 @@ import {
 } from "./soundDescriptors";
 import { noteStyle, type NoteModel, type NoteStyle } from "./noteModel";
 import { findBuzz, type Buzzing } from "./fretBuzz";
+import { heldSounds, noteLevel, withoutHeld } from "./heldSound";
 import { CUT, cutShortOf, findCut } from "./cutShort";
 import { findLingering, mutingOf, type Lingering } from "./lingering";
 import { checkTechniques } from "./techniques";
@@ -190,14 +191,21 @@ export function analyzeTake(input: TakeInput): TakeResult {
     } else expectedNotes = null;
   }
   const ghostNotes = expandGhosts(input.exercise);
-  let match = expectedNotes ? matchTake(expectedNotes, matchPlayed, Infinity, ghostNotes) : null;
-
   const startSec = new Map(
     sorted.flatMap((n) => {
       const at = n.ctx - input.samplesStart;
       return at >= 0 && at < input.samples.length / input.sampleRate ? [[n.id, at] as const] : [];
     }),
   );
+  if (expectedNotes) {
+    const held = heldSounds(matchPlayed, new Map([...startSec].map(([id, at]) => [id, noteLevel(input.samples, input.sampleRate, at)])), expectedNotes);
+    if (held.size) {
+      sorted = sorted.map((n) => (held.has(n.id) ? { ...n, midi: null } : n));
+      played = withoutHeld(played, held);
+      matchPlayed = withoutHeld(matchPlayed, held);
+    }
+  }
+  let match = expectedNotes ? matchTake(expectedNotes, matchPlayed, Infinity, ghostNotes) : null;
   const slapped = new Set(match?.notes.flatMap((m) => (m.played && (m.expected.technique === "slap" || m.expected.technique === "pop") ? [m.played.id] : [])));
   const buzzing = new Map(findBuzz(input.samples, input.sampleRate, matchPlayed, startSec, expectedNotes ?? []).flatMap((b) => (slapped.has(b.id) ? [] : [[b.id, b] as const])));
 

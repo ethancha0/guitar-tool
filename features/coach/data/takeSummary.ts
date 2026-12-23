@@ -99,7 +99,7 @@ const UNSURE_SHARE = 0.25;
 /** This many extra notes for each written one, and it isn't the tab they are playing. */
 const STRAY_SHARE = 0.5;
 
-/** Strumming, or strings left open: most of the plucks were no single note. */
+/** Strumming, strings left open or one long held sound: most of the plucks were no single note. */
 function mostlyUnnamed(m: TakeMeasurements): boolean {
   // A slap often can't be named and a dead note never can: neither is strumming.
   const written = m.match?.notes ?? [];
@@ -115,7 +115,7 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
   if (!m.played.length) return { fix: "nothing", word: "Again", say: "I didn't hear anything. Play it when you're ready.", nextBpm: bpm };
   // Before anything about single notes: these mean the tab wasn't what was played.
   if (mostlyUnnamed(m)) {
-    return { fix: "unclear", word: "Again", say: "I can't hear single notes in that. Pluck one string at a time, and keep the others quiet.", nextBpm: bpm };
+    return { fix: "unclear", word: "Again", say: "I can't hear separate notes in that. Pluck one string at a time, and keep the others quiet.", nextBpm: bpm };
   }
   // Buzzing and dead strings make extra sounds of their own.
   if (s && s.extras > extrasAllowed(s.expected) && s.extras >= s.expected * STRAY_SHARE && !m.sound.counts.buzz && !m.sound.counts.dead) {

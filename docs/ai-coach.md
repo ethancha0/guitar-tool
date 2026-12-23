@@ -87,6 +87,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `songPlanStore.ts` | Keeps it: this device always, `coach_song_plans` when signed in |
 | `weakSpots.ts`, `coachStore.ts` | Setup and weak spots (localStorage + Supabase), saving sessions |
 | `handTracker.ts` | MediaPipe Hand Landmarker at ~15 fps, frame capture |
+| `heldSound.ts` | One long sound (a growl, a buzz) heard as many plucks: those have no note |
 | `fretBuzz.ts` | Buzz from the pitch: a note that starts a fret high, then settles |
 | `noteModel.ts` | Trained model: was that note slapped, popped, muted...? Asked only for slap and pop notes. Needs the git-ignored `public/local-models/bass-technique.json`; without it, a weak brightness rule. Training: `scripts/bass-model/` |
 | `useVoice.ts` | Quiet mode: speech recognition, spoken replies, barge-in, chime, wrong-note thud |
@@ -198,6 +199,14 @@ five tables at the end of `supabase/schema.sql`.
   a try at the exercise. Now they score 0 to 1% (the owner's notes mixed into strums), the coach
   says to pluck one string at a time (`mostlyUnnamed`), and lining up without the click needs
   notes with a pitch (`alignFree`). Single wrong notes were always judged properly.
+- **One held sound isn't many notes** (`heldSound.ts`). The owner growled into the input and it
+  scored as playing: every wobble is heard as a pluck, so held near the tab's note one always
+  landed on the beat (53 to 58% right). A pluck falls and rises 10 to 25 dB on a real bass, a wobble 1
+  to 3. Seven in a row moving under 5 dB, with half as many again as the tab has there, lose their
+  pitch: 5 to 8% now. Five in a row and 6 dB cost the owner's buzzing clip 5 right notes, so don't.
+  Clean takes, the buzzing clip and every sampled-bass verdict are unchanged. **Not caught:**
+  separate sounds at the right pitch on the beat, sung or not. The input is taken to be a bass.
+  Only tried with made-up voices.
 - **Extra notes show and count.** A pink + under the tab, the flash and the optional thud, once
   the note can't belong to a written one (`straysSoFar`, same noise rule as the judging). Half as
   many extras as written notes is "a lot of that isn't in the tab", before any smaller problem,
