@@ -11,7 +11,7 @@ import type { useDrillInput } from "../data/useDrillInput";
 
 type DrillInput = ReturnType<typeof useDrillInput>;
 
-const CHANNELS: { value: InputChannel; label: string }[] = [
+export const CHANNELS: { value: InputChannel; label: string }[] = [
   { value: "left", label: "Input 1" },
   { value: "right", label: "Input 2" },
   { value: "both", label: "Both inputs" },

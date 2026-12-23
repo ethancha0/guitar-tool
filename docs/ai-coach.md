@@ -136,6 +136,16 @@ five tables at the end of `supabase/schema.sql`.
   trust. Don't open live mode to others without counting on the server.
 - **The live mic is never the bass input** (`pickVoiceMic`). If the interface is
   the only input, live mode says so and doesn't start.
+- **Speech counts unless a take is running.** It used to be ignored whenever the bass was
+  sounding. On 23 Dec the owner's voice was getting into the bass input, so every sentence
+  looked like playing and was dropped, though it was heard word for word. Now only a
+  running click needs "hey coach" (`speechCounts`).
+- **Notes heard while the player talks aren't notes** (`withoutTalk`, from when their words
+  show up on screen, less 1 s). Not during a take: talking over real notes must not remove
+  them. When a sentence brings three notes and nothing else was played, the lesson says the
+  bass input is picking up the voice and offers the channel there and then.
+- **A part is found inside a whole sentence** (`partAsked`): "is it okay if we just learn the
+  interlude". Any word that could change the meaning ("slower", "not") sends it to Claude.
 - **Silence has no colours.** Until a note is heard, nothing on the tab is marked. A silent
   take used to turn every note pink (missed), which read as a perfect take, and "Nothing
   heard" was only in the log. Now the coach says it. The tab also says what its colours mean.

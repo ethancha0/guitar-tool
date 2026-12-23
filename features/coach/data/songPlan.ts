@@ -392,6 +392,35 @@ export function partsNamed(v: SongView, names: readonly string[]): number[] | nu
   return hit.length ? hit : null;
 }
 
+/** Words around a part's name that don't change what's asked: "hello, is it okay if we just learn the ...". */
+const AROUND = new Set(
+  ("hello hi hey coach ok okay yeah yes yep sure alright right cool um uh so and well actually maybe please thanks thank you is it if we i i'd i'll i'm me us my lets let's let " +
+    "just only want wanna like love would could can to gonna going go get into straight jump take learn practice practise play do try work on start begin with at from focus " +
+    "the a this that 1 part section bit song now first today instead then for of").split(" "),
+);
+const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const spoken = (s: string) =>
+  s.toLowerCase().replace(/\(.*?\)/g, " ").replace(/[^a-z0-9']+/g, " ").trim().split(" ").map((w) => (NUMBERS.includes(w) ? String(NUMBERS.indexOf(w)) : w)).join(" ");
+
+/**
+ * The part they asked to play, by its first bar, or null when they named none, more
+ * than one, or said anything else with it ("slower", "not", "why"): that's for Claude.
+ * "Chorus" is enough for "Chorus 1" when there's only one.
+ */
+export function partAsked(v: SongView, raw: string): number | null {
+  const text = ` ${spoken(raw).replace(/\b(how|what) about\b/g, " ")} `.replace(/ +/g, " ");
+  const bare = (n: string) => n.replace(/ \d+$/, "");
+  const names = v.parts.map((p) => spoken(p.name));
+  const called = v.parts.flatMap((p, i) => {
+    const short = bare(names[i]);
+    return [names[i], ...(names.filter((n) => bare(n) === short).length === 1 ? [short] : [])].map((name) => ({ name, from: p.from }));
+  });
+  const hit = called.filter((c) => c.name && text.includes(` ${c.name} `)).sort((a, b) => b.name.length - a.name.length)[0];
+  if (!hit) return null;
+  const rest = text.replace(` ${hit.name} `, " ").trim();
+  return !rest || rest.split(" ").every((w) => AROUND.has(w)) ? hit.from : null;
+}
+
 // --- the way there ------------------------------------------------------------------------------
 
 export interface Step {

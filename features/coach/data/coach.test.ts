@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeTake, type RawNote } from "./analyzeTake";
 import { expandExercise, type Exercise } from "./exercise";
-import { capSentences, hasWake, isEcho, isHandQuestion, isYes, namedThing, parseIntent, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
+import { capSentences, hasWake, isEcho, isHandQuestion, isYes, parseIntent, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
 import { addCandidate, addStill, handCrop, pickKeyframes, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
 import { isLiveRequest, isReviewReply, isReviewRequest, type LiveRequest } from "./protocol";
 import { localVerdict, progressOf, takeBundle, takeLine } from "./takeSummary";
@@ -98,10 +98,13 @@ describe("voice intents", () => {
     expect(parseIntent("I want to play live one day")).toMatchObject({ type: "ask" });
   });
 
-  it("while the bass sounds, only the wake phrase counts", () => {
-    expect(speechCounts("is this right", true)).toBe(false);
-    expect(speechCounts("hey coach is this right", true)).toBe(true);
-    expect(speechCounts("is this right", false)).toBe(true);
+  it("during a take only the wake phrase counts; playing around, a command or a few words do", () => {
+    expect(speechCounts("is this right", "take")).toBe(false);
+    expect(speechCounts("hey coach is this right", "take")).toBe(true);
+    expect(speechCounts("is this right", "around")).toBe(true);
+    expect(speechCounts("stop", "around")).toBe(true);
+    expect(speechCounts("the", "around")).toBe(false);
+    expect(speechCounts("hello", "quiet")).toBe(true);
     expect(hasWake("Okay coach")).toBe(true);
     expect(stripWake("Hey coach, is this right?")).toBe("is this right?");
     expect(isHandQuestion("what should my hand look like")).toBe(true);
@@ -124,11 +127,6 @@ describe("answering the opening question", () => {
   it("knows a yes", () => {
     for (const t of ["Yes", "yeah sure", "okay, let's go", "Sounds good.", "sure, do that", "yep", "hey coach, yes please"]) expect(isYes(t), t).toBe(true);
     for (const t of ["no", "something else", "yes but slower", "just the intro", "", "okay what about the verse"]) expect(isYes(t), t).toBe(false);
-  });
-  it("finds the part they named", () => {
-    expect(namedThing("Just the chorus 1 please")).toBe("chorus 1");
-    expect(namedThing("let's do the intro")).toBe("intro");
-    for (const t of ["I just want to go into the interlude", "take me to the interlude part", "Can we start with the interlude?", "let's practice the interlude"]) expect(namedThing(t), t).toBe("interlude");
   });
   it("names a weak spot as a button", () => {
     const w = { skill: "sound" as const, issue: "The open A keeps ringing", tabId: null, timesSeen: 1, lastSeenAt: 1, resolved: false };

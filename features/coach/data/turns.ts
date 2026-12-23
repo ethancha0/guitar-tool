@@ -36,6 +36,18 @@ export function isBump(o: { notes: number; clicked: boolean; matched: boolean })
   return !o.clicked && !o.matched && o.notes < TAKE_NOTES;
 }
 
+/** When the player was talking, on the same clock as the notes. Open-ended while they still are. */
+export interface Talk {
+  from: number;
+  to: number;
+}
+
+/** Splits off the notes heard while they talked: that was their voice in the bass input, not playing. */
+export function withoutTalk<T extends { ctx: number }>(notes: readonly T[], talk: readonly Talk[]): { played: T[]; voice: number } {
+  const played = notes.filter((n) => !talk.some((s) => n.ctx >= s.from && n.ctx <= s.to));
+  return { played, voice: notes.length - played.length };
+}
+
 /**
  * History grows to `MAX_TURNS`, then drops to half in one go. Dropping one turn
  * at a time would change the start of every request, and nothing would be cached.

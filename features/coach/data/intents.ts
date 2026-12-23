@@ -78,17 +78,17 @@ export function isYes(raw: string): boolean {
   return /^((yes|yeah|yep|yup|sure|ok|okay|alright|right|cool|perfect|great)( |$))*(sounds good|good|that one|that|do that|do it|let's (go|do it|do that|do that one)|go|go ahead|go for it|next|ready|i'm ready|start)?$/.test(t) && t !== "";
 }
 
-/** "just the chorus 1 please" -> "chorus 1", to match against part names. */
-export function namedThing(raw: string): string {
-  return norm(stripWake(raw)).replace(FILLER_BEFORE, "").replace(FILLER_AFTER, "").replace(/^((i|just|want|wanna|like|would|to|do|play|learn|practi[cs]e|work on|start with|start|go into|go to|jump to|take me to|straight|into|the) )+/, "").replace(/ (part|section|bit)$/, "").trim();
-}
-
 /**
- * Speech while the bass is sounding is ignored unless it starts with the wake
- * phrase, so the amp in the room can't trigger the coach.
+ * Does speech count while the bass is sounding? During a take only with the wake
+ * phrase, so nothing said in passing ends it. Playing around with no click, a command
+ * or two words are enough: the "bass" may be their own voice in the input. A single
+ * other word there is likelier an amp in the room.
  */
-export function speechCounts(text: string, bassActive: boolean): boolean {
-  return !bassActive || hasWake(text);
+export function speechCounts(text: string, bass: "quiet" | "take" | "around"): boolean {
+  if (bass === "quiet" || hasWake(text)) return true;
+  if (bass === "take") return false;
+  const intent = parseIntent(text);
+  return intent !== null && (intent.type !== "ask" || norm(text).includes(" "));
 }
 
 /**

@@ -135,6 +135,7 @@ before fixing.
 | 55 | **With a song open, the input reopened for ever** and Start stayed off. | Seen in the owner's recording; ran, 702 openings in 6 s | Open it only when it's off | **Done 23 Dec** |
 | 56 | **A silent take turned every note pink** and said nothing. | Seen by the owner; ran | No colours until a note is heard; the coach says it heard nothing | **Done 23 Dec** |
 | 57 | **A warm-up instead of the part they picked.** | Seen by the owner | Start any part they name without Claude; no question when the goal is one part; prompt rule | **Done 23 Dec**, the prompt rule not run with real Claude |
+| 58 | **Talking was ignored when the voice reached the bass input,** and counted as notes. Those may also have become weak spots. | Seen in the owner's recording; ran, before and after | Speech counts outside a take; notes heard while talking are dropped; a warning with the channel choice | **Done 23 Dec.** During a take the voice can still add notes |
 
 ## Money and safety
 

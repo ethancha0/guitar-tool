@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isHandQuestion, parseIntent } from "./intents";
 import { MAX_TURNS, type Turn } from "./protocol";
-import { addTurns, cutOff, median, PlayGate, TurnTimer, type OpenTurn } from "./turns";
+import { addTurns, cutOff, median, PlayGate, TurnTimer, withoutTalk, type OpenTurn } from "./turns";
 
 describe("playing over the coach", () => {
   it("a hand landing on the strings isn't playing; three quick notes are", () => {
@@ -14,6 +14,14 @@ describe("playing over the coach", () => {
     expect(g.note(5)).toBe(4);
     // It starts over after letting playing through.
     expect(g.note(5.1)).toBeNull();
+  });
+});
+
+describe("their voice in the bass input", () => {
+  it("notes heard while they talked aren't playing, the ones before are", () => {
+    const at = (...t: number[]) => t.map((ctx) => ({ ctx }));
+    expect(withoutTalk(at(1, 2, 5, 6, 9), [{ from: 4, to: 7 }, { from: 8.5, to: Infinity }])).toEqual({ played: at(1, 2), voice: 3 });
+    expect(withoutTalk(at(1, 2), [])).toEqual({ played: at(1, 2), voice: 0 });
   });
 });
 

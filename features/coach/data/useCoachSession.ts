@@ -28,7 +28,7 @@ import { analyzeTake, habitReason, type HandSample, type RawNote, type TakeResul
 import { loadUsage, reviewSession, streamCoach, type CoachUsage } from "./coachApi";
 import { loadLastLesson, loadWeakSpots, saveLastLesson, saveSession, saveWeakSpots, type CoachSetup, type StoredTake } from "./coachStore";
 import { expandExercise, expandGhosts, totalBars, withBpm, type Exercise, type ExpectedNote } from "./exercise";
-import { capSentences, hasWake, isYes, namedThing, parseIntent, speechCounts } from "./intents";
+import { capSentences, hasWake, isYes, parseIntent, speechCounts } from "./intents";
 import type { HeardPhrase } from "./liveRules";
 import { LiveVoice, LiveVoiceError, type LiveClosed } from "./liveVoice";
 import { cutReplay, exampleNotes, exerciseKey, noteToReplay, renderNotes, replayIntro, type Demo, type TakeAudio } from "./demo";
@@ -38,7 +38,7 @@ import { loadNoteModel, type NoteModel } from "./noteModel";
 import { HAND_CHECKS, neckFrame, pickFrettingHand, readHand, type Hand, type HandReading } from "./posture";
 import type { LastLesson, LiveEvent, LiveRequest, Turn, WeakSpot } from "./protocol";
 import {
-  barResults, barStatus, cleanInRow, CLEAN_RUN, focusLine, lessonResult, openingLine, partsNamed, planContext, rangeName, recordTake, setGoal, setNote, todays,
+  barResults, barStatus, cleanInRow, CLEAN_RUN, focusLine, lessonResult, openingLine, partAsked, partsNamed, planContext, rangeName, recordTake, setGoal, setNote, todays,
   type Focus, type LessonResult, type PartNote, type SongView,
 } from "./songPlan";
 import { todayHere, useSongPlan } from "./songPlanStore";
@@ -46,7 +46,7 @@ import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
 import { deadNotes, localVerdict, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
-import { addTurns, cutOff, isBump, median, PlayGate, TurnTimer, type OpenTurn, type TurnTiming } from "./turns";
+import { addTurns, cutOff, isBump, median, PlayGate, TAKE_NOTES, TurnTimer, withoutTalk, type OpenTurn, type Talk, type TurnTiming } from "./turns";
 import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 import { captureFrame, trackHands } from "./handTracker";
 
@@ -71,6 +71,8 @@ export interface TabSong {
 }
 
 /** The one question a song lesson opens with, and what the buttons offer. */
+/** Words show up on screen about this long after they're said, seconds. */
+const WORDS_LAG_SEC = 1;
 /** Said and shown after a count-in with no bass in it. */
 const NOTHING_HEARD = "I didn't hear your bass. Check the cable and the volume, then say “again”.";
 
@@ -274,6 +276,34 @@ export function useCoachSession(deps: CoachSessionDeps) {
   voiceRef.current = voice;
   /** Whatever the coach says goes through here: the live voice when it's on, else the quiet one. */
   const mouth = () => liveRef.current ?? voiceRef.current;
+
+  /**
+   * Their voice can reach the bass input (a mic on the interface's other channel). It
+   * then plays "notes" while they talk, which are neither a take nor a reason to ignore
+   * what they said.
+   */
+  const talkRef = useRef<Talk[]>([]);
+  const [hearsVoice, setHearsVoice] = useState(false);
+  const interim = voiceMode === "live" ? liveInterim : voice.interim;
+  const talking = interim !== "";
+  useEffect(() => {
+    const now = getAudioContext()?.currentTime;
+    if (now === undefined) return;
+    if (talking) talkRef.current = [...talkRef.current.slice(-20), { from: now - WORDS_LAG_SEC, to: Infinity }];
+    else talkRef.current = talkRef.current.map((t) => (t.to === Infinity ? { ...t, to: now } : t));
+  }, [talking]);
+  /** Only with no click running: in a take, talking over real notes must not remove them. */
+  const dropVoice = () => {
+    const { played, voice: said } = withoutTalk(notesRef.current, talkRef.current);
+    if (!said) return;
+    notesRef.current = played;
+    if (said >= TAKE_NOTES && !played.length) setHearsVoice(true);
+    if (played.length >= TAKE_NOTES) return;
+    notesRef.current = [];
+    takeStartRef.current = null;
+    segRef.current.stop();
+    if (phaseRef.current === "playing") setPhase("listening");
+  };
 
   // --- what it costs ----------------------------------------------------------------
   const liveSeconds = () => liveDoneSecRef.current + (liveRef.current?.seconds ?? 0);
@@ -754,6 +784,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const exerciseMode = clicked !== null;
     stopClick();
     segRef.current.stop();
+    if (!exerciseMode) dropVoice();
     const notes = notesRef.current;
     notesRef.current = [];
     const start = takeStartRef.current;
@@ -946,15 +977,20 @@ export function useCoachSession(deps: CoachSessionDeps) {
   const handlePhrase = (raw: string, heard?: HeardPhrase) => {
     if (phaseRef.current === "off") return;
     const settle = () => heard?.delegation && liveRef.current?.settle(heard.delegation);
+    if (!clickRef.current) dropVoice();
     const o = openingRef.current;
-    if (o && !segRef.current.playing && planRef.current) {
+    if (o && !clickRef.current && planRef.current) {
       const v = planRef.current.now();
-      const named = partsNamed(v, [namedThing(raw)])?.[0];
-      if (isYes(raw) || named !== undefined) {
+      const named = partAsked(v, raw);
+      if (isYes(raw) || named !== null) {
+        // Playing around when they answered: the answer is what matters.
+        segRef.current.stop();
+        notesRef.current = [];
+        takeStartRef.current = null;
         say("you", raw);
         settle();
         // Any part they name is started here, so it can't turn into something else.
-        const there = named === undefined || v.parts.findLast((p) => p.from <= o.focus.from)?.from === named;
+        const there = named === null || v.parts.findLast((p) => p.from <= o.focus.from)?.from === named;
         if (!there) openingRef.current = { ...o, focus: todays(v, todayHere(), named).focus };
         return answerOpening("focus");
       }
@@ -971,7 +1007,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     }
     const bassActive = segRef.current.playing || clickRef.current !== null;
     // Live mode has the player's own mic, so a plain command counts mid-click.
-    if (!speechCounts(raw, bassActive) && !(heard && command)) return void settle();
+    if (!speechCounts(raw, clickRef.current ? "take" : bassActive ? "around" : "quiet") && !(heard && command)) return void settle();
     // Speaking ends a take that's under way.
     if (bassActive && !command) {
       const ours = !heard || heard.delegation !== null;
@@ -1550,7 +1586,10 @@ export function useCoachSession(deps: CoachSessionDeps) {
     goQuiet: () => void goQuiet(),
     /** Why live mode stopped or didn't start. */
     liveNote,
-    interim: voiceMode === "live" ? liveInterim : voice.interim,
+    interim,
+    /** Talking shows up as notes: the wrong input or channel is picked. */
+    hearsVoice,
+    clearHearsVoice: () => setHearsVoice(false),
     usage,
     sessionUsd,
     weakSpots,

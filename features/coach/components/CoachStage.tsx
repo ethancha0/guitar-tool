@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Select } from "@/components/ui/Select";
 import { SwitchRow } from "@/components/ui/Switch";
-import { DrillInputCard } from "@/features/drills/components/DrillInputCard";
+import { CHANNELS, DrillInputCard } from "@/features/drills/components/DrillInputCard";
 import { useDrillInput } from "@/features/drills/data/useDrillInput";
 import { base64ToBytes } from "@/features/library/data/tabFile";
 import { addImportedSong, getPreferredTrackIndex, useAllSongs } from "@/features/library/data/songStore";
@@ -198,6 +198,20 @@ export function CoachStage() {
         {coach.voice.error && <p className="text-sm text-accent">{coach.voice.error}</p>}
         {coach.handError && <p className="text-sm text-accent">{coach.handError}</p>}
         {coach.liveNote && <p className="text-sm text-ink-muted">{coach.liveNote}</p>}
+        {coach.hearsVoice && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+            <p className="mr-auto">Your bass input is picking up your voice. Choose the input your bass is plugged into.</p>
+            <Select
+              aria-label="Channel"
+              value={d.settings.channel}
+              onChange={(c) => {
+                d.selectChannel(c);
+                coach.clearHearsVoice();
+              }}
+              options={CHANNELS}
+            />
+          </div>
+        )}
 
         {coach.opening && (
           <div className="flex flex-col items-center gap-5">
