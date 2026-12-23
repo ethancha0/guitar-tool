@@ -1943,7 +1943,8 @@ export function AlphaTabPlayer({
   function recordingFileBase(rec: Recording) {
     const song =
       (songInfo?.title ?? heading.title).replace(/[\\/:*?"<>|]+/g, " ").trim() || "Song";
-    return `${song} - take ${rec.number}`;
+    const name = rec.name?.replace(/[\\/:*?"<>|]+/g, " ").trim();
+    return name ? `${song} - ${name}` : `${song} - take ${rec.number}`;
   }
 
   function download(blob: Blob, name: string) {
@@ -2795,6 +2796,8 @@ export function AlphaTabPlayer({
               if (takePlayer.sounding?.takeId === r.id) takePlayer.stop();
               pa.deleteRecording(r.id);
             }}
+            onRename={(r, name) => pa.updateRecording(r.id, { name })}
+            onPin={(r) => pa.updateRecording(r.id, { pinned: !r.pinned })}
             onDismissDropped={pa.clearRecordingsDropped}
             onClose={() => {
               videoAbort.current?.abort();

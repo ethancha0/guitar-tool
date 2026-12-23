@@ -87,6 +87,26 @@ apart, with hum), on the `align/fixtures/monster` song:
 **Not checked:** a real bass or mic, Safari, a loop of several passes while
 recording, deleting during playback, and the 10-take limit outside the tests.
 
+## Names and pins
+
+Added on 2026-12-23. In the Recordings panel, the pencil by a take's name
+renames it (Enter or leaving the box saves, Escape cancels, an empty name gives
+back "Take 4"). The pin by Delete pins it.
+
+- **`Recording.name` and `Recording.pinned`** are optional, saved with the take
+  (`usePlayAlong`'s `updateRecording` saves it again under the same key). Old
+  saved takes load with neither.
+- **Pinned takes are never dropped to make room and don't count toward the
+  limits:** `addRecording` keeps 10 unpinned takes and 20 unpinned minutes, plus
+  every pinned one. So pinned takes can grow without limit; that is the
+  player's choice.
+- **Delete is off while a take is pinned.** Unpin it first.
+- **Saved files use the name** (`Song - Best groove (clean).wav`) when it has one.
+- Names are tidied and cut to 60 characters (`cleanRecordingName`).
+
+Tested: pinned takes surviving the count and minute limits, names
+(`recordings.test.ts`). **Not checked in the browser.**
+
 ## Video (Record video)
 
 Added on 2026-12-18. A "Record video" switch (setting `recordVideo`,

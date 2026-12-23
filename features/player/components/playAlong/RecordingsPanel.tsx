@@ -7,15 +7,18 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Trash2, Video } from "lucide-react";
+import { Download, Pencil, Pin, PinOff, Trash2, Video } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
 import { Panel } from "@/components/ui/Panel";
 import { PlayPauseSymbol } from "@/components/ui/PlayPauseSymbol";
 import { Slider } from "@/components/ui/Slider";
 import { SwitchRow } from "@/components/ui/Switch";
 import { cn } from "@/lib/cn";
 import {
+  cleanRecordingName,
   formatSec,
+  MAX_NAME_LENGTH,
   recordingDetail,
   recordingName,
   recordingSec,
@@ -61,6 +64,8 @@ export function RecordingsPanel({
   onClean,
   onSave,
   onDelete,
+  onRename,
+  onPin,
   onDismissDropped,
   onClose,
 }: {
@@ -90,6 +95,9 @@ export function RecordingsPanel({
   onClean: () => void;
   onSave: (r: Recording) => void;
   onDelete: (r: Recording) => void;
+  /** An empty name gives back "Take 4". */
+  onRename: (r: Recording, name: string | undefined) => void;
+  onPin: (r: Recording) => void;
   onDismissDropped: () => void;
   onClose: () => void;
 }) {
@@ -106,7 +114,7 @@ export function RecordingsPanel({
           <p className="flex items-center justify-between gap-3 rounded-md bg-ink/[0.045] px-4 py-2.5 text-[13px] leading-[18px] text-ink-muted">
             <span>
               {dropped === 1 ? "Your oldest take was" : `Your ${dropped} oldest takes were`} removed to
-              make room. Save a WAV of any you want to keep.
+              make room. Pin a take to keep it.
             </span>
             <Button variant="ghost" size="sm" onClick={onDismissDropped} className="-mr-2">
               OK
@@ -144,6 +152,8 @@ export function RecordingsPanel({
             onClean={onClean}
             onSave={onSave}
             onDelete={onDelete}
+            onRename={onRename}
+            onPin={onPin}
             videoSaving={videoSaving}
             onSaveVideo={onSaveVideo}
             onCancelSaveVideo={onCancelSaveVideo}
@@ -177,7 +187,12 @@ export function RecordingsPanel({
                     )}
                   >
                     <span className="min-w-0">
-                      <span className="block truncate text-[15px] font-semibold">{recordingName(r)}</span>
+                      <span className="flex items-center gap-1.5 text-[15px] font-semibold">
+                        <span className="truncate">{recordingName(r)}</span>
+                        {r.pinned && (
+                          <Pin aria-label="Pinned" className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={2.25} />
+                        )}
+                      </span>
                       <span className="block truncate text-[13px] leading-[18px] text-ink-muted">
                         {recordingDetail(r)}
                       </span>
@@ -212,6 +227,8 @@ function TakeCard({
   onClean,
   onSave,
   onDelete,
+  onRename,
+  onPin,
   videoSaving,
   onSaveVideo,
   onCancelSaveVideo,
@@ -231,6 +248,8 @@ function TakeCard({
   onClean: () => void;
   onSave: (r: Recording) => void;
   onDelete: (r: Recording) => void;
+  onRename: (r: Recording, name: string | undefined) => void;
+  onPin: (r: Recording) => void;
   videoSaving: VideoSaving;
   onSaveVideo: (r: Recording) => void;
   onCancelSaveVideo: () => void;
@@ -251,10 +270,7 @@ function TakeCard({
       aria-label={recordingName(take)}
       className="rounded-lg bg-ink/[0.045] px-4 pb-2 pt-3.5 dark:bg-ink/[0.07]"
     >
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="truncate text-[17px] font-semibold">{recordingName(take)}</h3>
-        <span className="shrink-0 text-[13px] text-ink-muted">{recordingDetail(take)}</span>
-      </div>
+      <TakeTitle take={take} onRename={onRename} />
 
       {take.video && (
         <TakeVideo video={take.video} positionSec={positionSec} playing={playing} label={recordingName(take)} />
@@ -361,18 +377,107 @@ function TakeCard({
             </Button>
           )}
         </div>
+        <div className="-mr-2 flex items-center">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={take.pinned ? `Unpin ${recordingName(take)}` : `Pin ${recordingName(take)}`}
+            aria-pressed={!!take.pinned}
+            title={take.pinned ? "Unpin" : "Pin: never removed to make room"}
+            onClick={() => onPin(take)}
+            className={take.pinned ? "text-accent" : "text-ink-muted"}
+          >
+            {take.pinned ? (
+              <PinOff className="h-5 w-5" strokeWidth={1.75} />
+            ) : (
+              <Pin className="h-5 w-5" strokeWidth={1.75} />
+            )}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Delete ${recordingName(take)}`}
+            title={take.pinned ? "Unpin to delete" : "Delete"}
+            onClick={() => onDelete(take)}
+            disabled={videoSaving !== null || !!take.pinned}
+            className="text-ink-muted"
+          >
+            <Trash2 className="h-5 w-5" strokeWidth={1.75} />
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The take's name, with a button that turns it into a text box. */
+function TakeTitle({
+  take,
+  onRename,
+}: {
+  take: Recording;
+  onRename: (r: Recording, name: string | undefined) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const done = useRef(false);
+
+  // Another take was picked while renaming.
+  useEffect(() => setEditing(false), [take.id]);
+
+  function start() {
+    done.current = false;
+    setDraft(take.name ?? "");
+    setEditing(true);
+  }
+  function finish(save: boolean) {
+    if (done.current) return;
+    done.current = true;
+    setEditing(false);
+    if (!save) return;
+    const name = cleanRecordingName(draft);
+    if (name !== take.name) onRename(take, name);
+  }
+
+  if (editing) {
+    return (
+      <Input
+        autoFocus
+        value={draft}
+        maxLength={MAX_NAME_LENGTH}
+        placeholder={recordingName({ ...take, name: undefined })}
+        aria-label="Take name"
+        onChange={(e) => setDraft(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onBlur={() => finish(true)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") finish(true);
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            finish(false);
+          }
+        }}
+        className="h-10"
+      />
+    );
+  }
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-1">
+        <h3 className="truncate text-[17px] font-semibold">{recordingName(take)}</h3>
         <Button
           variant="ghost"
           size="icon"
-          aria-label={`Delete ${recordingName(take)}`}
-          onClick={() => onDelete(take)}
-          disabled={videoSaving !== null}
-          className="-mr-2 text-ink-muted"
+          aria-label={`Rename ${recordingName(take)}`}
+          title="Rename"
+          onClick={start}
+          className="h-8 w-8 shrink-0 text-ink-muted"
         >
-          <Trash2 className="h-5 w-5" strokeWidth={1.75} />
+          <Pencil className="h-4 w-4" strokeWidth={1.75} />
         </Button>
       </div>
-    </section>
+      <span className="shrink-0 text-[13px] text-ink-muted">{recordingDetail(take)}</span>
+    </div>
   );
 }
 

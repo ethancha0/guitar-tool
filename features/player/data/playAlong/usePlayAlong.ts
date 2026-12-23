@@ -434,6 +434,20 @@ export function usePlayAlong(a: Args) {
     [storeRecordingChange],
   );
 
+  /** Rename or pin a recording; it is saved again on this device. */
+  const updateRecording = useCallback(
+    (id: number, patch: Partial<Pick<Recording, "name" | "pinned">>) => {
+      const old = recordingsRef.current.find((r) => r.id === id);
+      if (!old) return;
+      const next = { ...old, ...patch };
+      const list = recordingsRef.current.map((r) => (r.id === id ? next : r));
+      recordingsRef.current = list;
+      setRecordings(list);
+      storeRecordingChange(next, []);
+    },
+    [storeRecordingChange],
+  );
+
   // A new press of Record starts counting passes again.
   useEffect(() => {
     if (!recording) return;
@@ -1104,6 +1118,7 @@ export function usePlayAlong(a: Args) {
     recordingsDropped,
     clearRecordingsDropped: () => setRecordingsDropped(0),
     deleteRecording,
+    updateRecording,
     recordingSaveFailed,
     /**
      * Call as the player loops back, before it rewinds. Ends the pass; true

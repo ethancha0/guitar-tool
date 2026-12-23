@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { NoteResult } from "./playAlongSession";
 import {
   addRecording,
+  cleanRecordingName,
   formatSec,
   makeRecording,
   recordingClip,
@@ -99,7 +100,39 @@ describe("addRecording", () => {
   });
 });
 
+describe("pinned takes", () => {
+  it("never drops a pinned take, and doesn't count it", () => {
+    let list: Recording[] = [{ ...rec(1), pinned: true }];
+    let dropped = 0;
+    for (let i = 2; i <= 13; i++) {
+      const out = addRecording(list, rec(i));
+      list = out.list;
+      dropped += out.dropped;
+    }
+    expect(list).toHaveLength(11);
+    expect(list.at(-1)!.id).toBe(1);
+    expect(list.filter((r) => !r.pinned)).toHaveLength(10);
+    expect(dropped).toBe(2);
+  });
+
+  it("leaves pinned minutes out of the limit", () => {
+    const long = (id: number) => rec(id, 400);
+    let { list } = addRecording([], { ...long(1), pinned: true });
+    ({ list } = addRecording(list, { ...long(2), pinned: true }));
+    ({ list } = addRecording(list, long(3)));
+    ({ list } = addRecording(list, long(4)));
+    expect(list.map((r) => r.id)).toEqual([4, 3, 2, 1]);
+  });
+});
+
 describe("names", () => {
+  it("uses a given name in place of the take number", () => {
+    expect(recordingName({ number: 4, pass: 2, name: "Best groove" })).toBe("Best groove");
+    expect(cleanRecordingName("  Best   groove ")).toBe("Best groove");
+    expect(cleanRecordingName("   ")).toBeUndefined();
+    expect(cleanRecordingName("x".repeat(100))).toHaveLength(60);
+  });
+
   it("names passes only when there were several", () => {
     expect(recordingName({ number: 4, pass: 1 })).toBe("Take 4");
     expect(recordingName({ number: 4, pass: 2 })).toBe("Take 4 · pass 2");

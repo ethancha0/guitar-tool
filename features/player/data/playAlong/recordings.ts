@@ -24,6 +24,19 @@ export interface Recording extends Take {
   barRange: { from: number; to: number } | null;
   /** The camera's clip, when Record video was on. */
   video?: RecordingVideo;
+  /** A name the player gave it, in place of "Take 4". */
+  name?: string;
+  /** Pinned takes are never dropped to make room, and don't count toward the limits. */
+  pinned?: boolean;
+}
+
+/** Longest name a take can be given. */
+export const MAX_NAME_LENGTH = 60;
+
+/** A typed name, tidied; empty gives back the "Take 4" name. */
+export function cleanRecordingName(name: string): string | undefined {
+  const t = name.replace(/\s+/g, " ").trim().slice(0, MAX_NAME_LENGTH);
+  return t || undefined;
 }
 
 /** Most recordings kept, and most minutes of them, before the oldest go. */
@@ -67,8 +80,9 @@ export function recordingSec(r: Pick<TakeAudio, "samples" | "sampleRate">): numb
 }
 
 /**
- * Adds a recording to the front of the list, then drops the oldest until the
- * list fits. `dropped` counts the ones that went.
+ * Adds a recording to the front of the list, then drops the oldest unpinned
+ * ones until the unpinned ones fit. Pinned takes never go and don't count.
+ * `dropped` counts the ones that went.
  */
 export function addRecording(
   list: readonly Recording[],
@@ -77,18 +91,24 @@ export function addRecording(
   maxSec = MAX_RECORDING_MIN * 60,
 ): { list: Recording[]; dropped: number } {
   const out = [next, ...list];
-  let total = out.reduce((s, r) => s + recordingSec(r), 0);
+  const loose = out.filter((r) => !r.pinned);
+  let total = loose.reduce((s, r) => s + recordingSec(r), 0);
+  let count = loose.length;
   let dropped = 0;
   // The newest is always kept, however long.
-  while (out.length > 1 && (out.length > max || total > maxSec)) {
-    total -= recordingSec(out.pop()!);
+  for (let i = out.length - 1; i > 0 && (count > max || total > maxSec); i--) {
+    if (out[i].pinned) continue;
+    total -= recordingSec(out[i]);
+    count -= 1;
     dropped += 1;
+    out.splice(i, 1);
   }
   return { list: out, dropped };
 }
 
-/** "Take 4", with "pass 2" when one press of Record made several. */
-export function recordingName(r: Pick<Recording, "number" | "pass">): string {
+/** The given name, or "Take 4", with "pass 2" when one press of Record made several. */
+export function recordingName(r: Pick<Recording, "number" | "pass" | "name">): string {
+  if (r.name) return r.name;
   return r.pass > 1 ? `Take ${r.number} · pass ${r.pass}` : `Take ${r.number}`;
 }
 
