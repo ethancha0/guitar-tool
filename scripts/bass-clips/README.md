@@ -30,5 +30,6 @@ more, put a `clips.json` in the folder:
   was heard is lined up with it by pitch, so naming can be scored but timing can't.
 - `reference`: clean notes, to compare buzz against. Needs `play`, open strings included.
 - `from`, `to`: seconds, to skip noodling.
+- A buzzing clip: write the frets that were held. Its notes start a fret higher.
 - "caught ... of" counts single notes. "habits" are what's left after the coach's rule that
   one odd note is never mentioned.

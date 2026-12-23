@@ -87,6 +87,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `songPlanStore.ts` | Keeps it: this device always, `coach_song_plans` when signed in |
 | `weakSpots.ts`, `coachStore.ts` | Setup and weak spots (localStorage + Supabase), saving sessions |
 | `handTracker.ts` | MediaPipe Hand Landmarker at ~15 fps, frame capture |
+| `fretBuzz.ts` | Buzz from the pitch: a note that starts a fret high, then settles |
 | `noteModel.ts` | Trained model: was that note slapped, popped, muted...? Asked only for slap and pop notes. Needs the git-ignored `public/local-models/bass-technique.json`; without it, a weak brightness rule. Training: `scripts/bass-model/` |
 | `useVoice.ts` | Quiet mode: speech recognition, spoken replies, barge-in, chime, wrong-note thud |
 | `neuralVoice.ts` | Quiet mode's natural voice: fetches and plays sentences in order |
@@ -183,8 +184,8 @@ five tables at the end of `supabase/schema.sql`.
   notes → missed (−10 BPM if over 25% bad) → technique → rushing/dragging (bias
   and mean both ≥ 30 ms) → uneven → sound → posture.
 - **Sound flags compare to your own clean notes** (setup step "Your clean
-  notes"), not fixed levels. Buzz needs that reference. **It barely works yet:** see
-  "First real clips".
+  notes"), not fixed levels. Buzz needs that reference. On a real bass
+  it catches almost nothing; buzz is heard from the pitch instead, see "Buzz from the pitch".
 - **A sound flag has to be a pattern:** at least 3 notes and a quarter of the
   take (`isSoundPattern`). One odd note is never mentioned.
 - **Cut short is a sudden drop, not quietness.** Strings fade by themselves, so a note counts
@@ -287,18 +288,38 @@ note names and noise, not for judging buzz.
   lets go, are dropped before anything is judged. There was a clear gap: notes stayed within 5 dB of
   their typical level, and nearly all the noise was 10 or more under it. Only with written notes; free play still lists
   the noise. A noise under a note that's still loud can slip through.
-- **Buzz is not solved.** What the raw clips say, one player, two pairs of clips:
-  - *Don't* compare with clean fretted notes, as planned before. With frets 3, 5 and 7 as the
-    comparison, 43 to 47% of 12-note stretches of the raw **clean** clip were called a buzz
-    habit (thresholds of 8 and 10 dB).
-  - Above 4 kHz, 100 to 280 ms after the pluck, tells the clips apart better than above
-    1.8 kHz right after it. But on notes that didn't clip it is close to chance (0.60, where
-    0.5 is a coin flip), so clipping may be most of it.
-  - Unclipped buzzing notes on D and G die away faster (0.89). Seen in one clip only.
-  - Many "buzz" notes slide flat after a quarter second. That is the finger letting go, not
-    the buzz, and the first pitch is the right one.
-  - Next: one take, not clipped, clean then buzzing, and try the trained model on it.
+- **Buzz by tone** (brightness against your clean notes) doesn't work on a real bass: 0 to 4 notes
+  caught per buzzing clip. Comparing with clean *fretted* notes instead makes it worse: 43 to 47% of
+  12-note stretches of the raw clean clip were called a buzz habit.
 - The scorer has no note lengths, so "you let go too soon" means nothing there.
+
+### Buzz from the pitch, 23 December 2026
+
+Three more takes, input turned down: nothing clipped. They showed what buzz does on a real
+bass (`fretBuzz.ts`). The string rattles on the next fret, so the note **starts about one fret too high,
+drops after 0.1 to 0.4 s to the fret being held, and stays there while it rings.** After the drop the
+buzz take runs up frets 1 to 11 on every string, in order; the first pitches have gaps
+and repeats. A finger letting go also makes the pitch fall, but the string is dying by then.
+
+| | Notes that buzz, from the pitch |
+| --- | --- |
+| **Buzz take, not clipped** | **23 of 44** (by tone: 0) |
+| Buzz take, clipped | 11 of about 47 |
+| Buzz clip, video with Clean bass on | 7 of about 50 |
+| Clean takes, all three | 2 of 155 |
+| Normal playing, all three | 1 of about 410 |
+| Sampled basses, six kinds, all clean | 7 of 1,908, all on one slap sound |
+
+- In the buzz take the coach now counts 43 of 44 notes as right, with "the notes buzz" as the problem.
+  Before, notes that started a fret high were called wrong.
+- The settings were picked on the unclipped buzz take, so expect a little less on the next one.
+- Nothing is recorded first: it needs no clean notes. Your clean notes still help with heavy, noisy buzz.
+- **It misses** buzz that rattles without moving the pitch, and notes shorter than about 0.3 s (most
+  of the normal takes). In fast lines a buzzing note can still be called wrong.
+- Left out on purpose: a drop to an open string (that's a finger lifting, unless the tab has that
+  pitch fretted), a drop to a note written there, and anything that gets louder again (a new
+  pluck; without this, playing down one fret at a time looked like buzz).
+- Above 9 kHz and a quicker fade also differ (0.84 and 0.82, 0.5 being chance). Not used.
 
 Tried and dropped: a fixed look-back for steady ripple (a long one hid fast
 repeats, a short one split a low B in two), so it follows the note's period;

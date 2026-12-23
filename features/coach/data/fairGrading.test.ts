@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SynthNote, TrackTab } from "@/features/player/data/trackSynth";
 import { analyzeTake, type RawNote } from "./analyzeTake";
 import { expandExercise, expandGhosts, type Exercise } from "./exercise";
-import { matchTake, type PlayedNote } from "./match";
+import { matchTake, summarize, type PlayedNote } from "./match";
 import { barResults } from "./songPlan";
 import { sectionExercise } from "./tabSection";
 import { SampleRing, takeSound } from "./takeBuffer";
@@ -200,5 +200,87 @@ describe("sounds between the notes", () => {
       durationSec: 5, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true,
     });
     expect(r.match!.summary).toMatchObject({ hits: 8, extras: 0 });
+  });
+});
+
+describe("buzz, from the pitch", () => {
+  /** The line, with chosen notes sounding a fret high for `highSec`, then settling (or let go, when `fall` is set). */
+  function rattling(which: readonly number[], o: { step?: number; fall?: boolean; ex?: Exercise } = {}) {
+    const ex = o.ex ?? { ...line, bpm: 80 };
+    const want = expandExercise(ex);
+    const x = new Float32Array(SR * 9);
+    const notes: RawNote[] = [];
+    want.forEach((e, id) => {
+      const at = 0.5 + e.timeMs / 1000;
+      const buzzes = which.includes(id);
+      let phase = 0;
+      for (let i = 0; i < 0.68 * SR; i++) {
+        const t = i / SR;
+        const high = buzzes && t < 0.2 ? (o.step ?? 1) : 0;
+        phase += (2 * Math.PI * hz(e.midi + high)) / SR;
+        x[Math.round(at * SR) + i] = 0.4 * Math.exp(-t / 0.7) * (o.fall && buzzes && t > 0.2 ? 0.05 : 1) * (Math.sin(phase) + 0.4 * Math.sin(2 * phase));
+      }
+      const midi = e.midi + (buzzes ? (o.step ?? 1) : 0);
+      notes.push({ id, ctx: at, timeMs: e.timeMs, midi, cents: 0, kind: "pluck" });
+      // The drop is often heard as a note of its own.
+      if (buzzes) notes.push({ id: 100 + id, ctx: at + 0.24, timeMs: e.timeMs + 240, midi: e.midi, cents: 0, kind: "pluck" });
+    });
+    return analyzeTake({
+      mode: "coach", exercise: ex, expected: want, section: null, notes, samples: x, sampleRate: SR, samplesStart: 0,
+      durationSec: 8, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true,
+    });
+  }
+
+  it("notes that start a fret high and settle are right notes that buzz", () => {
+    const r = rattling([1, 2, 5, 6]);
+    expect(r.match!.summary).toMatchObject({ hits: 8, wrong: 0, missed: 0, extras: 0 });
+    expect(r.measurements.sound.counts.buzz).toBe(4);
+    expect(localVerdict(r.measurements).fix).toBe("buzz");
+    // One that never settled is the same buzz, not a note to watch. Any other wrong note is.
+    const oneOff = (step: number) => {
+      const notes = r.match!.notes.map((n, i) => (i === 3 ? { ...n, verdict: "wrong" as const, played: { ...n.played!, midi: n.expected.midi + step } } : n));
+      return localVerdict({ ...r.measurements, match: { ...r.match!, notes, summary: summarize(notes, 0) } }).fix;
+    };
+    expect([oneOff(1), oneOff(-1)]).toEqual(["buzz", "wrong_notes"]);
+  });
+
+  it("clean notes don't, and one odd note is never mentioned", () => {
+    expect(rattling([]).measurements.sound.counts.buzz).toBeUndefined();
+    expect(rattling([2]).measurements.sound.counts.buzz).toBeUndefined();
+  });
+
+  it("a finger lifted, a drop of two frets, or a drop to an open string isn't buzz", () => {
+    expect(rattling([1, 2, 5, 6], { fall: true }).measurements.sound.counts.buzz).toBeUndefined();
+    expect(rattling([1, 2, 5, 6], { step: 2 }).measurements.sound.counts.buzz).toBeUndefined();
+    // Notes 0 and 4 are the open A.
+    expect(rattling([0, 4]).soundFlagsByPlayed.get(0)).toEqual([]);
+  });
+
+  it("a written pull-off of one fret isn't buzz", () => {
+    const ex: Exercise = {
+      ...line, bpm: 60, reps: 1,
+      notes: [0, 1, 2, 3].flatMap((b) => [
+        { string: 2, fret: 4, beat: b, beats: 0.25, technique: "pluck" as const },
+        { string: 2, fret: 3, beat: b + 0.25, beats: 0.75, technique: "pull" as const },
+      ]),
+    };
+    const want = expandExercise(ex);
+    const x = new Float32Array(SR * 6);
+    let phase = 0;
+    want.forEach((e, id) => {
+      const next = want[id + 1]?.timeMs ?? e.timeMs + 700;
+      const t0 = want[id - (id % 2)].timeMs;
+      for (let i = Math.round((e.timeMs / 1000) * SR); i < ((next - 20) / 1000) * SR; i++) {
+        phase += (2 * Math.PI * hz(e.midi)) / SR;
+        x[Math.round(0.5 * SR) + i] = 0.4 * Math.exp(-(i / SR - t0 / 1000) / 0.7) * Math.sin(phase);
+      }
+    });
+    const r = analyzeTake({
+      mode: "coach", exercise: ex, expected: want, section: null, samples: x, sampleRate: SR, samplesStart: 0,
+      notes: want.map((e, id) => ({ id, ctx: 0.5 + e.timeMs / 1000, timeMs: e.timeMs, midi: e.midi, cents: 0, kind: id % 2 ? ("change" as const) : ("pluck" as const) })),
+      durationSec: 5, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true,
+    });
+    expect(r.match!.summary.hits).toBe(8);
+    expect(r.measurements.sound.counts.buzz).toBeUndefined();
   });
 });

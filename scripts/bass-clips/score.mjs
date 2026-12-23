@@ -10,6 +10,7 @@ const [repo, dir] = process.argv.slice(2);
 const im = (p) => import(pathToFileURL(`${repo}/${p}`).href);
 const { PluckDetector } = await im("features/player/data/playAlong/pluckDetector.ts");
 const S = await im("features/coach/data/soundDescriptors.ts");
+const { findBuzz } = await im("features/coach/data/fretBuzz.ts");
 const { analyzeTake } = await im("features/coach/data/analyzeTake.ts");
 const { localVerdict } = await im("features/coach/data/takeSummary.ts");
 const { openMidi } = await im("features/coach/data/exercise.ts");
@@ -49,7 +50,7 @@ function detect(x) {
 /** Lines the heard notes up with the ones played, by pitch and order: nobody has to write down times. */
 function align(want, ev, peak) {
   const extra = (e) => 0.5 + Math.max(0, (e.attackDb - peak + 20) / 20) * (e.kind === "change" ? 0.3 : 1);
-  const swap = (w, e) => (e.midi === w.midi ? 0 : e.midi === null ? 1 : (e.midi - w.midi) % 12 === 0 ? 0.8 : 2.2) + (e.kind === "change" ? 0.7 : 0);
+  const swap = (w, e) => (e.midi === w.midi ? 0 : e.settles === w.midi ? 0.1 : e.midi === null ? 1 : (e.midi - w.midi) % 12 === 0 ? 0.8 : 2.2) + (e.kind === "change" ? 0.7 : 0);
   const n = want.length, m = ev.length;
   const cost = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
   for (let i = 1; i <= n; i++) cost[i][0] = i * 2;
@@ -76,6 +77,9 @@ const clips = files.map((file) => {
   const heard = detect(x);
   const stats = S.measureNotes(x, SR, heard.map((e, id) => ({ id, startSec: e.time, nextSec: heard[id + 1]?.time ?? null, midi: e.midi, string: null })));
   const ev = heard.map((e, id) => ({ ...e, id, attackDb: stats[id].attackDb, stats: stats[id] }));
+  // Buzzing notes start a fret too high; what they settle on was played.
+  const settles = new Map(findBuzz(x, SR, ev.map((e) => ({ ...e, timeMs: e.time * 1000 })), new Map(ev.map((e) => [e.id, e.time])), []).map((b) => [b.id, b.midi]));
+  for (const e of ev) e.settles = settles.get(e.id) ?? null;
   const peak = Math.max(-140, ...ev.map((e) => e.attackDb));
   const want = l.play ? parsePlay(l.play) : null;
   const expect = l.expect ?? FAULTS.filter((f) => new RegExp(f, "i").test(file));
@@ -135,12 +139,15 @@ for (const c of clips) {
     return ev.filter((e, i) => judged.has(e.id) && S.soundFlags(e.stats, S.referenceFor(reference, matched ? want[matched.indexOf(e)].string : stringFor(e.midi)), { typical }).includes(flag)).length;
   };
   const hasRef = Object.keys(ref.open).length > 0;
+  console.log(`buzz  ${c.expect.includes("buzz") ? "caught" : "flagged"} on ${ev.filter((e) => judged.has(e.id) && e.settles !== null).length} of ${judged.size}, from the pitch`);
   for (const f of ["buzz", "dead", "weak"]) {
     const sure = c.expect.includes(f) ? "caught" : "flagged";
-    console.log(`${f.padEnd(5)} ${sure} on ${count(ref.open, f)} of ${judged.size}${f === "buzz" ? (hasRef ? `; ${count(ref.every, f)} if clean fretted notes were the comparison` : " (no clean clip to compare with, so buzz can't be heard)") : ""}`);
+    console.log(`${f.padEnd(5)}${f === "buzz" ? " by tone" : ""} ${sure} on ${count(ref.open, f)} of ${judged.size}${f === "buzz" ? (hasRef ? `; ${count(ref.every, f)} if clean fretted notes were the comparison` : " (no clean clip to compare with, so buzz can't be heard)") : ""}`);
   }
   const r = run(ref.open);
   if (r.match) {
+    const m = r.match.summary;
+    console.log(`the coach judges the notes: ${m.hits} right, ${m.wrong} wrong, ${m.missed} missed, of ${m.expected}`);
     const by4 = new Map();
     for (const n of r.match.notes) by4.set(n.expected.bar, 0);
     for (const e of r.match.extras) {

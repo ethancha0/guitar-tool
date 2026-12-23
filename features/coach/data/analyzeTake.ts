@@ -23,6 +23,7 @@ import {
   type SoundReference,
 } from "./soundDescriptors";
 import { noteStyle, type NoteModel, type NoteStyle } from "./noteModel";
+import { findBuzz, type Buzzing } from "./fretBuzz";
 import { CUT, cutShortOf, findCut } from "./cutShort";
 import { findLingering, mutingOf, type Lingering } from "./lingering";
 import { checkTechniques } from "./techniques";
@@ -135,10 +136,10 @@ const NOISE_DB = 10;
 
 /**
  * What was heard between the notes without being one: anything unmatched and very
- * quiet, and the pitch sagging as a finger lets go. Right notes and ghost notes are
+ * quiet, the pitch sagging as a finger lets go, and a buzzing note settling. Right notes and ghost notes are
  * never noise, however quiet.
  */
-function noiseBetween(match: MatchResult, played: readonly PlayedNote[], level: ReadonlyMap<number, number>): Set<number> {
+function noiseBetween(match: MatchResult, played: readonly PlayedNote[], level: ReadonlyMap<number, number>, buzzing: readonly Buzzing[]): Set<number> {
   const hits = new Set(match.notes.flatMap((n) => (n.verdict === "hit" && n.played ? [n.played.id] : [])));
   const ghosts = new Set(match.ghosts.map((n) => n.id));
   const right = [...hits].flatMap((id) => level.get(id) ?? []);
@@ -149,7 +150,8 @@ function noiseBetween(match: MatchResult, played: readonly PlayedNote[], level: 
     const db = level.get(n.id);
     const faint = typical !== null && db !== undefined && db < typical - NOISE_DB;
     const letGo = n.kind === "change" && n.midi !== null && before !== null && n.midi < before;
-    if (!hits.has(n.id) && !ghosts.has(n.id) && (faint || letGo)) noise.add(n.id);
+    const settling = buzzing.some((b) => b.id !== n.id && b.midi === n.midi && Math.abs(n.timeMs - b.atMs) < 200);
+    if (!hits.has(n.id) && !ghosts.has(n.id) && (faint || letGo || settling)) noise.add(n.id);
     else if (n.midi !== null) before = n.midi;
   }
   return noise;
@@ -179,11 +181,29 @@ export function analyzeTake(input: TakeInput): TakeResult {
   const ghostNotes = expandGhosts(input.exercise);
   let match = expectedNotes ? matchTake(expectedNotes, matchPlayed, Infinity, ghostNotes) : null;
 
+  const startSec = new Map(
+    sorted.flatMap((n) => {
+      const at = n.ctx - input.samplesStart;
+      return at >= 0 && at < input.samples.length / input.sampleRate ? [[n.id, at] as const] : [];
+    }),
+  );
+  const slapped = new Set(match?.notes.flatMap((m) => (m.played && (m.expected.technique === "slap" || m.expected.technique === "pop") ? [m.played.id] : [])));
+  const buzzing = new Map(findBuzz(input.samples, input.sampleRate, matchPlayed, startSec, expectedNotes ?? []).flatMap((b) => (slapped.has(b.id) ? [] : [[b.id, b] as const])));
+
+  if (match && buzzing.size) {
+    // A buzzing note starts a fret too high. If that isn't what's written, go by the fret it settled on.
+    const right = new Set(match.notes.flatMap((n) => (n.verdict === "hit" && n.played ? [n.played.id] : [])));
+    const named = <T extends { id: number; midi: number | null }>(n: T): T => (buzzing.has(n.id) && !right.has(n.id) ? { ...n, midi: buzzing.get(n.id)!.midi } : n);
+    sorted = sorted.map(named);
+    played = played.map(named);
+    matchPlayed = matchPlayed.map(named);
+    match = matchTake(expectedNotes!, matchPlayed, Infinity, ghostNotes);
+  }
+
   // Leave out what wasn't a note, before anything is judged or counted.
   if (match && input.samples.length) {
-    const inside = sorted.filter((n) => n.ctx >= input.samplesStart && n.ctx < input.samplesStart + input.samples.length / input.sampleRate);
-    const level = new Map(inside.map((n) => [n.id, attackDbAt(input.samples, input.sampleRate, n.ctx - input.samplesStart)]));
-    const noise = noiseBetween(match, matchPlayed, level);
+    const level = new Map([...startSec].map(([id, at]) => [id, attackDbAt(input.samples, input.sampleRate, at)]));
+    const noise = noiseBetween(match, matchPlayed, level, [...buzzing.values()]);
     if (noise.size) {
       sorted = sorted.filter((n) => !noise.has(n.id));
       played = played.filter((n) => !noise.has(n.id));
@@ -226,6 +246,7 @@ export function analyzeTake(input: TakeInput): TakeResult {
       noAttack: raw.kind === "change" || (raw.midi === null && !exp),
       // A written note that came out as a thump with no pitch may well be a dead one.
       unnamed: raw.midi === null,
+      buzz: buzzing.has(s.id),
     });
     soundFlagsByPlayed.set(s.id, flags);
     for (const f of flags) counts[f] = (counts[f] ?? 0) + 1;

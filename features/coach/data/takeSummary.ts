@@ -110,6 +110,9 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
     if (bad > 0 && wrongShare <= UNSURE_SHARE && m.sound.reliable && m.sound.muting && unsureNotes(m).size === bad) {
       return { fix: "ringing", word: "Close", say: mutingWords(m.sound.muting), nextBpm: bpm };
     }
+    // A buzzing string starts a fret too high. When buzz is the habit, that's what such "wrong" notes are.
+    const buzz = m.sound.counts.buzz ? soundProblem(m) : null;
+    if (bad > 0 && buzz?.fix === "buzz" && m.match!.notes.every((n) => n.verdict === "hit" || (n.verdict === "wrong" && n.played?.midi === n.expected.midi + 1))) return buzz;
     if (s.wrong >= Math.max(1, s.missed) && s.wrong > 0) {
       const w = m.match!.notes.find((n) => n.verdict === "wrong")!;
       return {

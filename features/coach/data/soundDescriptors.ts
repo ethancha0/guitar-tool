@@ -7,7 +7,8 @@
  * docs/ai-coach.md). Every threshold lives in `SOUND` so it can be tuned
  * against real takes; a trained classifier can replace this after v1.
  *
- *  - buzz: extra high, noisy energy in the first 200 ms that clean notes lack
+ *  - buzz: the pitch gives most of it away (`fretBuzz.ts`); here, extra high, noisy
+ *    energy in the first 200 ms that clean notes lack, which only catches heavy buzz
  *  - dead: the note collapses within ~150 ms of the pluck. Not "short": a note
  *    stopped early on purpose holds its level until it is stopped
  *  - ringing: an older note still sounding; measured in `lingering.ts`
@@ -236,20 +237,21 @@ export function typicalOf(stats: readonly NoteSoundStats[]): TakeTypical | null 
 }
 
 /**
- * The flags for one note. Buzz needs the player's clean notes for that string;
+ * The flags for one note. Buzz comes from its pitch (`opts.buzz`) or, with the player's
+ * clean notes for that string, from its tone;
  * loudness is judged against the take, since the gain may have changed since
  * setup; a dead note is judged against whichever clean example there is.
  */
 export function soundFlags(
   stats: NoteSoundStats,
   ref: StringReference | undefined,
-  opts: { slap?: boolean; noAttack?: boolean; unnamed?: boolean; typical?: TakeTypical | null } = {},
+  opts: { slap?: boolean; noAttack?: boolean; unnamed?: boolean; buzz?: boolean; typical?: TakeTypical | null } = {},
 ): SoundFlag[] {
   const flags: SoundFlag[] = [];
   if (opts.slap) {
     const thin = stats.bodyDb < SOUND.clankBodyDb || ((stats.clarity ?? 0) < SOUND.clankClarity && stats.bodyDb < SOUND.clankUnpitchedDb);
     if (thin && stats.brightness >= SOUND.clankBrightness) flags.push("clank");
-  } else if (ref && stats.hfRatio >= SOUND.buzzMin && stats.hfRatio >= ref.hfRatio * SOUND.buzzFactor) {
+  } else if (opts.buzz || (ref && stats.hfRatio >= SOUND.buzzMin && stats.hfRatio >= ref.hfRatio * SOUND.buzzFactor)) {
     flags.push("buzz");
   }
   const cleanFall = ref?.collapseDb ?? opts.typical?.collapseDb ?? null;
