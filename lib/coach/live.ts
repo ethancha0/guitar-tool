@@ -16,6 +16,7 @@ import type { BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/m
 import { EXERCISE_SCHEMA, parseExercise } from "@/features/coach/data/exercise";
 import type { LiveEvent, LiveRequest } from "@/features/coach/data/protocol";
 import { JPEG_PREFIX } from "@/features/coach/data/protocol";
+import { isDay } from "@/features/coach/data/songPlan";
 import { liveSystem } from "./livePrompts";
 import { claudeCostUsd, type ClaudeUsage } from "./pricing";
 
@@ -65,7 +66,7 @@ const withSay = <T extends { required: readonly string[]; properties: object }>(
   properties: { say: SAY, ...schema.properties },
 });
 
-/** The same five tools on every call, in the same order, so the cache holds. */
+/** The same six tools on every call, in the same order, so the cache holds. */
 export const LIVE_TOOLS = [
   {
     name: "set_exercise",
@@ -120,13 +121,28 @@ export const LIVE_TOOLS = [
     }),
     strict: true,
   },
+  {
+    name: "set_goal",
+    description: "Tab mode only: save the goal when they say what they want to be able to play and by when. It replaces any goal they had.",
+    input_schema: withSay({
+      type: "object" as const,
+      additionalProperties: false,
+      required: ["parts", "speedPercent", "by"],
+      properties: {
+        parts: { type: "array", items: { type: "string" }, description: "Names from plan.parts, exactly. Empty = the whole song." },
+        speedPercent: { type: "integer", enum: [50, 75, 100], description: "100 unless they ask for slower." },
+        by: { type: "string", description: "The date as YYYY-MM-DD, after plan.today." },
+      },
+    }),
+    strict: true,
+  },
 ] satisfies Anthropic.Beta.Messages.BetaTool[];
 
 /** Session-stable context first (cached), then earlier turns, then this turn. */
 export function liveRequestBody(req: LiveRequest): BetaMessageStreamParams {
   const model = liveModel(req);
   const tab = req.tab ? { ...req.tab, section: undefined } : null;
-  const stable = JSON.stringify({ mode: req.mode, level: req.level ?? null, last: req.last ?? null, weakSpots: req.weakSpots, tab });
+  const stable = JSON.stringify({ mode: req.mode, level: req.level ?? null, last: req.last ?? null, weakSpots: req.weakSpots, tab, ...(req.plan ? { plan: req.plan } : null) });
   const turn = {
     kind: req.kind,
     quiet: req.quiet,
@@ -135,6 +151,7 @@ export function liveRequestBody(req: LiveRequest): BetaMessageStreamParams {
     exercise: req.exercise,
     section: req.tab?.section ?? null,
     take: req.take,
+    goalProgress: req.goalProgress ?? undefined,
     earlierTakes: req.takeLines,
   };
   const content: Anthropic.Beta.Messages.BetaContentBlockParam[] = [];
@@ -194,6 +211,11 @@ export function toolEvent(name: string | undefined, input: unknown): LiveEvent |
     const fret = int(o.fret);
     if (string === null || fret === null) return null;
     return { type: "guide", guide: { string: Math.max(1, Math.min(5, string)), fret: Math.max(1, Math.min(20, fret)) } };
+  }
+  if (name === "set_goal") {
+    const speed = int(o.speedPercent);
+    if (!isDay(o.by) || (speed !== 50 && speed !== 75 && speed !== 100) || !Array.isArray(o.parts)) return null;
+    return { type: "goal", parts: o.parts.filter((p): p is string => typeof p === "string").slice(0, 40), speedPercent: speed, by: o.by };
   }
   if (name === "play_example") return { type: "example" };
   if (name === "replay_take") {

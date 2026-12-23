@@ -74,6 +74,8 @@ export interface VoiceOptions {
   onBargeIn?: () => void;
   /** A sentence has just become audible. */
   onSound?: () => void;
+  /** An answer the coach is waiting for, so words it just said itself still count. */
+  expects?: (text: string) => boolean;
   /** The mic can't hear the coach. */
   headphones?: boolean;
   /** Use the natural voice from the server. */
@@ -85,7 +87,7 @@ const ECHO_TAIL_MS = 700;
 /** For this long after, text that is mostly the coach's own words is dropped. */
 const ECHO_LATE_MS = 5000;
 
-export function useVoice({ onPhrase, onBargeIn, onSound, headphones = false, natural = false }: VoiceOptions) {
+export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = false, natural = false }: VoiceOptions) {
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [interim, setInterim] = useState("");
@@ -96,8 +98,8 @@ export function useVoice({ onPhrase, onBargeIn, onSound, headphones = false, nat
   const queueRef = useRef(0);
   const bufferRef = useRef("");
   const voiceRef = useRef<SpeechSynthesisVoice | null>(null);
-  const cbRef = useRef({ onPhrase, onBargeIn, onSound, headphones, natural });
-  cbRef.current = { onPhrase, onBargeIn, onSound, headphones, natural };
+  const cbRef = useRef({ onPhrase, onBargeIn, onSound, expects, headphones, natural });
+  cbRef.current = { onPhrase, onBargeIn, onSound, expects, headphones, natural };
   const [neural] = useState(() => new NeuralVoice(getAudioContext));
   /** Counts hushes, so a cancelled sentence ending late can't end a newer one. */
   const roundRef = useRef(0);
@@ -256,7 +258,7 @@ export function useVoice({ onPhrase, onBargeIn, onSound, headphones = false, nat
         return;
       }
       // Shortly after the coach stops, its words can still arrive late.
-      if (!headphones && now - quietAtRef.current < ECHO_LATE_MS && isEcho(text, spokenRef.current)) return;
+      if (!headphones && now - quietAtRef.current < ECHO_LATE_MS && isEcho(text, spokenRef.current) && !cbRef.current.expects?.(text)) return;
       cbRef.current.onPhrase(text);
     };
     rec.onerror = (e) => {

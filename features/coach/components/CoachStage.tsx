@@ -16,17 +16,22 @@ import { extractTrackTab } from "@/features/player/data/trackSynth";
 import { pickBassTrackIndex } from "@/features/practice/data/buildChart";
 import { cn } from "@/lib/cn";
 import { stringName } from "../data/exercise";
-import { DEFAULT_SETUP, loadSetup, saveSetup, type CoachSetup } from "../data/coachStore";
+import { DEFAULT_SETUP, loadSetup, loadWeakSpots, saveSetup, type CoachSetup } from "../data/coachStore";
 import { pickVoiceMic, voiceMics } from "../data/liveRules";
 import { LEVEL_NAME, LEVELS, PERSONALITIES, PERSONALITY_NAME, type Personality } from "../data/protocol";
 import { useCoachSession, type CoachPhase, type Showing } from "../data/useCoachSession";
+import { setGoal, setNote, setParts } from "../data/songPlan";
+import { todayHere } from "../data/songPlanStore";
 import { speechSupported, voiceSupported } from "../data/useVoice";
+import { spotsFor } from "../data/weakSpots";
 import { CameraView } from "./CameraView";
 import { DebugPanel } from "./DebugPanel";
 import { InputMonitor } from "./InputMonitor";
 import { ringTails } from "../data/analyzeTake";
 import { MiniTab } from "./MiniTab";
 import { ReferenceNotes } from "./ReferenceNotes";
+import { AfterLesson, SongOverview } from "./SongProgress";
+import { GoalForm, PartsEditor } from "./SongSetup";
 
 const PHASE_WORDS: Record<CoachPhase, string> = {
   off: "Not started",
@@ -121,6 +126,19 @@ export function CoachStage() {
   }, [song?.id]);
 
   const [typed, setTyped] = useState("");
+  // What it already knows about this song, before the lesson too.
+  const [remembered, setRemembered] = useState<string[]>([]);
+  const openId = coach.mode === "tab" ? (coach.song?.id ?? null) : null;
+  useEffect(() => {
+    if (!openId || running) return;
+    let gone = false;
+    void loadWeakSpots().then((all) => !gone && setRemembered(spotsFor(all, openId, 5).map((w) => w.issue)));
+    return () => {
+      gone = true;
+    };
+  }, [openId, running]);
+  const [editing, setEditing] = useState<"parts" | "goal" | null>(null);
+  useEffect(() => setEditing(null), [openId]);
 
   const ex = coach.exercise;
   // Only over the notes they were measured on, and not once the next take has begun.
@@ -151,6 +169,11 @@ export function CoachStage() {
     />
   );
 
+  const pickAnother = () => {
+    setSongId("");
+    coach.setSong(null);
+  };
+
   // --- the lesson: what you'd see on a video call, and the one thing to play -------
   if (running) {
     return (
@@ -173,6 +196,23 @@ export function CoachStage() {
         {coach.voice.error && <p className="text-sm text-accent">{coach.voice.error}</p>}
         {coach.handError && <p className="text-sm text-accent">{coach.handError}</p>}
         {coach.liveNote && <p className="text-sm text-ink-muted">{coach.liveNote}</p>}
+
+        {coach.opening && (
+          <div className="flex flex-col items-center gap-5">
+            <div className="flex flex-wrap justify-center gap-2.5">
+              <Button onClick={() => coach.answerOpening("focus")}>{coach.opening.focus.name.replace(/^./, (c) => c.toUpperCase())}</Button>
+              {coach.opening.spot && (
+                <Button variant="secondary" onClick={() => coach.answerOpening("spot")}>
+                  {coach.opening.spot.label}
+                </Button>
+              )}
+              <Button variant="secondary" onClick={() => coach.answerOpening("pick")}>
+                You pick
+              </Button>
+            </div>
+            <p className="text-center text-[15px] text-ink-muted">Or just say it: “just the intro”, “something easier”.</p>
+          </div>
+        )}
 
         {ex && first && (
           <div className="flex min-w-0 flex-col gap-3">
@@ -280,70 +320,148 @@ export function CoachStage() {
     );
   }
 
+  // --- a song: its parts and goal once, then how far along it is ------------------------
+  const h = coach.mode === "tab" ? coach.plan : null;
+  const today = todayHere();
+  const title = coach.song?.title ?? "";
+  const note = (from: number, text: string) => h?.update((p) => setNote(p, from, text));
+  if (h && coach.lessonEnd) {
+    return (
+      <AfterLesson
+        end={coach.lessonEnd}
+        view={h.view}
+        today={today}
+        recap={coach.caption}
+        onNote={note}
+        onDone={coach.closeLessonEnd}
+        onAgain={() => void coach.start({ straight: true })}
+      />
+    );
+  }
+  if (h && (!h.view.plan.parts || editing === "parts")) {
+    const had = h.view.plan.parts;
+    return (
+      <PartsEditor
+        key={openId}
+        title={title}
+        song={h.song}
+        parts={had}
+        onSave={(parts) => {
+          h.update((p) => setParts(h.song, p, parts));
+          setEditing(had ? "goal" : null);
+        }}
+        onCancel={had ? () => setEditing("goal") : pickAnother}
+      />
+    );
+  }
+  if (h && ((!h.view.plan.goal && !h.view.plan.noGoal) || editing === "goal")) {
+    const first = !h.view.plan.goal && !h.view.plan.noGoal;
+    return (
+      <GoalForm
+        // A new form when the parts change under it.
+        key={`${openId}|${h.view.parts.map((p) => p.from).join()}`}
+        title={title}
+        view={h.view}
+        today={today}
+        onSave={(g) => {
+          h.update((p) => setGoal(h.song, p, g, today));
+          setEditing(null);
+        }}
+        onSkip={() => {
+          h.update((p) => ({ ...p, goal: null, noGoal: true }));
+          setEditing(null);
+        }}
+        onParts={() => setEditing("parts")}
+        onCancel={first ? undefined : () => setEditing(null)}
+      />
+    );
+  }
+
+  const levelChoice = (
+    <section className="flex flex-col gap-3">
+      <h2 className="text-[17px] font-semibold">Have you played bass before?</h2>
+      <Choice options={LEVELS.map((l) => ({ value: l, label: LEVEL_NAME[l] }))} value={setup.level} onChange={(level) => setSetup({ level })} label="How much you have played" />
+    </section>
+  );
+  const bassInput = <DrillInputCard d={d} disabled={false} />;
+  const cameraSwitch = (
+    <SwitchRow
+      label="Let the coach see me"
+      detail="Point the camera at both hands. The video stays on this Mac; only a few still pictures are sent when the coach looks."
+      checked={setup.cameraOn}
+      onChange={() => setSetup({ cameraOn: !setup.cameraOn })}
+    />
+  );
+  // With a song open, what's already set up moves into Options.
+  const bassReady = d.status === "live";
+  const noSong = coach.mode === "tab" && !h;
+  const startRow = (
+    <div className="flex flex-wrap items-center gap-3">
+      <Button
+        disabled={!bassReady || noSong}
+        onClick={() => {
+          setSetup({ done: true });
+          void coach.start();
+        }}
+      >
+        <Play className="h-4 w-4" /> Start lesson
+      </Button>
+      {(!bassReady || noSong) && <p className="text-sm text-ink-muted">{!bassReady ? "Connect your bass above first." : "Pick a song first."}</p>}
+    </div>
+  );
+
   // --- before the lesson: only what's needed to start ----------------------------------
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-7">
-      <PageHeader title="Coach" subtitle="Hold your bass and talk. It shows you, listens, and tells you the one thing to fix." />
+      {h ? (
+        <SongOverview title={title} view={h.view} today={today} weakSpots={remembered} onChange={() => setEditing("goal")} onNote={note} onBack={pickAnother}>
+          {!setup.level && levelChoice}
+          {!bassReady && bassInput}
+          {startRow}
+        </SongOverview>
+      ) : (
+        <>
+          <PageHeader title="Coach" subtitle="Hold your bass and talk. It shows you, listens, and tells you the one thing to fix." />
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-[17px] font-semibold">Have you played bass before?</h2>
-        <Choice options={LEVELS.map((l) => ({ value: l, label: LEVEL_NAME[l] }))} value={setup.level} onChange={(level) => setSetup({ level })} label="How much you have played" />
-      </section>
+          {levelChoice}
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-[17px] font-semibold">What do you want to work on?</h2>
-        <Choice
-          options={[
-            { value: "coach", label: "Let the coach pick" },
-            { value: "tab", label: "A song" },
-          ]}
-          value={coach.mode}
-          onChange={coach.setMode}
-          label="What to work on"
-        />
-        {coach.mode === "tab" && (
-          <div className="flex items-center gap-3">
-            <Select<string>
-              aria-label="Song"
-              value={songId}
-              onChange={setSongId}
-              options={[{ value: "", label: songs.length ? "Pick a song" : "No songs yet" }, ...songs.map((s) => ({ value: s.id, label: s.title }))]}
+          <section className="flex flex-col gap-3">
+            <h2 className="text-[17px] font-semibold">What do you want to work on?</h2>
+            <Choice
+              options={[
+                { value: "coach", label: "Let the coach pick" },
+                { value: "tab", label: "A song" },
+              ]}
+              value={coach.mode}
+              onChange={coach.setMode}
+              label="What to work on"
             />
-            {loadingSong && <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading the tab" />}
-          </div>
-        )}
-        {songError && <p className="text-sm text-accent">{songError}</p>}
-      </section>
+            {coach.mode === "tab" && (
+              <div className="flex items-center gap-3">
+                <Select<string>
+                  aria-label="Song"
+                  value={songId}
+                  onChange={setSongId}
+                  options={[{ value: "", label: songs.length ? "Pick a song" : "No songs yet" }, ...songs.map((s) => ({ value: s.id, label: s.title }))]}
+                />
+                {(loadingSong || (coach.song && !coach.plan)) && <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading the tab" />}
+              </div>
+            )}
+            {songError && <p className="text-sm text-accent">{songError}</p>}
+          </section>
 
-      <DrillInputCard d={d} disabled={false} />
-
-      <SwitchRow
-        label="Let the coach see me"
-        detail="Point the camera at both hands. The video stays on this Mac; only a few still pictures are sent when the coach looks."
-        checked={setup.cameraOn}
-        onChange={() => setSetup({ cameraOn: !setup.cameraOn })}
-      />
+          {bassInput}
+          {cameraSwitch}
+        </>
+      )}
       {camera.error && <p className="text-sm text-accent">{camera.error.replace("Record video", "Let the coach see me")}</p>}
 
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          disabled={d.status !== "live" || (coach.mode === "tab" && !coach.song)}
-          onClick={() => {
-            setSetup({ done: true });
-            void coach.start();
-          }}
-        >
-          <Play className="h-4 w-4" /> Start lesson
-        </Button>
-        {(d.status !== "live" || (coach.mode === "tab" && !coach.song)) && (
-          <p className="text-sm text-ink-muted">{d.status !== "live" ? "Connect your bass above first." : "Pick a song first."}</p>
-        )}
-      </div>
-      {coach.caption && <p className="text-[17px]">{coach.caption}</p>}
+      {!h && startRow}
+      {!h && coach.caption && <p className="text-[17px]">{coach.caption}</p>}
       {!support.voice && <p className="text-sm text-accent">This browser has no speech recognition. Use Chrome to talk to the coach; you can still type.</p>}
       {!support.speech && <p className="text-sm text-accent">This browser can't speak replies; they'll show as text.</p>}
 
-      {coach.weakSpots.length > 0 && (
+      {!h && coach.weakSpots.length > 0 && (
         <section>
           <h2 className="text-[17px] font-semibold">What the coach remembers</h2>
           <ul className="mt-1 list-disc pl-5 text-sm text-ink-muted">
@@ -357,6 +475,9 @@ export function CoachStage() {
       <details open={optionsOpen} onToggle={(e) => setOptionsOpen((e.target as HTMLDetailsElement).open)} className="border-t border-rule pt-4">
         <summary className="cursor-pointer text-[15px] font-semibold text-ink-muted">Options</summary>
         <div className="mt-4 flex flex-col gap-6">
+          {h && bassReady && bassInput}
+          {h && cameraSwitch}
+          {h && setup.level && levelChoice}
           <div className="flex flex-wrap items-center gap-3">
             <span className="mr-auto text-sm">The coach's manner</span>
             <Select<Personality>

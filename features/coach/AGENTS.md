@@ -33,6 +33,7 @@ useCoachSession -> /api/coach/live (Claude, streamed) -> mouth() -> click -> nex
 - Speak at `text_end`, never at `done`. Never put a cache mark on this turn's data.
 - Everything spoken goes through `mouth()`, and the count-in waits for its `flush()`.
 - Every tool carries its words in `say`, first in its schema. Without it newer models go silent.
+- Progress on a song is counted in `songPlan.ts` from measured takes. Claude reports it, never decides it.
 - One thing at a time, and a simple screen: extras go under Options or More.
 - Anything played for them (example, replay) ends in a count-in.
 - Bass audio and video stay on the machine. Only numbers and up to 4 stills are sent.

@@ -254,3 +254,22 @@ create policy "Users add their coach usage"
   on public.coach_usage for insert
   to authenticated
   with check (user_id = (select auth.uid()));
+
+-- The coach's plan for one song: its parts, goal, how well each bar is known, and
+-- notes (features/coach/data/songPlan.ts). One row per song, replaced whole.
+create table if not exists public.coach_song_plans (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  song_id text not null,
+  plan jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, song_id)
+);
+
+alter table public.coach_song_plans enable row level security;
+
+drop policy if exists "Users manage their coach song plans" on public.coach_song_plans;
+create policy "Users manage their coach song plans"
+  on public.coach_song_plans for all
+  to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));

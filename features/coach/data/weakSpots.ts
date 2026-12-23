@@ -4,7 +4,7 @@
  * with what was stored. Pure.
  */
 
-import type { ReviewReply, WeakSpot } from "./protocol";
+import type { ReviewReply, Skill, WeakSpot } from "./protocol";
 
 export const MAX_WEAK_SPOTS = 30;
 
@@ -46,4 +46,22 @@ export function mergeReview(old: readonly WeakSpot[], reply: ReviewReply, tabId:
   return [...byKey.values()]
     .sort((a, b) => Number(a.resolved) - Number(b.resolved) || b.lastSeenAt - a.lastSeenAt)
     .slice(0, MAX_WEAK_SPOTS);
+}
+
+const LABEL: Record<Skill, string> = {
+  timing: "My timing",
+  notes: "My notes",
+  fingering: "My fingering",
+  posture: "My hand position",
+  "hammer-on": "Hammer-ons",
+  "pull-off": "Pull-offs",
+  slide: "Slides",
+  slap: "My slap",
+  sound: "My sound",
+  reading: "Reading",
+};
+
+/** A weak spot as a button: "My muting". */
+export function spotLabel(w: WeakSpot): string {
+  return w.skill === "sound" && /ring|mut/i.test(w.issue) ? "My muting" : LABEL[w.skill];
 }

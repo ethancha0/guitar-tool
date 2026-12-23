@@ -82,6 +82,8 @@ take, then the next tempo. It used to be called quiet mode.
 | `protocol.ts` | Request/response types and their guards (shared by client and routes) |
 | `intents.ts` | Wake phrase, fixed commands, echo filter, sentence splitting for TTS |
 | `tabSection.ts` | Turns a tab section into an exercise; the per-bar overview Claude sees |
+| `songPlan.ts` | A song's parts, goal, progress per bar, today's bars, the drafted plan. All the rules, pure |
+| `songPlanStore.ts` | Keeps it: this device always, `coach_song_plans` when signed in |
 | `weakSpots.ts`, `coachStore.ts` | Setup and weak spots (localStorage + Supabase), saving sessions |
 | `handTracker.ts` | MediaPipe Hand Landmarker at ~15 fps, frame capture |
 | `noteModel.ts` | Trained model: was that note slapped, popped, muted...? Asked only for slap and pop notes. Needs the git-ignored `public/local-models/bass-technique.json`; without it, a weak brightness rule. Training: `scripts/bass-model/` |
@@ -99,11 +101,11 @@ take, then the next tempo. It used to be called quiet mode.
 | `lib/coach/access.ts`, `pricing.ts` | Who may use it, the cap, the usage rows, the prices |
 | `scripts/bass-bench/` | Scores the note detector and sound flags on sampled basses |
 | `scripts/coach-replies/` | `run.mjs`: real Claude replies to 10 made-up situations, checked against the rules (about 5 to 20 cents). `robot.js`: a pretend beginner for the browser |
-| `features/coach/components/` | `CoachStage`, `InputMonitor` (live level, last note heard, notes in the last 5 s), `MiniTab`, `CameraView`, `ReferenceNotes`, `DebugPanel` |
+| `features/coach/components/` | `CoachStage`, `SongSetup` (parts, goal), `SongProgress` (the bar map, before and after a lesson), `InputMonitor` (live level, last note heard, notes in the last 5 s), `MiniTab`, `CameraView`, `ReferenceNotes`, `DebugPanel` |
 
 Small changes outside the folder: `makeClickTrack` in `drills.ts`,
-`technique` on `SynthNote` in `trackSynth.ts`, the Coach link in `TopBar.tsx`,
-three tables at the end of `supabase/schema.sql`.
+`technique` on `SynthNote` and `sections` on `TrackTab` in `trackSynth.ts`, the Coach link in `TopBar.tsx`,
+five tables at the end of `supabase/schema.sql`.
 
 ## Rules the code depends on
 
@@ -264,7 +266,7 @@ repeats, a short one split a low B in two), so it follows the note's period;
 
 ## Setup
 
-Run the coach part of `supabase/schema.sql` (the four `coach_*` tables and
+Run the coach part of `supabase/schema.sql` (the five `coach_*` tables and
 their policies). Without it, signed-in saves fail with a console warning, weak
 spots stay in localStorage, and live mode refuses to start.
 
@@ -273,12 +275,41 @@ Live mode and the natural voice also need these on the server (never
 allowed, comma separated, empty meaning nobody; and optionally
 `COACH_MONTHLY_CAP_USD` (default 30, all of the coach's costs together).
 
+## Learning a song (`songPlan.ts`)
+
+Built 23 Dec 2026 to the owner's approved design.
+
+1. **Parts**, once per song. Names in the tab file are used as they are. Without any,
+   repeats are found by comparing notes and the names are guessed; the player checks
+   them. Parts with the same notes share their progress, so they're learned once.
+2. **Goal:** which parts, how fast, by when. `draftSteps` spreads the new parts over the
+   first three quarters or so and keeps the last step for playing it all. It's always
+   drafted from today, so falling behind changes it. Saying a goal out loud works too
+   (`set_goal`). "Just practice" skips it.
+3. **Progress is measured per bar** (`barResults`), never judged by a model. *Learning*:
+   tried. *Solid*, which counts as learned: three clean takes in a row at the goal's
+   speed. *Mastered*: clean again on a later day. Two poor takes in a row drop it a step.
+   Clean means every note right, none off, half of them tight, at most one extra. Sound
+   problems don't count against a bar, and bars that can't be judged are left out.
+4. **Each lesson** starts with one question ("Chorus 1 next, or something else?"). It is
+   written locally, costs nothing, and is the only time the coach asks before deciding.
+   A yes or the part's name starts at once; anything else goes to Claude.
+5. **After a take** Claude gets `goalProgress` ("2 of 3 clean takes in a row at goal
+   speed"). `plan` is in the stable context and only changes when the goal does.
+6. **After the lesson** the review adds notes per part. Notes on parts that weren't
+   played are dropped. The player can edit or delete any.
+
+Limits: a click-along is at most 16 bars, so the last step, the whole song without
+stopping, is checked in pieces. "Behind", "too soon" and "a lot of bars a day" are
+first guesses. If two devices change the same song offline, the newer copy wins whole.
+
 ## The screen
 
 One rule from the owner: simple, and one thing at a time.
 
 - **Before:** how much you've played (`LEVELS`), what to work on, your input, camera,
-  Start. Everything else is under Options.
+  Start. Everything else is under Options. With a song open: the goal, the bar map,
+  today's bars and Start; level, input and camera move to Options once they're set.
 - **During:** your video, what the coach just said, the one thing to play and where to
   start ("the A string (second thickest), fret 3"). Typing, the conversation,
   measurements, cost and live mode are under More.
@@ -300,6 +331,7 @@ One rule from the owner: simple, and one thing at a time.
 - Stills from *during* the take, every 1.2 s, cropped to the hands (`handCrop`, up to
   8 kept and spread out). A hand question sends some of these plus one from now,
   labelled. On the first camera take and every 4th after, two are sent unasked.
+- `plan` and `goalProgress`, with a song open: see "Learning a song".
 
 ## When it gets messy (`turns.ts`)
 
@@ -337,6 +369,12 @@ One rule from the owner: simple, and one thing at a time.
   standby may keep it from speaking after a take (audit item 5). The server logs
   OpenAI's reason if a session is refused. The four tables exist in the project;
   saving to them hasn't been checked.
+- **Song goals, 23 Dec 2026:** a whole lesson in headless Chrome with a pretend player and
+  a stand-in for Claude: parts, goal, a spoken answer, four takes, bars learned, notes,
+  reload. Not tried with real Claude (the prompt changed: run `scripts/coach-replies`),
+  a real bass, or the account table. That test found the bass input could be opened
+  twice at once, with both copies feeding one detector and inventing notes; fixed in
+  `bassInput.ts`.
 - The hand thresholds (`HAND`, `TECH`) are still first guesses from synthetic data.
 
 ## Muting

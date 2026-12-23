@@ -72,6 +72,17 @@ export function parseIntent(raw: string): Intent | null {
   return { type: "ask", text, hand: isHandQuestion(text) };
 }
 
+/** Yes to what the coach just offered: "yeah", "sounds good", "let's do that". */
+export function isYes(raw: string): boolean {
+  const t = norm(stripWake(raw)).replace(/ (please|thanks|coach|then)$/, "");
+  return /^((yes|yeah|yep|yup|sure|ok|okay|alright|right|cool|perfect|great)( |$))*(sounds good|good|that one|that|do that|do it|let's (go|do it|do that|do that one)|go|go ahead|go for it|next|ready|i'm ready|start)?$/.test(t) && t !== "";
+}
+
+/** "just the chorus 1 please" -> "chorus 1", to match against part names. */
+export function namedThing(raw: string): string {
+  return norm(stripWake(raw)).replace(FILLER_BEFORE, "").replace(FILLER_AFTER, "").replace(/^((just|do|play|work on|start with|the) )+/, "").trim();
+}
+
 /**
  * Speech while the bass is sounding is ignored unless it starts with the wake
  * phrase, so the amp in the room can't trigger the coach.

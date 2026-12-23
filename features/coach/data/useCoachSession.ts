@@ -28,7 +28,7 @@ import { analyzeTake, habitReason, type HandSample, type RawNote, type TakeResul
 import { loadUsage, reviewSession, streamCoach, type CoachUsage } from "./coachApi";
 import { loadLastLesson, loadWeakSpots, saveLastLesson, saveSession, saveWeakSpots, type CoachSetup, type StoredTake } from "./coachStore";
 import { expandExercise, totalBars, withBpm, type Exercise, type ExpectedNote } from "./exercise";
-import { capSentences, hasWake, parseIntent, speechCounts } from "./intents";
+import { capSentences, hasWake, isYes, namedThing, parseIntent, speechCounts } from "./intents";
 import type { HeardPhrase } from "./liveRules";
 import { LiveVoice, LiveVoiceError, type LiveClosed } from "./liveVoice";
 import { cutReplay, exampleNotes, exerciseKey, noteToReplay, renderNotes, replayIntro, type Demo, type TakeAudio } from "./demo";
@@ -37,12 +37,17 @@ import { matchTake, MATCH_WINDOW_MS, type NoteMatch } from "./match";
 import { loadNoteModel, type NoteModel } from "./noteModel";
 import { neckFrame, pickFrettingHand, readHand, type Hand, type HandReading } from "./posture";
 import type { LastLesson, LiveEvent, LiveRequest, Turn, WeakSpot } from "./protocol";
+import {
+  barResults, barStatus, cleanInRow, CLEAN_RUN, focusLine, lessonResult, openingLine, partsNamed, planContext, rangeName, recordTake, setGoal, setNote, todays,
+  type Focus, type LessonResult, type PartNote, type SongView,
+} from "./songPlan";
+import { todayHere, useSongPlan } from "./songPlanStore";
 import { SampleRing, TakeSegmenter } from "./takeBuffer";
-import { localVerdict, progressOf, takeBundle, takeLine, type TakeBundle } from "./takeSummary";
+import { localVerdict, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
 import { addTurns, cutOff, median, PlayGate, TurnTimer, type OpenTurn, type TurnTiming } from "./turns";
-import { mergeReview, spotsFor } from "./weakSpots";
+import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 import { captureFrame, trackHands } from "./handTracker";
 
 export type CoachPhase = "off" | "listening" | "countin" | "playing" | "thinking" | "speaking" | "showing";
@@ -65,6 +70,19 @@ export interface TabSong {
   tab: TrackTab;
 }
 
+/** The one question a song lesson opens with, and what the buttons offer. */
+export interface Opening {
+  focus: Focus;
+  /** Their top weak spot, as a button. */
+  spot: { label: string; issue: string } | null;
+}
+
+/** What the screen shows once a song lesson is over. */
+export interface LessonEnd {
+  result: LessonResult;
+  notes: PartNote[];
+}
+
 export interface CoachSessionDeps {
   input: BassInput;
   inputLive: boolean;
@@ -83,8 +101,6 @@ const READY_PAUSE_MS = 1500;
 const EARLY_STOP_SEC = 3;
 /** Replies are cut to this many sentences, whatever the model writes. */
 const MAX_SENTENCES = 2;
-/** Live mode picks the next tempo itself; after this many clean takes Claude picks what's next. */
-const CLEAN_RUN = 3;
 /** The coach glances at their hands on the first take with a camera, then every this many. */
 const GLANCE_EVERY = 4;
 /** Stills are kept this often while they play. */
@@ -118,6 +134,23 @@ export function useCoachSession(deps: CoachSessionDeps) {
   const [exercise, setExerciseState] = useState<Exercise | null>(null);
   const exerciseRef = useRef<Exercise | null>(null);
   const barOffsetRef = useRef(0);
+  const writtenBpmRef = useRef(0);
+  /** The open song's goal and progress. */
+  const plan = useSongPlan(song);
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  /** What Claude is told about it: only remade when the goal changes, for caching. */
+  const planCtxRef = useRef<ReturnType<typeof planContext> | null>(null);
+  const goalProgressRef = useRef<string | null>(null);
+  const viewAtStartRef = useRef<SongView | null>(null);
+  const playedBarsRef = useRef(new Set<number>());
+  const [opening, setOpeningState] = useState<Opening | null>(null);
+  const openingRef = useRef<Opening | null>(null);
+  const setOpening = (o: Opening | null) => {
+    openingRef.current = o;
+    setOpeningState(o);
+  };
+  const [lessonEnd, setLessonEnd] = useState<LessonEnd | null>(null);
   const [expected, setExpected] = useState<ExpectedNote[]>([]);
   const expectedRef = useRef<ExpectedNote[]>([]);
   const [live, setLive] = useState<NoteMatch[]>([]);
@@ -231,6 +264,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
       }
     },
     onSound: () => mark("firstSound"),
+    // "Chorus 1" answers "Chorus 1 next?", but is also what the coach just said.
+    expects: (t) => openingRef.current !== null && t.trim().split(/\s+/).length <= 3,
   });
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
@@ -285,6 +320,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (!built) return false;
       sectionRef.current = clamped;
       setSectionState(clamped);
+      writtenBpmRef.current = built.writtenBpm;
       applyExercise(built.exercise, built.barOffset, afterTalking);
       return true;
     },
@@ -488,6 +524,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
   const ask = useCallback(
     async (kind: LiveRequest["kind"], words: string | null, opts: { take?: TakeBundle | null; frames?: string[]; hand?: boolean; labels?: string[]; userLine?: string; heard?: HeardPhrase } = {}) => {
       abortRef.current?.abort();
+      setOpening(null);
       stopShow();
       showNext();
       const abort = new AbortController();
@@ -527,6 +564,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
         frameLabels: opts.labels,
         level: setupRef.current.level,
         last: lastLessonRef.current,
+        plan: modeRef.current === "tab" ? planCtxRef.current : null,
+        goalProgress: opts.take ? goalProgressRef.current : null,
       };
       let text = "";
       let raw = "";
@@ -569,6 +608,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
             example = true;
           } else if (e.type === "replay") {
             replay = { noteId: e.noteId };
+          } else if (e.type === "goal") {
+            saveGoal(e);
           } else if (e.type === "done") {
             claudeUsdRef.current += e.costUsd;
           } else if (e.type === "error") {
@@ -622,6 +663,78 @@ export function useCoachSession(deps: CoachSessionDeps) {
     [applyExercise, applySection, armAfterSpeech, refreshUsage, showNext, stopShow],
   );
   const lastTakeMeasurementsRef = useRef<TakeResult["measurements"] | null>(null);
+
+  // --- the song's plan ---------------------------------------------------------------
+  const saveGoal = (g: Extract<LiveEvent, { type: "goal" }>) => {
+    const h = planRef.current;
+    if (!h || modeRef.current !== "tab") return;
+    const v = h.now();
+    const parts = g.parts.length ? partsNamed(v, g.parts) : v.parts.map((p) => p.from);
+    const today = todayHere();
+    if (!parts || g.by <= today) return say("app", parts ? "That date has passed, so the goal wasn't changed." : "Those parts aren't in this song, so the goal wasn't changed.");
+    h.update((p) => setGoal(h.song, p, { parts, speed: g.speedPercent, by: g.by }, today));
+    planCtxRef.current = planContext(h.now(), today);
+    say("app", `Goal saved: ${planCtxRef.current.goal}.`);
+  };
+
+  /** Adds a take to the song's progress. True when it finished learning these bars. */
+  const track = (result: TakeResult): boolean => {
+    const h = planRef.current;
+    const m = result.measurements;
+    goalProgressRef.current = null;
+    if (!h || !m.section || !m.match || !m.exercise || !writtenBpmRef.current) return false;
+    const { fromBar, toBar } = m.section;
+    const bars = barResults(m.match, { bpm: m.exercise.bpm, beatsPerBar: m.exercise.beatsPerBar, barOffset: fromBar - 1, complete: m.complete, unsure: unsureNotes(m) });
+    if (!bars.length) return false;
+    bars.forEach((b) => playedBarsRef.current.add(b.bar));
+    const speed = Math.round(((m.ownTempoBpm ?? m.exercise.bpm) / writtenBpmRef.current) * 1000) / 10;
+    const done = (v: SongView) => {
+      for (let b = fromBar; b <= toBar; b++) if (["new", "learning"].includes(barStatus(v, b))) return false;
+      return true;
+    };
+    const before = done(h.now());
+    const today = todayHere();
+    h.update((p) => recordTake({ ...h.now(), plan: p }, bars, speed, today));
+    const v = h.now();
+    const learned = !before && done(v);
+    const what = `Bars ${fromBar}-${toBar} (${rangeName(v, fromBar, toBar)})`;
+    const next = todays(v, today).focus;
+    const missed = bars.filter((b) => !b.clean).map((b) => b.bar);
+    goalProgressRef.current = learned
+      ? `${what}: ${CLEAN_RUN} of ${CLEAN_RUN}, learned now. Next up: bars ${next.from}-${next.to} (${next.name}) at ${next.speed}%.`
+      : `${what}: ${done(v) ? "already learned" : `${cleanInRow(v, fromBar, toBar)} of ${CLEAN_RUN} clean takes in a row at goal speed`}. Goal speed ${v.speed}% = ${goalBpm()} bpm; this take ${Math.round(speed)}%${missed.length ? `, not clean in bar ${missed.join(", ")}` : ""}.`;
+    return learned;
+  };
+  const goalBpm = () => Math.round((writtenBpmRef.current * (planRef.current?.now().speed ?? 100)) / 100);
+  /** The local loop speeds up after a clean take, but not past the goal. */
+  const capped = (bpm: number) => {
+    const now = exerciseRef.current?.bpm ?? bpm;
+    return sectionRef.current && planRef.current && bpm > now && now <= goalBpm() ? Math.min(bpm, goalBpm()) : bpm;
+  };
+
+  /** Straight into today's bars, with no wait for Claude. */
+  const startFocus = async (f: Focus) => {
+    setOpening(null);
+    if (!applySection({ fromBar: f.from, toBar: f.to, speedPercent: f.speed })) {
+      return ask("question", "[app] Pick a short section to start on and call set_section. One short sentence.", { userLine: "(start)" });
+    }
+    const line = focusLine(f, planRef.current?.now().speed ?? 100);
+    say("coach", line);
+    setCaption(line);
+    historyRef.current = addTurns(historyRef.current, { role: "user", text: `(chose ${f.name})` }, { role: "assistant", text: `${line} [set: bars ${f.from}-${f.to} at ${f.speed}%]` });
+    setPhase("speaking");
+    mouth().feed(`${line} `);
+    await armAfterSpeech();
+  };
+
+  const answerOpening = (choice: "focus" | "spot" | "pick") => {
+    const o = openingRef.current;
+    if (!o) return;
+    mouth().hush();
+    if (choice === "focus") void startFocus(o.focus);
+    else if (choice === "spot" && o.spot) void ask("question", `Let's work on this: ${o.spot.issue}`, { userLine: o.spot.label });
+    else void ask("question", "[app] They left it to you. Set plan.next, or something for their top weak spot, and say what it is. One short sentence.", { userLine: "You pick." });
+  };
 
   // --- finishing a take ------------------------------------------------------------
   finishTakeRef.current = ({ words = null, complete, heard }) => {
@@ -719,26 +832,31 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (late) void armAfterSpeech(late.next);
       return;
     }
+    const learnedNow = track(result);
     cleanRunRef.current = attempt && localVerdict(m).fix === "clean" ? cleanRunRef.current + 1 : 0;
 
     if (verdictOnlyRef.current && !words) {
       const v = localVerdict(m);
       chime(ctx, v.word === "Clean");
-      say("coach", v.word);
-      setCaption(v.word);
+      // These bars are learned, so this mode moves to the next ones by itself.
+      const onto = learnedNow ? todays(planRef.current!.now(), todayHere()).focus : null;
+      const line = onto ? `${v.word}. Now ${onto.name}.` : v.word;
+      say("coach", line);
+      setCaption(line);
       setPhase("speaking");
-      void mouth().speak(v.word).then(() => {
+      void mouth().speak(line).then(() => {
         if (phaseRef.current === "off") return;
         // This mode keeps the loop going on its own: faster when clean, slower when not.
-        if (exerciseMode && exerciseRef.current && v.nextBpm) {
-          void armAfterSpeech(setTempo(v.nextBpm));
+        if (exerciseMode && onto) void armAfterSpeech(() => void applySection({ fromBar: onto.from, toBar: onto.to, speedPercent: onto.speed }));
+        else if (exerciseMode && exerciseRef.current && v.nextBpm) {
+          void armAfterSpeech(setTempo(capped(v.nextBpm)));
         } else setPhase("listening");
       });
       return;
     }
     // Live: the verdict is already known here, so it's said at once instead of
     // waiting for Claude. Claude picks what comes after a run of clean takes.
-    if (liveRef.current && !words && cleanRunRef.current < CLEAN_RUN) {
+    if (liveRef.current && !words && !learnedNow && cleanRunRef.current < CLEAN_RUN) {
       const v = localVerdict(m);
       say("app", line);
       liveRef.current.note(`Measured, the last take: ${line}`);
@@ -747,7 +865,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       setCaption(v.say);
       setPhase("speaking");
       mouth().feed(v.say);
-      if (exerciseMode && exerciseRef.current && v.nextBpm) void armAfterSpeech(setTempo(v.nextBpm));
+      if (exerciseMode && exerciseRef.current && v.nextBpm) void armAfterSpeech(setTempo(capped(v.nextBpm)));
       else {
         void mouth()
           .flush()
@@ -785,6 +903,16 @@ export function useCoachSession(deps: CoachSessionDeps) {
   const handlePhrase = (raw: string, heard?: HeardPhrase) => {
     if (phaseRef.current === "off") return;
     const settle = () => heard?.delegation && liveRef.current?.settle(heard.delegation);
+    const o = openingRef.current;
+    if (o && !segRef.current.playing && planRef.current) {
+      const named = partsNamed(planRef.current.now(), [namedThing(raw)]);
+      const part = planRef.current.now().parts.findLast((p) => p.from <= o.focus.from);
+      if (isYes(raw) || (part && named?.includes(part.from))) {
+        say("you", raw);
+        settle();
+        return answerOpening("focus");
+      }
+    }
     const intent = parseIntent(raw);
     const command = intent !== null && intent.type !== "ask";
     if (heard) {
@@ -909,6 +1037,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const ex = exerciseRef.current;
     return [
       sg ? `They are practising the song "${sg.title}".` : "They are practising bass exercises.",
+      ...(sg && planCtxRef.current?.goal ? [`Their goal: ${planCtxRef.current.goal}.`] : []),
       ex ? `Current exercise: ${ex.label} at ${ex.bpm} bpm.` : "No exercise is set yet.",
       ...takeLinesRef.current.slice(-5).map((l) => `Earlier take: ${l}`),
       ...spotsFor(allSpotsRef.current, sg?.id ?? null, 5).map((w) => `Known weak spot: ${w.issue}`),
@@ -1130,8 +1259,17 @@ export function useCoachSession(deps: CoachSessionDeps) {
   }, [phase]);
 
   // --- session ------------------------------------------------------------------------------
-  const start = useCallback(async () => {
+  /** `straight`: they asked to keep playing, so the opening question is skipped. */
+  const start = useCallback(async ({ straight = false } = {}) => {
     unlockAudio();
+    setLessonEnd(null);
+    setOpening(null);
+    setCaption("");
+    goalProgressRef.current = null;
+    playedBarsRef.current = new Set();
+    const h = modeRef.current === "tab" ? planRef.current : null;
+    viewAtStartRef.current = h?.now() ?? null;
+    planCtxRef.current = h ? planContext(h.now(), todayHere()) : null;
     historyRef.current = [];
     openRef.current = null;
     setTimings([]);
@@ -1156,7 +1294,20 @@ export function useCoachSession(deps: CoachSessionDeps) {
     allSpotsRef.current = await loadWeakSpots();
     const sg = songRef.current;
     setWeakSpots(spotsFor(allSpotsRef.current, modeRef.current === "tab" ? (sg?.id ?? null) : null));
-    if (modeRef.current === "tab" && sg) {
+    if (isOff()) return;
+    if (h && sg && h.song.playable.some(Boolean)) {
+      const { focus } = todays(h.now(), todayHere());
+      if (straight) return startFocusRef.current(focus);
+      const top = spotsFor(allSpotsRef.current, sg.id)[0];
+      const line = openingLine(h.now(), todayHere());
+      setOpening({ focus, spot: top ? { label: spotLabel(top), issue: top.issue } : null });
+      say("coach", line);
+      setCaption(line);
+      historyRef.current = addTurns(historyRef.current, { role: "user", text: "(opened the song)" }, { role: "assistant", text: line });
+      setPhase("speaking");
+      await voiceRef.current.speak(line);
+      if (phaseRef.current === "speaking" && openingRef.current) setPhase("listening");
+    } else if (modeRef.current === "tab" && sg) {
       // Hands-free from the start: the coach picks where to begin.
       await ask("question", "[app] The player opened this song in tab mode. Pick a short section to start on and call set_section. One short sentence.", {
         userLine: "(opened the song)",
@@ -1172,8 +1323,12 @@ export function useCoachSession(deps: CoachSessionDeps) {
     }
   }, [ask]);
 
+  const startFocusRef = useRef(startFocus);
+  startFocusRef.current = startFocus;
+
   const end = useCallback(async () => {
     abortRef.current?.abort();
+    setOpening(null);
     stopClick();
     segRef.current.stop();
     pendingArmRef.current = false;
@@ -1189,6 +1344,11 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const tabId = modeRef.current === "tab" ? (sg?.id ?? null) : null;
     const minutes = Math.round((Date.now() - startedAtRef.current) / 60000);
     let recap = "See you next time.";
+    const h = tabId ? planRef.current : null;
+    const played = [...playedBarsRef.current].sort((a, b) => a - b);
+    const result = h && viewAtStartRef.current ? lessonResult({ ...h.now(), plan: { ...h.now().plan, bars: viewAtStartRef.current.plan.bars } }, h.now(), played) : null;
+    const newNotes: PartNote[] = [];
+    if (h && result) h.update((p) => ({ ...p, lastGain: result.gain }));
     if (takeLinesRef.current.length) {
       const reply = await reviewSession({
         personality: setupRef.current.personality,
@@ -1199,6 +1359,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
         takeLines: takeLinesRef.current,
         flags: [...flagCountsRef.current.entries()].map(([what, count]) => ({ what, count })).slice(0, 40),
         weakSpots: spotsFor(allSpotsRef.current, tabId, 30),
+        parts: h?.now().parts.map((p) => ({ name: p.name, bars: `${p.from}-${p.to}`, note: h.now().plan.notes.find((n) => n.from === p.from)?.text ?? null })),
       });
       if (reply) {
         recap = capSentences(reply.recap, MAX_SENTENCES).text;
@@ -1206,6 +1367,14 @@ export function useCoachSession(deps: CoachSessionDeps) {
         allSpotsRef.current = merged;
         setWeakSpots(spotsFor(merged, tabId));
         void saveWeakSpots(merged);
+        for (const n of reply.partNotes ?? []) {
+          const from = h && partsNamed(h.now(), [n.part])?.[0];
+          const part = from ? h.now().parts.find((p) => p.from === from)! : null;
+          // Only about parts they played: a note on anything else would be made up.
+          if (!h || !part || !n.note.trim() || !played.some((b) => b >= part.from && b <= part.to)) continue;
+          h.update((p) => setNote(p, part.from, n.note));
+          newNotes.push({ from: part.from, text: n.note.trim() });
+        }
         const ex = exerciseRef.current;
         saveLastLesson({ at: Date.now(), recap, exercise: ex ? `${ex.label} @ ${ex.bpm} bpm` : null });
       } else {
@@ -1230,6 +1399,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     await mouth().speak(recap);
     const lv = liveRef.current;
     liveRef.current = null;
+    if (result) setLessonEnd({ result, notes: newNotes });
     setPhase("off");
     setVoiceMode("quiet");
     setLiveInterim("");
@@ -1278,11 +1448,18 @@ export function useCoachSession(deps: CoachSessionDeps) {
       sectionRef.current = null;
       setSectionState(null);
       applyExercise(null);
+      setLessonEnd(null);
     },
     [applyExercise],
   );
 
   return {
+    /** The open song's parts, goal and progress; null until loaded. */
+    plan,
+    opening,
+    answerOpening,
+    lessonEnd,
+    closeLessonEnd: () => setLessonEnd(null),
     phase,
     mode,
     setMode,

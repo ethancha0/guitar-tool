@@ -68,6 +68,10 @@ export interface LiveRequest {
   level?: Level | null;
   /** How their last lesson ended. */
   last?: LastLesson | null;
+  /** Tab mode: the song's parts, goal and progress (`planContext`), the same all lesson. */
+  plan?: unknown;
+  /** Tab mode: how the bars just played stand against the goal, in a line. */
+  goalProgress?: string | null;
   /** The player asked about their hands (frames are fresh). */
   handQuestion: boolean;
 }
@@ -91,6 +95,8 @@ export type LiveEvent =
   | { type: "example" }
   /** Play their last take back around one note (an expected note id), then the right version. */
   | { type: "replay"; noteId: number | null }
+  /** They said what they want to be able to play, and by when. No parts = the whole song. */
+  | { type: "goal"; parts: string[]; speedPercent: 50 | 75 | 100; by: string }
   | { type: "done"; model: string; costUsd: number }
   | { type: "error"; message: string };
 
@@ -99,6 +105,7 @@ export const MAX_FRAME_BYTES = 400 * 1024;
 export const MAX_TURNS = 24;
 export const MAX_TURN_CHARS = 4000;
 export const MAX_TAKE_JSON = 64 * 1024;
+export const MAX_PLAN_JSON = 24 * 1024;
 export const MAX_LIVE_BODY = MAX_FRAMES * MAX_FRAME_BYTES * 1.4 + 256 * 1024;
 
 const isStr = (x: unknown, max: number): x is string => typeof x === "string" && x.length <= max;
@@ -145,6 +152,8 @@ export function isLiveRequest(x: unknown): x is LiveRequest {
   if (x.frameLabels !== undefined && (!Array.isArray(x.frameLabels) || x.frameLabels.length > MAX_FRAMES || !x.frameLabels.every((l) => isStr(l, 80)))) return false;
   if (x.level != null && !LEVELS.includes(x.level as Level)) return false;
   if (x.last != null && !(isObj(x.last) && typeof x.last.daysAgo === "number" && isStr(x.last.recap, 400) && (x.last.exercise === null || isStr(x.last.exercise, 120)))) return false;
+  if (x.plan != null && (!isObj(x.plan) || JSON.stringify(x.plan).length > MAX_PLAN_JSON)) return false;
+  if (x.goalProgress != null && !isStr(x.goalProgress, 300)) return false;
   if (typeof x.handQuestion !== "boolean") return false;
   // A turn with nothing to answer.
   return x.kind === "take" ? x.take !== null : typeof x.words === "string" && x.words.trim().length > 0;
@@ -160,11 +169,15 @@ export interface ReviewRequest {
   /** Posture habits and sound flags seen this session, with counts. */
   flags: Array<{ what: string; count: number }>;
   weakSpots: WeakSpot[];
+  /** The song's parts, with the note kept about each. */
+  parts?: Array<{ name: string; bars: string; note: string | null }>;
 }
 
 export interface ReviewReply {
   recap: string;
   weakSpots: Array<{ skill: Skill; issue: string; thisTabOnly: boolean; resolved: boolean }>;
+  /** New or changed notes about parts of the song, by the part's name. */
+  partNotes?: Array<{ part: string; note: string }>;
 }
 
 export function isReviewRequest(x: unknown): x is ReviewRequest {
@@ -183,12 +196,15 @@ export function isReviewRequest(x: unknown): x is ReviewRequest {
     x.flags.every((f) => isObj(f) && isStr(f.what, 120) && typeof f.count === "number") &&
     Array.isArray(x.weakSpots) &&
     x.weakSpots.length <= 40 &&
-    x.weakSpots.every(isWeakSpot)
+    x.weakSpots.every(isWeakSpot) &&
+    (x.parts === undefined ||
+      (Array.isArray(x.parts) && x.parts.length <= 40 && x.parts.every((p) => isObj(p) && isStr(p.name, 60) && isStr(p.bars, 20) && (p.note === null || isStr(p.note, 200)))))
   );
 }
 
 export function isReviewReply(x: unknown): x is ReviewReply {
   if (!isObj(x) || !isStr(x.recap, 600) || !Array.isArray(x.weakSpots) || x.weakSpots.length > 12) return false;
+  if (x.partNotes !== undefined && !(Array.isArray(x.partNotes) && x.partNotes.length <= 40 && x.partNotes.every((n) => isObj(n) && isStr(n.part, 100) && isStr(n.note, 300)))) return false;
   return x.weakSpots.every(
     (w) => isObj(w) && SKILLS.includes(w.skill as Skill) && isStr(w.issue, 200) && typeof w.thisTabOnly === "boolean" && typeof w.resolved === "boolean",
   );
@@ -197,7 +213,7 @@ export function isReviewReply(x: unknown): x is ReviewReply {
 export const REVIEW_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["recap", "weakSpots"],
+  required: ["recap", "weakSpots", "partNotes"],
   properties: {
     recap: { type: "string", description: "Spoken recap: at most three short sentences, under 400 characters." },
     weakSpots: {
@@ -212,6 +228,19 @@ export const REVIEW_SCHEMA = {
           issue: { type: "string", description: "Plain words, under 120 characters, e.g. 'rushes the offbeats above 90 bpm'." },
           thisTabOnly: { type: "boolean", description: "True if it is about this song only." },
           resolved: { type: "boolean" },
+        },
+      },
+    },
+    partNotes: {
+      type: "array",
+      description: "Notes to keep about parts of the song played this session, one per part, only new or changed ones. Empty when no parts were given.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["part", "note"],
+        properties: {
+          part: { type: "string", description: "The part's name exactly as given." },
+          note: { type: "string", description: "One short plain sentence to the player, under 100 characters, e.g. 'You rush the second half when it gets faster'." },
         },
       },
     },

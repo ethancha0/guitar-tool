@@ -95,7 +95,7 @@ The thing apps don't do and every teacher does.
 | 0 | Early speech, kept count-ins, no lost turns, caching, lag timer | nothing | **Built 22 Dec 2026** |
 | 1 | Example, replay, compare takes, simple screen, stills from the take, note length, last lesson | nothing | **Built 22 Dec 2026.** Left: look tool |
 | 2 | The new voice, chosen by a side-by-side test | keys | |
-| 3 | Lesson plan and memory | level and goals | |
+| 3 | Lesson plan and memory | level and goals | **Songs built 23 Dec 2026:** goal, plan, progress per bar, notes. Left: spacing old weak spots, plans without a song |
 | 4 | Automatic frets, both hands, labelled test stills | a few videos of playing | |
 | 5 | Trained sound model, then tuned on the owner's bass | 10 minutes of recordings | **First version built 22 Dec 2026** (slap and pop) |
 | 6 | A bass teacher scores 50 takes without seeing the coach's answer | a teacher | |

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { analyzeTake, type RawNote } from "./analyzeTake";
 import { expandExercise, type Exercise } from "./exercise";
-import { capSentences, hasWake, isEcho, isHandQuestion, parseIntent, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
+import { capSentences, hasWake, isEcho, isHandQuestion, isYes, namedThing, parseIntent, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
 import { addCandidate, addStill, handCrop, pickKeyframes, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
-import { isLiveRequest, isReviewReply, type LiveRequest } from "./protocol";
+import { isLiveRequest, isReviewReply, isReviewRequest, type LiveRequest } from "./protocol";
 import { localVerdict, progressOf, takeBundle, takeLine } from "./takeSummary";
-import { mergeReview, spotsFor } from "./weakSpots";
+import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 
 const ex: Exercise = {
   label: "A to C",
@@ -120,6 +120,22 @@ describe("voice intents", () => {
   });
 });
 
+describe("answering the opening question", () => {
+  it("knows a yes", () => {
+    for (const t of ["Yes", "yeah sure", "okay, let's go", "Sounds good.", "sure, do that", "yep", "hey coach, yes please"]) expect(isYes(t), t).toBe(true);
+    for (const t of ["no", "something else", "yes but slower", "just the intro", "", "okay what about the verse"]) expect(isYes(t), t).toBe(false);
+  });
+  it("finds the part they named", () => {
+    expect(namedThing("Just the chorus 1 please")).toBe("chorus 1");
+    expect(namedThing("let's do the intro")).toBe("intro");
+  });
+  it("names a weak spot as a button", () => {
+    const w = { skill: "sound" as const, issue: "The open A keeps ringing", tabId: null, timesSeen: 1, lastSeenAt: 1, resolved: false };
+    expect(spotLabel(w)).toBe("My muting");
+    expect(spotLabel({ ...w, issue: "Notes buzz" })).toBe("My sound");
+  });
+});
+
 describe("keyframes", () => {
   const c = (reason: string, score: number, time: number): KeyframeCandidate => ({ reason, score, time, noteId: null, dataUrl: "data:image/jpeg;base64,AA" });
   it("keeps the clearest frame per reason, habits first", () => {
@@ -158,6 +174,17 @@ describe("protocol guards", () => {
     expect(isLiveRequest({ ...base, frames: ["data:image/png;base64,AA"] })).toBe(false);
     expect(isLiveRequest({ ...base, personality: "drill sergeant" })).toBe(false);
     expect(isLiveRequest({ ...base, history: [{ role: "system", text: "x" }] })).toBe(false);
+  });
+  it("checks the song's plan and part notes", () => {
+    expect(isLiveRequest({ ...base, plan: { goal: null }, goalProgress: "1 of 3" })).toBe(true);
+    expect(isLiveRequest({ ...base, plan: "x" })).toBe(false);
+    expect(isLiveRequest({ ...base, plan: { x: "y".repeat(30_000) } })).toBe(false);
+    expect(isLiveRequest({ ...base, goalProgress: 3 })).toBe(false);
+    expect(isReviewReply({ recap: "x", weakSpots: [], partNotes: [{ part: "Intro", note: "steady" }] })).toBe(true);
+    expect(isReviewReply({ recap: "x", weakSpots: [], partNotes: [{ part: "Intro" }] })).toBe(false);
+    const review = { personality: "friend", mode: "tab", song: "x", tabId: "1", minutes: 1, takeLines: [], flags: [], weakSpots: [] };
+    expect(isReviewRequest({ ...review, parts: [{ name: "Intro", bars: "1-4", note: null }] })).toBe(true);
+    expect(isReviewRequest({ ...review, parts: [{ name: "Intro" }] })).toBe(false);
   });
   it("checks the review reply", () => {
     expect(isReviewReply({ recap: "Good work.", weakSpots: [{ skill: "timing", issue: "rushes", thisTabOnly: false, resolved: false }] })).toBe(true);

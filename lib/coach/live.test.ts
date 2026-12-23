@@ -84,6 +84,13 @@ describe("prompt caching", () => {
     expect(misses).toBeGreaterThan(0);
   });
 
+  it("the song's plan is cached, how the last take went isn't", () => {
+    const song = { ...base, mode: "tab" as const, plan: { goal: "Whole song" } };
+    expect(prefixes(song).join()).toContain("Whole song");
+    expect(prefixes({ ...song, goalProgress: "2 of 3" })).toEqual(prefixes(song));
+    expect(JSON.stringify(liveRequestBody({ ...song, goalProgress: "2 of 3" }).messages.at(-1))).toContain("2 of 3");
+  });
+
   it("never marks this turn's data", () => {
     const m = liveRequestBody(base).messages;
     expect(JSON.stringify(m[m.length - 1])).not.toContain("cache_control");
@@ -100,6 +107,9 @@ describe("tool calls", () => {
     expect(toolEvent("set_section", { fromBar: 9, toBar: 12, speedPercent: 70 })).toEqual({ type: "section", section: { fromBar: 9, toBar: 12, speedPercent: 70 } });
     expect(toolEvent("show_hand_guide", { string: 2, fret: 5 })).toEqual({ type: "guide", guide: { string: 2, fret: 5 } });
     expect(toolEvent("rm_rf", {})).toBeNull();
+    expect(toolEvent("set_goal", { parts: ["Chorus 1", 3], speedPercent: 75, by: "2027-02-01" })).toEqual({ type: "goal", parts: ["Chorus 1"], speedPercent: 75, by: "2027-02-01" });
+    expect(toolEvent("set_goal", { parts: [], speedPercent: 75, by: "next Friday" })).toBeNull();
+    expect(toolEvent("set_goal", { parts: [], speedPercent: 60, by: "2027-02-01" })).toBeNull();
   });
 });
 

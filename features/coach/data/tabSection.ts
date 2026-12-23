@@ -40,6 +40,8 @@ export interface SectionExercise {
   exercise: Exercise;
   /** Bar number of the exercise's first bar, for labels. */
   barOffset: number;
+  /** The song's own tempo here, so a take's speed is a share of it. */
+  writtenBpm: number;
 }
 
 export function sectionExercise(tab: TrackTab, s: Section, title: string): SectionExercise | null {
@@ -70,6 +72,7 @@ export function sectionExercise(tab: TrackTab, s: Section, title: string): Secti
       beatsPerBar,
     },
     barOffset: s.fromBar - 1,
+    writtenBpm,
   };
 }
 

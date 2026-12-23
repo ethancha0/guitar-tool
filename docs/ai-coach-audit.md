@@ -108,7 +108,7 @@ is the wrong tool for fast fingers: keep Claude on chosen stills.
 | # | Problem | Fix | Status |
 | --- | --- | --- | --- |
 | 32 | **It can't play for you.** A teacher shows first. | A `play_example` tool using the app's own bass synth (`TrackSynth`): "Listen first." | **Done 22 Dec.** `play_example`, and `replay_take` for their own take |
-| 33 | No plan. It knows weak spots, but not your level, goal, or last session. | Ask level and goal once. Open with one line from last time, then a warm-up, one skill, a song. | **Done 22 Dec:** asks your level, and opens from how the last lesson ended. Goal left out to keep the screen simple |
+| 33 | No plan. It knows weak spots, but not your level, goal, or last session. | Ask level and goal once. Open with one line from last time, then a warm-up, one skill, a song. | **Done 22 Dec:** asks your level, and opens from how the last lesson ended. **23 Dec:** songs have a goal with a date, a plan and progress per bar (`ai-coach.md`, "Learning a song") |
 | 34 | It doesn't say whether you're improving within a session. | Compare with the last take of the same exercise, and send that to Claude. | **Done 22 Dec.** `progress` in the bundle |
 
 | 42 | **On newer Claude models the coach went silent** when it set an exercise: words before a tool call can be hidden. Ran, 6 of 8 replies. | Words moved into the tool's `say` field. | **Done 22 Dec.** |

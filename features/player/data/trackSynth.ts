@@ -75,6 +75,8 @@ export interface TrackTab {
   barCount: number;
   /** Each time-signature change, by 1-based bar number. */
   timeSignatures: Array<{ fromBar: number; sig: string }>;
+  /** Named sections written in the file ("Intro", "Chorus"), by 1-based first bar. */
+  sections?: Array<{ fromBar: number; name: string }>;
 }
 
 // --- extraction --------------------------------------------------------------
@@ -263,12 +265,17 @@ export async function extractTrackTab(
       timeSignatures.push({ fromBar: mb.index + 1, sig });
     }
   }
+  const sections = score.masterBars.flatMap((mb) => {
+    const name = (mb.section?.text || mb.section?.marker || "").trim();
+    return name ? [{ fromBar: mb.index + 1, name }] : [];
+  });
   return {
     notes,
     stringCount,
     trackName: track.name || null,
     barCount: score.masterBars.length,
     timeSignatures,
+    sections,
   };
 }
 
