@@ -1,0 +1,113 @@
+/**
+ * The rules that keep the conversation going when it's messy: when playing
+ * really interrupts the coach, what happens to a turn that was cut off, how much
+ * history is kept, and how long each turn took. Pure.
+ */
+
+import { MAX_TURNS, type Turn } from "./protocol";
+
+/** This many notes this close together is playing; fewer is a hand landing on the strings. */
+export const GATE_NOTES = 3;
+export const GATE_WINDOW_SEC = 1.5;
+
+/** While the coach talks or is about to count in, only real playing gets through. */
+export class PlayGate {
+  private times: number[] = [];
+
+  /** Returns when the playing began, once it is clearly playing; else null. */
+  note(time: number): number | null {
+    this.times = [...this.times.filter((t) => time - t <= GATE_WINDOW_SEC), time];
+    if (this.times.length < GATE_NOTES) return null;
+    const first = this.times[0];
+    this.times = [];
+    return first;
+  }
+
+  reset(): void {
+    this.times = [];
+  }
+}
+
+/**
+ * History grows to `MAX_TURNS`, then drops to half in one go. Dropping one turn
+ * at a time would change the start of every request, and nothing would be cached.
+ */
+export function addTurns(history: readonly Turn[], ...turns: Turn[]): Turn[] {
+  const all = [...history, ...turns];
+  if (all.length <= MAX_TURNS) return all;
+  const kept = all.slice(-MAX_TURNS / 2);
+  // It must open with the player: the request puts an assistant line before it.
+  return kept[0].role === "assistant" ? kept.slice(1) : kept;
+}
+
+/** A question or take the coach is still answering. */
+export interface OpenTurn {
+  kind: "take" | "question";
+  words: string | null;
+  userLine: string;
+  /** What has been shown and spoken so far. */
+  heard: string;
+}
+
+export const INTERRUPTED = "(interrupted)";
+
+/**
+ * The player spoke again before the answer was finished. Nothing heard yet means
+ * they paused mid-sentence, so the pieces are one question. Otherwise the turn
+ * is kept, marked as cut off, so the coach knows what was said.
+ */
+export function cutOff(open: OpenTurn, words: string | null): { words: string | null; turns: Turn[] } {
+  if (open.kind === "question" && open.words && words && !open.heard.trim()) {
+    return { words: `${open.words} ${words}`.slice(-1500), turns: [] };
+  }
+  return {
+    words,
+    turns: [
+      { role: "user", text: open.userLine.slice(0, 1500) || "(take)" },
+      { role: "assistant", text: `${open.heard.trim()} ${INTERRUPTED}`.trim().slice(0, 1500) },
+    ],
+  };
+}
+
+/** How long one turn took, in ms from when the player stopped. Null: it didn't happen. */
+export interface TurnTiming {
+  id: number;
+  kind: "take" | "question";
+  firstText: number | null;
+  firstSound: number | null;
+  countIn: number | null;
+}
+
+/** Times one turn at a time. A mark counts once, and only while a turn is open. */
+export class TurnTimer {
+  private from = 0;
+  private open: TurnTiming | null = null;
+  private id = 0;
+
+  start(kind: TurnTiming["kind"], at: number): void {
+    this.from = at;
+    this.open = { id: ++this.id, kind, firstText: null, firstSound: null, countIn: null };
+  }
+
+  /** Whatever happens next isn't an answer to that turn. */
+  stop(): void {
+    this.open = null;
+  }
+
+  mark(what: "firstText" | "firstSound" | "countIn", now: number): TurnTiming | null {
+    const t = this.open;
+    if (!t || t[what] !== null) return null;
+    t[what] = Math.round(Math.max(0, now - this.from));
+    const copy = { ...t };
+    if (what === "countIn") this.open = null;
+    return copy;
+  }
+}
+
+/** The middle value, so one slow turn doesn't hide what's normal. */
+export function median(values: Array<number | null>): number | null {
+  const v = values.filter((x): x is number => x !== null).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = v.length >> 1;
+  return v.length % 2 ? v[m] : Math.round((v[m - 1] + v[m]) / 2);
+}

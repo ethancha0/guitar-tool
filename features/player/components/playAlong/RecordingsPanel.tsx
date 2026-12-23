@@ -6,8 +6,8 @@
  * phone (`Panel`). See docs/recorder-plan.md, step 3.
  */
 
-import { useMemo } from "react";
-import { Download, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, Trash2, Video } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Panel } from "@/components/ui/Panel";
 import { PlayPauseSymbol } from "@/components/ui/PlayPauseSymbol";
@@ -22,8 +22,14 @@ import {
   type Recording,
 } from "@/features/player/data/playAlong/recordings";
 import { waveformPeaks } from "@/features/player/data/playAlong/waveform";
+import type { CameraState } from "@/features/player/data/playAlong/useCamera";
+import { followTake } from "@/features/player/data/playAlong/videoExport";
+import type { RecordingVideo } from "@/features/player/data/playAlong/videoTake";
 
 export type RecordingListen = "bass" | "song";
+
+/** Save video in progress: how far, 0 to 1. */
+export type VideoSaving = { progress: number } | null;
 
 const BARS = 72;
 const LISTEN: Array<{ value: RecordingListen; label: string }> = [
@@ -43,6 +49,13 @@ export function RecordingsPanel({
   recordingNow,
   dropped,
   saveFailed,
+  videoOn,
+  camera,
+  videoSaving,
+  videoSaveError,
+  onVideo,
+  onSaveVideo,
+  onCancelSaveVideo,
   onSelect,
   onPlay,
   onPause,
@@ -68,6 +81,14 @@ export function RecordingsPanel({
   dropped: number;
   /** A take couldn't be kept on this device, so it goes on reload. */
   saveFailed: boolean;
+  /** Record films with the camera too. */
+  videoOn: boolean;
+  camera: CameraState;
+  videoSaving: VideoSaving;
+  videoSaveError: string | null;
+  onVideo: () => void;
+  onSaveVideo: (r: Recording) => void;
+  onCancelSaveVideo: () => void;
   onSelect: (id: number) => void;
   onPlay: () => void;
   onPause: () => void;
@@ -108,6 +129,20 @@ export function RecordingsPanel({
           </p>
         )}
 
+        {videoSaveError && (
+          <p role="alert" className="rounded-md bg-accent-wash px-4 py-2.5 text-[13px] leading-[18px] text-accent">
+            {videoSaveError}
+          </p>
+        )}
+
+        <CameraSection
+          on={videoOn}
+          camera={camera}
+          // The live picture would compete with a take's own video.
+          showPreview={!playing || recordingNow}
+          onToggle={onVideo}
+        />
+
         {selected ? (
           <TakeCard
             take={selected}
@@ -125,6 +160,9 @@ export function RecordingsPanel({
             onClean={onClean}
             onSave={onSave}
             onDelete={onDelete}
+            videoSaving={videoSaving}
+            onSaveVideo={onSaveVideo}
+            onCancelSaveVideo={onCancelSaveVideo}
           />
         ) : (
           !recordingNow && (
@@ -190,6 +228,9 @@ function TakeCard({
   onClean,
   onSave,
   onDelete,
+  videoSaving,
+  onSaveVideo,
+  onCancelSaveVideo,
 }: {
   take: Recording;
   playing: boolean;
@@ -206,6 +247,9 @@ function TakeCard({
   onClean: () => void;
   onSave: (r: Recording) => void;
   onDelete: (r: Recording) => void;
+  videoSaving: VideoSaving;
+  onSaveVideo: (r: Recording) => void;
+  onCancelSaveVideo: () => void;
 }) {
   const length = recordingSec(take);
   const bars = useMemo(() => waveformPeaks(take.samples, BARS), [take]);
@@ -227,6 +271,10 @@ function TakeCard({
         <h3 className="truncate text-[17px] font-semibold">{recordingName(take)}</h3>
         <span className="shrink-0 text-[13px] text-ink-muted">{recordingDetail(take)}</span>
       </div>
+
+      {take.video && (
+        <TakeVideo video={take.video} positionSec={positionSec} playing={playing} label={recordingName(take)} />
+      )}
 
       <div aria-hidden className="mt-3 flex h-14 items-center gap-[2px]">
         {bars.map((h, i) => (
@@ -257,6 +305,7 @@ function TakeCard({
           size="icon"
           aria-label={playing ? "Pause take" : "Play take"}
           onClick={playing ? onPause : onPlay}
+          disabled={videoSaving !== null}
           className="h-12 w-12"
         >
           <PlayPauseSymbol playing={playing} />
@@ -301,21 +350,134 @@ function TakeCard({
         <SwitchRow label="Clean bass" detail={cleanDetail} checked={cleanOn} onChange={onClean} />
       </div>
 
+      {videoSaving && (
+        <div role="status" className="flex items-center gap-3 border-t border-rule py-2.5 text-[13px] leading-[18px]">
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">
+              Saving video… {Math.round(videoSaving.progress * 100)}%
+            </span>
+            <span className="block text-ink-muted">It plays through once. Keep this tab open.</span>
+          </span>
+          <Button variant="ghost" size="sm" onClick={onCancelSaveVideo} className="-mr-2">
+            Cancel
+          </Button>
+        </div>
+      )}
+
       <div className="flex items-center justify-between border-t border-rule pt-1">
-        <Button variant="ghost" size="sm" onClick={() => onSave(take)} className="-ml-3">
-          <Download className="h-4 w-4" strokeWidth={2} />
-          Save WAV
-        </Button>
+        <div className="-ml-3 flex flex-wrap items-center">
+          <Button variant="ghost" size="sm" onClick={() => onSave(take)} disabled={videoSaving !== null}>
+            <Download className="h-4 w-4" strokeWidth={2} />
+            Save WAV
+          </Button>
+          {take.video && (
+            <Button variant="ghost" size="sm" onClick={() => onSaveVideo(take)} disabled={videoSaving !== null}>
+              <Video className="h-4 w-4" strokeWidth={2} />
+              Save video
+            </Button>
+          )}
+        </div>
         <Button
           variant="ghost"
           size="icon"
           aria-label={`Delete ${recordingName(take)}`}
           onClick={() => onDelete(take)}
+          disabled={videoSaving !== null}
           className="-mr-2 text-ink-muted"
         >
           <Trash2 className="h-5 w-5" strokeWidth={1.75} />
         </Button>
       </div>
     </section>
+  );
+}
+
+/** The Record video switch, and the camera's live picture to line yourself up. */
+function CameraSection({
+  on,
+  camera,
+  showPreview,
+  onToggle,
+}: {
+  on: boolean;
+  camera: CameraState;
+  showPreview: boolean;
+  onToggle: () => void;
+}) {
+  const detail = !on
+    ? "Off: sound only"
+    : camera.status === "error"
+      ? camera.error ?? "Couldn’t open the camera."
+      : camera.status === "live"
+        ? "Films you with each take. Saved with the take on this device."
+        : "Opening the camera…";
+  return (
+    <section aria-label="Camera" className="rounded-lg bg-ink/[0.045] px-4 pb-1 pt-1 dark:bg-ink/[0.07]">
+      <SwitchRow label="Record video" detail={detail} checked={on} onChange={onToggle} />
+      {on && showPreview && camera.stream && (
+        <div className="mb-3 mt-1">
+          <LivePreview stream={camera.stream} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Mirrored, like a selfie camera: moving your hand right moves it right. */
+export function LivePreview({ stream, className }: { stream: MediaStream; className?: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.srcObject = stream;
+    void el.play().catch(() => undefined);
+    return () => {
+      el.srcObject = null;
+    };
+  }, [stream]);
+  return (
+    <video
+      ref={ref}
+      muted
+      playsInline
+      aria-label="Camera preview"
+      className={cn("aspect-video w-full -scale-x-100 rounded-md bg-black object-cover", className)}
+    />
+  );
+}
+
+/** A take's camera clip, kept at the take's playhead. */
+function TakeVideo({
+  video,
+  positionSec,
+  playing,
+  label,
+}: {
+  video: RecordingVideo;
+  positionSec: number;
+  playing: boolean;
+  label: string;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const u = URL.createObjectURL(video.blob);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [video.blob]);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && url) followTake(el, video, positionSec, playing);
+  }, [video, positionSec, playing, url]);
+  return (
+    <video
+      ref={ref}
+      src={url ?? undefined}
+      muted
+      playsInline
+      preload="auto"
+      aria-label={`Video of ${label}`}
+      className="mt-3 aspect-video w-full rounded-md bg-black object-contain"
+    />
   );
 }

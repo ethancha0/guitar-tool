@@ -75,6 +75,13 @@ export function SongBar({
             {actions}
           </div>
         )}
+        <Link
+          href={`/coach?song=${encodeURIComponent(songId)}`}
+          title="Practise this song with the coach"
+          className={buttonVariants({ variant: "glass", className: "h-12 px-[18px] text-sm font-semibold" })}
+        >
+          Coach
+        </Link>
         <ViewSwitch songId={songId} view={view} />
       </div>
     </header>
