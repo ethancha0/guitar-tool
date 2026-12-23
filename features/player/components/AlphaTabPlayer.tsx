@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AudioWaveform,
+  ChevronUp,
   ListMusic,
   Music,
   Printer,
@@ -112,7 +113,17 @@ import { CountingOverlay } from "./CountingOverlay";
 import { PlayAlongSetupDialog } from "./playAlong/PlayAlongSetupDialog";
 import { PlayAlongStrip } from "./playAlong/PlayAlongStrip";
 import { TakeReview } from "./playAlong/TakeReview";
-import { RecordingsPanel, type RecordingListen } from "./playAlong/RecordingsPanel";
+import {
+  RecordingsPanel,
+  type RecordingListen,
+  type VideoSaving,
+} from "./playAlong/RecordingsPanel";
+import { LivePreview } from "./playAlong/CameraSection";
+import { RecordNotice, RecordOptions } from "./playAlong/RecordOptions";
+import { needsRecordSetup } from "@/features/player/data/playAlong/recordSetup";
+import { useCamera } from "@/features/player/data/playAlong/useCamera";
+import { exportVideo, VideoExportCancelled } from "@/features/player/data/playAlong/videoExport";
+import { videoExtension } from "@/features/player/data/playAlong/videoTake";
 import {
   formatSec,
   recordingSec,
@@ -1557,11 +1568,14 @@ export function AlphaTabPlayer({
   // --- play along ---------------------------------------------------------
   const [playAlongOn, setPlayAlongOn] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
-  /** What the setup dialog was opened for: Play Along, or a first Record. */
+  /** What the setup dialog was opened for: Play Along or Record. */
   const [setupPurpose, setSetupPurpose] = useState<"play-along" | "record">("play-along");
   // --- recorder: the Record button and the Recordings panel ---------------
   const [recordArmed, setRecordArmed] = useState(false);
   const [recordingsOpen, setRecordingsOpen] = useState(false);
+  const [recordOptionsOpen, setRecordOptionsOpen] = useState(false);
+  /** Record was pressed and the input wouldn't open. */
+  const [recordFailed, setRecordFailed] = useState(false);
   const tuningMidi = useMemo(() => {
     const staff = apiRef.current?.score?.tracks?.[selectedTrack]?.staves?.[0];
     const t: number[] = staff?.tuning ?? [];
@@ -1580,10 +1594,13 @@ export function AlphaTabPlayer({
         : null,
     );
   }, [looping, loopEndScoreSec, syncMap]);
+  /** The camera's stream for Record video, read when a take starts. */
+  const cameraRef = useRef<MediaStream | null>(null);
   const pa = usePlayAlong({
     enabled: playAlongOn,
     recording: recordArmed,
     songId,
+    cameraRef,
     prepare: setupOpen,
     tabData,
     selectedTrack,
@@ -1728,14 +1745,35 @@ export function AlphaTabPlayer({
         break;
     }
   };
-  // Release the input once play along and Record are off and the setup is
-  // closed. A moment later, so a take that just stopped gets its last note.
+  const recordNeedsSetup = needsRecordSetup(pa.settings);
+  // Release the input once play along and Record are off and the setup and
+  // Record's menu are closed. A moment later, so a take that just stopped gets its last note.
   useEffect(() => {
-    if (playAlongOn || setupOpen || recordArmed || pa.inputStatus !== "live") return;
+    if (playAlongOn || setupOpen || recordArmed || recordOptionsOpen || pa.inputStatus !== "live") return;
     const t = setTimeout(() => void pa.closeInput(), 1500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playAlongOn, setupOpen, recordArmed, pa.inputStatus]);
+  }, [playAlongOn, setupOpen, recordArmed, recordOptionsOpen, pa.inputStatus]);
+  // Record's menu shows the input's level, so it opens the input. Not before
+  // setup, which is where the browser's permission is asked for.
+  useEffect(() => {
+    if (recordOptionsOpen && !recordNeedsSetup && pa.inputStatus === "off") void pa.openInput();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordOptionsOpen, recordNeedsSetup, pa.inputStatus]);
+
+  // Record video: the camera is open while recording, and while Record's menu
+  // is open so you can line yourself up. It stays on a moment after, so the
+  // take that just stopped gets its last frames.
+  const videoOn = pa.settings.recordVideo;
+  const cameraWanted = recordArmed || recordOptionsOpen;
+  const [cameraLinger, setCameraLinger] = useState(false);
+  useEffect(() => {
+    if (cameraWanted) return setCameraLinger(true);
+    const t = setTimeout(() => setCameraLinger(false), 1500);
+    return () => clearTimeout(t);
+  }, [cameraWanted]);
+  const camera = useCamera(videoOn && (cameraWanted || cameraLinger));
+  cameraRef.current = camera.stream;
 
   /** Record was pressed and playback hasn't been started for it yet. */
   const recordStartPending = useRef(false);
@@ -1754,6 +1792,8 @@ export function AlphaTabPlayer({
   });
 
   const beginRecording = () => {
+    setRecordFailed(false);
+    setRecordOptionsOpen(false);
     recordStartPending.current = true;
     setRecordArmed(true);
     if (pa.inputStatus !== "live" && pa.inputStatus !== "starting") void pa.openInput();
@@ -1768,18 +1808,30 @@ export function AlphaTabPlayer({
     setRecordingsOpen(true);
   }, [cancelCountIn]);
 
+  const openRecordSetup = () => {
+    recordStartPending.current = false;
+    setRecordArmed(false);
+    setRecordFailed(false);
+    setRecordOptionsOpen(false);
+    setSetupPurpose("record");
+    setSetupOpen(true);
+  };
+
   function toggleRecord() {
     unlockAudio();
-    if (recordArmed) return stopRecording();
-    if (controlsDisabled || !hasBacking) return;
-    // Set up before (the input's delay is measured): straight in. Otherwise
-    // the setup dialog first, for the interface and its timing.
-    if (pa.inputStatus === "live" || pa.settings.latencyMs[pa.deviceKey()] !== undefined) {
-      beginRecording();
-    } else {
-      setSetupPurpose("record");
-      setSetupOpen(true);
+    if (recordArmed) {
+      // Still asking about the input: nothing was recorded, so nothing to show.
+      if (pa.unknownInput) {
+        recordStartPending.current = false;
+        setRecordArmed(false);
+        return;
+      }
+      return stopRecording();
     }
+    if (controlsDisabled || !hasBacking) return;
+    // One press once it has been set up. The first time, setup comes first.
+    if (recordNeedsSetup) openRecordSetup();
+    else beginRecording();
   }
 
   // Once the input is live, start the song (with the count-in, if on).
@@ -1788,16 +1840,22 @@ export function AlphaTabPlayer({
     if (pa.inputStatus === "error") {
       recordStartPending.current = false;
       setRecordArmed(false);
+      setRecordFailed(true);
       return;
     }
     if (pa.inputStatus !== "live") return;
+    // Not the input that was set up: `RecordNotice` asks first.
+    if (pa.unknownInput) return;
+    if (pa.settings.recordInputs.length === 0) pa.rememberInput();
+    // Wait for the camera too, or the take's first seconds have no picture.
+    if (videoOn && (camera.status === "starting" || camera.status === "off")) return;
     recordStartPending.current = false;
     // Already playing: the take starts now (see `usePlayAlong`).
     if (playing || countingIn) return;
     if (countInEnabled && startCountIn()) return;
     apiRef.current?.play();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recordArmed, pa.inputStatus]);
+  }, [recordArmed, pa.inputStatus, pa.unknownInput, camera.status]);
 
   // Playback stopping (pause, song end, a stop sheet) ends the recording. Not
   // at once: a loop with a count-in pauses for a moment between passes.
@@ -1881,22 +1939,77 @@ export function AlphaTabPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recPlaying]);
 
+  /** "Song - take 3", for file names. */
+  function recordingFileBase(rec: Recording) {
+    const song =
+      (songInfo?.title ?? heading.title).replace(/[\\/:*?"<>|]+/g, " ").trim() || "Song";
+    return `${song} - take ${rec.number}`;
+  }
+
+  function download(blob: Blob, name: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+
+  const [videoSaving, setVideoSaving] = useState<VideoSaving>(null);
+  const [videoSaveError, setVideoSaveError] = useState<string | null>(null);
+  const videoAbort = useRef<AbortController | null>(null);
+
+  async function saveVideo(rec: Recording) {
+    const ctx = unlockAudio() ?? getAudioContext();
+    if (!rec.video || videoAbort.current || !ctx) return;
+    const ac = new AbortController();
+    videoAbort.current = ac;
+    setVideoSaveError(null);
+    setVideoSaving({ progress: 0 });
+    setRecCursor(0);
+    const clean = cleanOn && rec.id === selectedRec?.id ? cleanBass.clean : null;
+    let shown = 0;
+    try {
+      const { blob, mimeType } = await exportVideo({
+        ctx,
+        video: rec.video,
+        durationSec: recordingSec(rec),
+        play: (tap) =>
+          void takePlayer.play(rec, "all", recListen, { fromSec: 0, clean, cleanOn: clean !== null, tap }),
+        position: takePlayer.position,
+        onProgress: (p) => {
+          const pct = Math.floor(p * 100);
+          if (pct === shown) return;
+          shown = pct;
+          setVideoSaving({ progress: p });
+        },
+        signal: ac.signal,
+      });
+      const bars = rec.barRange ? `, bars ${rec.barRange.from}-${rec.barRange.to}` : "";
+      const sound = `${clean ? "clean" : "raw"}${recListen === "song" ? " with song" : ""}`;
+      download(blob, `${recordingFileBase(rec)} (${sound})${bars}.${videoExtension(mimeType)}`);
+    } catch (err) {
+      if (!(err instanceof VideoExportCancelled)) {
+        console.warn("[video] could not save the video", err);
+        setVideoSaveError("The video couldn’t be saved in this browser.");
+      }
+    } finally {
+      videoAbort.current = null;
+      takePlayer.stop();
+      setVideoSaving(null);
+    }
+  }
+
   function saveRecording(rec: Recording) {
     const clean = cleanOn ? cleanBass.clean : null;
     const samples = clean && rec.id === selectedRec?.id ? floatToPcm(clean) : rec.samples;
     const { pcm, aligned } = takeForFile({ ...rec, samples });
-    const url = URL.createObjectURL(
-      new Blob([encodeWav(pcm, rec.sampleRate)], { type: "audio/wav" }),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    const song =
-      (songInfo?.title ?? heading.title).replace(/[\\/:*?"<>|]+/g, " ").trim() || "Song";
     const bars = rec.barRange ? `, bars ${rec.barRange.from}-${rec.barRange.to}` : "";
     const kind = samples === rec.samples ? "raw" : "clean";
-    a.download = `${song} - take ${rec.number} (${kind})${bars}${aligned ? "" : " (slowed)"}.wav`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    download(
+      new Blob([encodeWav(pcm, rec.sampleRate)], { type: "audio/wav" }),
+      `${recordingFileBase(rec)} (${kind})${bars}${aligned ? "" : " (slowed)"}.wav`,
+    );
   }
 
   function togglePlayAlong() {
@@ -2315,6 +2428,39 @@ export function AlphaTabPlayer({
         {/* A glass capsule over the score; on a phone two rows, scrubber first,
             with the buttons under the thumb. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 px-2 md:bottom-5 md:px-5">
+          {(recordOptionsOpen || recordFailed || (recordArmed && pa.unknownInput)) && (
+            <div className="mx-auto mb-3 flex max-w-[1040px] justify-end">
+              {recordOptionsOpen ? (
+                <RecordOptions
+                  pa={pa}
+                  needsSetup={recordNeedsSetup}
+                  videoOn={videoOn}
+                  camera={camera}
+                  onVideo={() => pa.updateSettings({ recordVideo: !videoOn })}
+                  onChangeInput={openRecordSetup}
+                  onClose={() => setRecordOptionsOpen(false)}
+                />
+              ) : recordFailed ? (
+                <RecordNotice
+                  title="Record couldn’t start"
+                  detail={pa.inputError?.message ?? "The input isn’t working."}
+                  action="Try again"
+                  onAction={beginRecording}
+                  onChangeInput={openRecordSetup}
+                  onClose={() => setRecordFailed(false)}
+                />
+              ) : (
+                <RecordNotice
+                  title={`This would record from ${pa.unknownInput}`}
+                  detail="That isn’t the input you set up. If your interface is unplugged, plug it in and press Record again."
+                  action="Record anyway"
+                  onAction={pa.acceptInput}
+                  onChangeInput={openRecordSetup}
+                  onClose={toggleRecord}
+                />
+              )}
+            </div>
+          )}
           <div
             role="group"
             aria-label="Playback"
@@ -2388,7 +2534,7 @@ export function AlphaTabPlayer({
                 aria-pressed={recordArmed}
                 disabled={!recordArmed && (controlsDisabled || !hasBacking)}
                 className={cn(
-                  "px-3",
+                  "px-3 md:-mr-1.5",
                   recordArmed && "bg-accent text-paper hover:bg-accent/90",
                 )}
                 onClick={toggleRecord}
@@ -2410,6 +2556,23 @@ export function AlphaTabPlayer({
                       ? "Starting"
                       : "Record"}
                 </span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                data-record-options
+                aria-label="Recording options"
+                title="Recording options"
+                aria-expanded={recordOptionsOpen}
+                disabled={recordArmed || controlsDisabled || !hasBacking}
+                className={cn("hidden w-8 md:inline-flex", recordOptionsOpen && "bg-ink/[0.09]")}
+                onClick={() => {
+                  unlockAudio();
+                  setRecordFailed(false);
+                  setRecordOptionsOpen((o) => !o);
+                }}
+              >
+                <ChevronUp className="h-4 w-4" strokeWidth={2.25} />
               </Button>
               <Button
                 variant="ghost"
@@ -2579,6 +2742,13 @@ export function AlphaTabPlayer({
                 setMixerOpen(false);
                 setRecordingsOpen(true);
               },
+              onOptions: hasBacking
+                ? () => {
+                    unlockAudio();
+                    setMixerOpen(false);
+                    setRecordOptionsOpen(true);
+                  }
+                : undefined,
             }}
           />
         )}
@@ -2596,6 +2766,10 @@ export function AlphaTabPlayer({
             recordingNow={recordArmed}
             dropped={pa.recordingsDropped}
             saveFailed={pa.recordingSaveFailed}
+            videoSaving={videoSaving}
+            videoSaveError={videoSaveError}
+            onSaveVideo={(r) => void saveVideo(r)}
+            onCancelSaveVideo={() => videoAbort.current?.abort()}
             onSelect={(id) => {
               takePlayer.stop();
               setRecSelectedId(id);
@@ -2622,10 +2796,29 @@ export function AlphaTabPlayer({
               pa.deleteRecording(r.id);
             }}
             onDismissDropped={pa.clearRecordingsDropped}
-            onClose={() => setRecordingsOpen(false)}
+            onClose={() => {
+              videoAbort.current?.abort();
+              setRecordingsOpen(false);
+            }}
           />
         )}
       </AnimatePresence>
+
+      {/* Recording on camera: a small picture to stay in frame. */}
+      {recordArmed && !pa.unknownInput && camera.stream && (
+        <div
+          className={cn(
+            "pointer-events-none fixed bottom-28 right-4 z-30 w-40 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule md:w-56",
+            panelOpen && "md:right-[372px]",
+          )}
+        >
+          <LivePreview stream={camera.stream} className="rounded-none" />
+          <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
+            <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-accent" />
+            Rec
+          </span>
+        </div>
+      )}
 
       {diagEnabled && diagOpen && (
         <SyncDiagnostics
@@ -2658,6 +2851,7 @@ export function AlphaTabPlayer({
         purpose={setupPurpose}
         onStart={() => {
           setSetupOpen(false);
+          pa.rememberInput();
           if (setupPurpose === "record") beginRecording();
           else setPlayAlongOn(true);
         }}

@@ -33,6 +33,8 @@ import {
   type usePlayAlong,
 } from "@/features/player/data/playAlong/usePlayAlong";
 import { cn } from "@/lib/cn";
+import { HeadphonesTip } from "./HeadphonesTip";
+import { InputLevel } from "./InputLevel";
 
 type PlayAlong = ReturnType<typeof usePlayAlong>;
 
@@ -73,7 +75,6 @@ function timingHelp(w: TimingWindow): string {
   const ms = (sec: number) => Math.round(sec * 1000);
   return `Perfect within ${ms(c.perfectSec)} ms of the beat, good within ${ms(c.goodSec)} ms, and counted up to ${ms(c.hitWindowSec)} ms off.`;
 }
-const METER_BARS = 24;
 
 const LEVEL_LABEL: Record<PlayerLevel, string> = {
   beginner: "Beginner",
@@ -202,7 +203,6 @@ export function PlayAlongSetupDialog({
     if (Math.abs(reading.cents) <= 5) setTuned((t) => (t.has(i) ? t : new Set(t).add(i)));
   }, [reading, tuning]);
 
-  const lit = Math.round(Math.min(1, level * 2.2) * METER_BARS);
   const key = pa.deviceKey();
   const saved = pa.settings.latencyMs[key];
   const measuring = clicks !== null;
@@ -292,17 +292,9 @@ export function PlayAlongSetupDialog({
                 options={CHANNELS}
                 onChange={pa.selectChannel}
               />
-              <div className="flex items-center gap-3 text-sm">
-                <span aria-hidden className="flex gap-[3px]">
-                  {Array.from({ length: METER_BARS }, (_, i) => (
-                    <span key={i} className={cn("h-5 w-[3px] rounded-sm", i < lit ? "bg-ink" : "bg-track")} />
-                  ))}
-                </span>
-                <span className="min-w-[76px]" role="status">
-                  {!live ? "Opening…" : lit > 10 ? "Good level" : lit > 2 ? "A bit quiet" : "No signal"}
-                </span>
-              </div>
+              <InputLevel level={level} live={live} />
             </div>
+            <HeadphonesTip input={pa.inputName} />
           </section>
         )}
 

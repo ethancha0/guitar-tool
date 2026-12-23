@@ -43,6 +43,12 @@ export interface SynthNote {
   pos?: { bar: number; voice: number; beat: number };
   /** Where the note sits in the written bar, for the practice coach. */
   meta: NoteMeta;
+  /**
+   * How the note is reached, when not a plain pluck: from the note before
+   * without a new pluck (hammer, pull, slide), or slapped / popped. Read by the
+   * voice coach in tab mode.
+   */
+  technique?: "hammer" | "pull" | "slide" | "slap" | "pop";
 }
 
 /** A note's place in the written music, read from the tab during extraction. */
@@ -69,6 +75,8 @@ export interface TrackTab {
   barCount: number;
   /** Each time-signature change, by 1-based bar number. */
   timeSignatures: Array<{ fromBar: number; sig: string }>;
+  /** Named sections written in the file ("Intro", "Chorus"), by 1-based first bar. */
+  sections?: Array<{ fromBar: number; name: string }>;
 }
 
 // --- extraction --------------------------------------------------------------
@@ -218,6 +226,7 @@ export async function extractTrackTab(
               string: note.isStringed ? note.string : undefined,
               fret: note.isStringed ? note.fret : undefined,
               ...(note.isDead ? { dead: true } : null),
+              ...techniqueOf(note, beat),
               pos: {
                 bar: lookupBar.masterBar?.index ?? bar.index,
                 voice: voice.index,
@@ -256,13 +265,33 @@ export async function extractTrackTab(
       timeSignatures.push({ fromBar: mb.index + 1, sig });
     }
   }
+  const sections = score.masterBars.flatMap((mb) => {
+    const name = (mb.section?.text || mb.section?.marker || "").trim();
+    return name ? [{ fromBar: mb.index + 1, name }] : [];
+  });
   return {
     notes,
     stringCount,
     trackName: track.name || null,
     barCount: score.masterBars.length,
     timeSignatures,
+    sections,
   };
+}
+
+/** A note's technique as the coach names it, from alphaTab's model. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function techniqueOf(note: any, beat: any): { technique?: SynthNote["technique"] } {
+  const origin = note.hammerPullOrigin;
+  if (origin && Number.isFinite(origin.realValue)) {
+    return { technique: note.realValue >= origin.realValue ? "hammer" : "pull" };
+  }
+  // Shift (1) and legato (2) slides carry on into the target note unplucked.
+  const from = note.slideOrigin;
+  if (from && (from.slideOutType === 1 || from.slideOutType === 2)) return { technique: "slide" };
+  if (beat.slap) return { technique: "slap" };
+  if (beat.pop) return { technique: "pop" };
+  return {};
 }
 
 /**

@@ -114,6 +114,11 @@ export class BassInput {
     return this.stream?.getAudioTracks()[0]?.getSettings().deviceId ?? "";
   }
 
+  /** The open device's name, or "" when closed. */
+  get deviceLabel(): string {
+    return this.stream?.getAudioTracks()[0]?.label ?? "";
+  }
+
   /**
    * The browser's estimate of round-trip delay, seconds. Used until a
    * calibration has been saved for the device.
@@ -151,8 +156,23 @@ export class BassInput {
     return () => this.sampleListeners.delete(fn);
   }
 
-  async start(opts: StartOptions): Promise<void> {
-    await this.stop();
+  /**
+   * Opening takes a moment, and a second `start` (or a `stop`) can come before the
+   * first is done. Only the newest may finish: two streams into one detector would
+   * hear every note twice.
+   */
+  private turn = 0;
+  private latest: Promise<void> | null = null;
+
+  start(opts: StartOptions): Promise<void> {
+    const mine = this.open(opts, ++this.turn);
+    this.latest = mine;
+    return mine;
+  }
+
+  private async open(opts: StartOptions, turn: number): Promise<void> {
+    this.teardown();
+    const replaced = () => turn !== this.turn;
     if (typeof window !== "undefined" && !window.isSecureContext) {
       throw new InputError("insecure", "Audio input only works on a secure (https or localhost) page.");
     }
@@ -175,9 +195,10 @@ export class BassInput {
         } as MediaTrackConstraints,
       });
     } catch (err) {
+      if (replaced()) return this.latest ?? undefined;
       // A remembered device that has been unplugged: fall back to the default.
       if (opts.deviceId && (err as { name?: string }).name === "OverconstrainedError") {
-        return this.start({ ...opts, deviceId: "" });
+        return this.open({ ...opts, deviceId: "" }, turn);
       }
       throw describeInputError(err);
     }
@@ -190,7 +211,12 @@ export class BassInput {
       await ctx.resume();
     } catch {
       stream.getTracks().forEach((t) => t.stop());
+      if (replaced()) return this.latest ?? undefined;
       throw new InputError("failed", "Could not start the audio input.");
+    }
+    if (replaced()) {
+      stream.getTracks().forEach((t) => t.stop());
+      return this.latest ?? undefined;
     }
 
     this.stream = stream;
@@ -241,6 +267,12 @@ export class BassInput {
   }
 
   async stop(): Promise<void> {
+    this.turn++;
+    this.latest = null;
+    this.teardown();
+  }
+
+  private teardown(): void {
     try {
       this.source?.disconnect();
       this.node?.disconnect();

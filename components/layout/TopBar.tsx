@@ -20,6 +20,7 @@ export function TopBar() {
         </Link>
         <nav aria-label="Sections" className="glass mr-auto flex h-12 items-center gap-0.5 rounded-full px-1 text-[15px] font-semibold sm:px-1.5">
           {[
+            { href: "/coach", label: "Coach" },
             { href: "/drills", label: "Drills" },
             { href: "/progress", label: "Progress" },
           ].map((l) => (

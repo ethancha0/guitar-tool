@@ -113,6 +113,12 @@ optional About me profile, and what you type into the chat. It never sends
 audio or account details, and per-run chats are not saved. Claude only writes
 text: the buttons a tip shows always come from the app's own rules.
 
+For the voice coach's live mode and natural voice (`/coach`), also add
+`OPENAI_API_KEY`, `COACH_LIVE_USERS` (the account emails or user ids allowed to
+use it, comma separated) and optionally `COACH_MONTHLY_CAP_USD` (default 30).
+While live mode is on, your talking microphone streams to OpenAI; the bass and
+the camera never do. See [docs/ai-coach.md](docs/ai-coach.md).
+
 For DTW alignment, set up the Python environment in `align/README.md` and point
 `ALIGN_PYTHON` at that interpreter. The `/api/align` route is intentionally
 disabled in production because alignment is treated as an offline preprocessing

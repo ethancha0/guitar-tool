@@ -81,7 +81,7 @@ interface MixerProps {
   onShowTrack: (index: number) => void;
   onClose: () => void;
   /** On a phone the playback bar has no room for the Recordings button, so it is here. */
-  recordings?: { count: number; onOpen: () => void };
+  recordings?: { count: number; onOpen: () => void; onOptions?: () => void };
 }
 
 function SettingSlider({
@@ -231,7 +231,7 @@ export function Mixer({
   return (
     <Panel title="Mixer" onClose={onClose}>
       {recordings && (
-        <div className="pb-5 md:hidden">
+        <div className="flex flex-col gap-2 pb-5 md:hidden">
           <button
             type="button"
             onClick={recordings.onOpen}
@@ -243,6 +243,16 @@ export function Mixer({
               <ChevronRight className="h-4 w-4" strokeWidth={2} />
             </span>
           </button>
+          {recordings.onOptions && (
+            <button
+              type="button"
+              onClick={recordings.onOptions}
+              className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg bg-ink/[0.045] px-4 text-left text-sm focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent dark:bg-ink/[0.07]"
+            >
+              <span>Recording options</span>
+              <ChevronRight className="h-4 w-4 text-ink-muted" strokeWidth={2} />
+            </button>
+          )}
         </div>
       )}
       {(hasBacking || hasSynth) && (

@@ -70,6 +70,10 @@ export interface PlayAlongSettings {
   cleanBass: boolean;
   /** How loud the song is behind a recording, 0 to 1. */
   recordingSongLevel: number;
+  /** Record films the player with the camera too. */
+  recordVideo: boolean;
+  /** Names of inputs that went through setup, newest first. See `recordSetup.ts`. */
+  recordInputs: string[];
 }
 
 const LATENCY_CLOCK = 2;
@@ -86,6 +90,8 @@ export const DEFAULT_PLAY_ALONG_SETTINGS: PlayAlongSettings = {
   latencyClock: LATENCY_CLOCK,
   cleanBass: true,
   recordingSongLevel: 0.55,
+  recordVideo: false,
+  recordInputs: [],
 };
 
 const KEY = "learn-bass.play-along";
@@ -134,6 +140,11 @@ export function sanitizePlayAlongSettings(
       typeof value?.recordingSongLevel === "number" && Number.isFinite(value.recordingSongLevel)
         ? Math.min(1, Math.max(0, value.recordingSongLevel))
         : DEFAULT_PLAY_ALONG_SETTINGS.recordingSongLevel,
+    recordVideo:
+      typeof value?.recordVideo === "boolean" ? value.recordVideo : DEFAULT_PLAY_ALONG_SETTINGS.recordVideo,
+    recordInputs: Array.isArray(value?.recordInputs)
+      ? value.recordInputs.filter((n): n is string => typeof n === "string" && n !== "").slice(0, 8)
+      : [],
   };
 }
 

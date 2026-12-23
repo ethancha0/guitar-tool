@@ -8,9 +8,13 @@ alone does not show.
 | --- | --- | --- |
 | Play Along scoring, and the open bug list | [play-along-plan.md](play-along-plan.md) | Pluck detection, note matching, loops, synth timing |
 | Recording takes, Review take, sound feedback | [take-recording-plan.md](take-recording-plan.md) | `takeRecorder.ts`, `takes.ts`, `useTakePlayer.ts`, anything that keeps or plays back the player's bass |
-| Record button, Recordings panel, Clean bass | [recorder-plan.md](recorder-plan.md) | `recordings.ts`, `RecordingsPanel.tsx`, `cleanBass.ts`, `cleanBassRender.ts`, the recording parts of `usePlayAlong.ts` and `useTakePlayer.ts` |
+| Record button, Recordings panel, Clean bass, Record video | [recorder-plan.md](recorder-plan.md) | `recordings.ts`, `recordingStore.ts`, `RecordingsPanel.tsx`, `cleanBass.ts`, `cleanBassRender.ts`, `videoTake.ts`, `videoExport.ts`, `useCamera.ts`, the recording parts of `usePlayAlong.ts` and `useTakePlayer.ts` |
+| Recording studio: one-press Record (built), then sound quality, editor, 1080p, clips | [recording-studio-plan.md](recording-studio-plan.md) | `recordSetup.ts`, `RecordOptions.tsx`, `CameraSection.tsx`, and any new recording work |
 | Metronome, rhythm under the tab and the counting line, drills, sound grades (timing, volume, length), saved sessions and progress | [practice-feedback.md](practice-feedback.md) | `metronome.ts`, `counting.ts`, `CountingOverlay.tsx`, `features/drills/`, `takeAnalysis.ts`, `TargetBoxes.tsx`, `practiceSessions.ts`, `supabase/schema.sql` |
 | The coach | [coach.md](coach.md) | Tips, chat, prompts, what is sent to Claude |
+| The voice coach at `/coach` (Coach and Tab mode, live mode, sound and hand checks, note detector accuracy) | [ai-coach.md](ai-coach.md) | `features/coach/`, `lib/coach/live*.ts`, `openaiVoice.ts`, `access.ts`, `app/api/coach/live`, `review`, `voice`, `usage`, `pluckDetector.ts`, `scripts/bass-bench/`, `scripts/bass-model/`, `scripts/coach-replies/`, the `coach_*` tables |
+| Voice coach audit: known holes, evidence, order of work | [ai-coach-audit.md](ai-coach-audit.md) | Improving or auditing `/coach`; update an item's Status when you fix it |
+| Voice coach plan: what "best" means, what to build, research | [ai-coach-plan.md](ai-coach-plan.md) | Any new coach feature, voice, model or camera work |
 | Score-to-recording sync | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md) | `SyncMap`, anchors, alphaTab sync points |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
 
