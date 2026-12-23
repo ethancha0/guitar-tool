@@ -80,7 +80,7 @@ export function isYes(raw: string): boolean {
 
 /** "just the chorus 1 please" -> "chorus 1", to match against part names. */
 export function namedThing(raw: string): string {
-  return norm(stripWake(raw)).replace(FILLER_BEFORE, "").replace(FILLER_AFTER, "").replace(/^((just|do|play|work on|start with|the) )+/, "").trim();
+  return norm(stripWake(raw)).replace(FILLER_BEFORE, "").replace(FILLER_AFTER, "").replace(/^((i|just|want|wanna|like|would|to|do|play|learn|practi[cs]e|work on|start with|start|go into|go to|jump to|take me to|straight|into|the) )+/, "").replace(/ (part|section|bit)$/, "").trim();
 }
 
 /**

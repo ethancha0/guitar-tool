@@ -465,8 +465,9 @@ export interface Focus {
   why: "learn" | "check" | "run";
 }
 
-/** Today's bars, and a learned part to look back at first. */
-export function todays(v: SongView, today: string): { focus: Focus; check: string | null } {
+/** Today's bars, and a learned part to look back at first. `only`: the part they asked for, by its first bar. */
+export function todays(all: SongView, today: string, only?: number): { focus: Focus; check: string | null } {
+  const v = only === undefined ? all : { ...all, goalParts: all.parts.filter((p) => p.from === only) };
   const stale = (b: number) => {
     const s = barStatus(v, b);
     const r = record(v, b);

@@ -135,7 +135,7 @@ export function MiniTab({
           );
         })}
       </svg>
-      {legend.length > 0 && <p className="mt-1 text-[12px] text-ink-muted">{legend.join(" · ")}</p>}
+      <p className="mt-1 text-[12px] text-ink-muted">{["Green: on time", "yellow: a bit off", "pink: wrong or missed", ...legend].join(" · ")}</p>
     </div>
   );
 }

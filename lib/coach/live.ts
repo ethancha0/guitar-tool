@@ -72,7 +72,7 @@ const ALL_TOOLS = [
   {
     name: "set_exercise",
     description:
-      "Set the next exercise. The app plays a click with a two-bar count-in once you finish speaking, and scores the player's take against these notes.",
+      "Set the next exercise. The app plays a click with a two-bar count-in once you finish speaking, and scores the player's take against these notes. In tab mode use set_section, unless they asked for a technique or an exercise, or one move in the bars needs practising alone.",
     input_schema: withSay(EXERCISE_SCHEMA) as unknown as Anthropic.Beta.Messages.BetaTool.InputSchema,
     strict: true,
   },

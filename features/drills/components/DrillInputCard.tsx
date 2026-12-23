@@ -24,9 +24,11 @@ export function DrillInputCard({ d, disabled }: { d: DrillInput; disabled?: bool
   const { level } = useInputMeter(d.input, live);
   const lit = Math.round(Math.min(1, level * 2.2) * METER_BARS);
 
-  // Open the input as soon as the page does, like the Play Along setup.
+  // Open the input as soon as the page does, like the Play Along setup. Only if nothing
+  // has yet: the coach moves this card once the input is ready, and opening it again there
+  // made it not ready, which moved the card back, for ever.
   useEffect(() => {
-    void d.open();
+    if (d.status === "off") void d.open();
     // Once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

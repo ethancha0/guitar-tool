@@ -132,6 +132,9 @@ before fixing.
 | 52 | **Buzz is judged against open strings only.** On the real clips it caught 4 of 56. | Ran, real bass | Heard from the pitch instead: `fretBuzz.ts` | **Done 23 Dec** for notes of 0.3 s and up: 23 of 44 on a buzz take, 2 of 155 clean notes. Fast notes: open |
 | 53 | **Small noises between notes are heard as extra notes:** 61 beside 51 real ones. A bar allows one. | Ran, real bass, but processed sound | `noiseBetween` in `analyzeTake.ts` | **Done 23 Dec.** 42 extras down to 1 on a raw take. They were also flagged "weak" (27 times). Free play still lists them |
 | 54 | The coach can say "Clean" after a take whose extra notes keep the bar from counting. | Read | `extra_notes`: two or more extras is never "Clean" | **Done 23 Dec.** |
+| 55 | **With a song open, the input reopened for ever** and Start stayed off. | Seen in the owner's recording; ran, 702 openings in 6 s | Open it only when it's off | **Done 23 Dec** |
+| 56 | **A silent take turned every note pink** and said nothing. | Seen by the owner; ran | No colours until a note is heard; the coach says it heard nothing | **Done 23 Dec** |
+| 57 | **A warm-up instead of the part they picked.** | Seen by the owner | Start any part they name without Claude; no question when the goal is one part; prompt rule | **Done 23 Dec**, the prompt rule not run with real Claude |
 
 ## Money and safety
 

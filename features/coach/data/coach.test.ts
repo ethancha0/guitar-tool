@@ -128,6 +128,7 @@ describe("answering the opening question", () => {
   it("finds the part they named", () => {
     expect(namedThing("Just the chorus 1 please")).toBe("chorus 1");
     expect(namedThing("let's do the intro")).toBe("intro");
+    for (const t of ["I just want to go into the interlude", "take me to the interlude part", "Can we start with the interlude?", "let's practice the interlude"]) expect(namedThing(t), t).toBe("interlude");
   });
   it("names a weak spot as a button", () => {
     const w = { skill: "sound" as const, issue: "The open A keeps ringing", tabId: null, timesSeen: 1, lastSeenAt: 1, resolved: false };

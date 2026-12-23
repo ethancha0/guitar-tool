@@ -71,6 +71,9 @@ export interface TabSong {
 }
 
 /** The one question a song lesson opens with, and what the buttons offer. */
+/** Said and shown after a count-in with no bass in it. */
+const NOTHING_HEARD = "I didn't hear your bass. Check the cable and the volume, then say “again”.";
+
 export interface Opening {
   focus: Focus;
   /** Their top weak spot, as a button. */
@@ -455,9 +458,11 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (nowMs >= 0 && phaseRef.current === "countin") setPhase("playing");
       const played = notesRef.current.filter((n) => n.timeMs !== null).map((n) => ({ id: n.id, timeMs: n.timeMs!, midi: n.midi, kind: n.kind }));
       const marks = matchTake(expectedRef.current, played, nowMs, ghosts).notes;
-      setLive(marks);
+      // Nothing heard yet: no colours. Silence isn't a row of mistakes, and a tab full of them reads as a take.
+      const heard = notesRef.current.length > 0;
+      setLive(heard ? marks : []);
       // A note is only called wrong or missed once its time has passed.
-      const fresh = marks.filter((n) => n.final && n.verdict !== "hit" && !slipped.has(n.expected.id));
+      const fresh = heard ? marks.filter((n) => n.final && n.verdict !== "hit" && !slipped.has(n.expected.id)) : [];
       if (fresh.length) {
         fresh.forEach((n) => slipped.add(n.expected.id));
         setSlips((n) => n + 1);
@@ -525,7 +530,6 @@ export function useCoachSession(deps: CoachSessionDeps) {
   const ask = useCallback(
     async (kind: LiveRequest["kind"], words: string | null, opts: { take?: TakeBundle | null; frames?: string[]; hand?: boolean; labels?: string[]; userLine?: string; heard?: HeardPhrase } = {}) => {
       abortRef.current?.abort();
-      setOpening(null);
       stopShow();
       showNext();
       const abort = new AbortController();
@@ -598,10 +602,12 @@ export function useCoachSession(deps: CoachSessionDeps) {
           } else if (e.type === "text_end") {
             if (!muted()) void mouth().flush();
           } else if (e.type === "exercise") {
+            setOpening(null);
             if (modeRef.current === "tab") sectionRef.current = null;
             applyExercise(e.exercise, 0, !!opts.take);
             arm = true;
           } else if (e.type === "section") {
+            setOpening(null);
             arm = applySection(e.section, !!opts.take) || arm;
           } else if (e.type === "guide") {
             setGuide(e.guide);
@@ -731,6 +737,9 @@ export function useCoachSession(deps: CoachSessionDeps) {
   const answerOpening = (choice: "focus" | "spot" | "pick") => {
     const o = openingRef.current;
     if (!o) return;
+    // The question stays up while something else is answered, so a reply may still be coming.
+    dropReply();
+    setOpening(null);
     mouth().hush();
     if (choice === "focus") void startFocus(o.focus);
     else if (choice === "spot" && o.spot) void ask("question", `Let's work on this: ${o.spot.issue}`, { userLine: o.spot.label });
@@ -755,7 +764,17 @@ export function useCoachSession(deps: CoachSessionDeps) {
     if (!ctx || !ring || (!notes.length && !words)) {
       if (phaseRef.current !== "off") setPhase("listening");
       if (late && !words && phaseRef.current !== "off") void armAfterSpeech(late.next);
-      if (exerciseMode && !notes.length && phaseRef.current !== "off") say("app", "Nothing heard. Say “again” when you're ready.");
+      if (exerciseMode && phaseRef.current !== "off") {
+        setLive([]);
+        say("coach", NOTHING_HEARD);
+        setCaption(NOTHING_HEARD);
+        setPhase("speaking");
+        void mouth()
+          .speak(NOTHING_HEARD)
+          .then(() => {
+            if (phaseRef.current === "speaking") setPhase("listening");
+          });
+      }
       return;
     }
     // Timed from the last note they played, which is when they start waiting.
@@ -929,11 +948,14 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const settle = () => heard?.delegation && liveRef.current?.settle(heard.delegation);
     const o = openingRef.current;
     if (o && !segRef.current.playing && planRef.current) {
-      const named = partsNamed(planRef.current.now(), [namedThing(raw)]);
-      const part = planRef.current.now().parts.findLast((p) => p.from <= o.focus.from);
-      if (isYes(raw) || (part && named?.includes(part.from))) {
+      const v = planRef.current.now();
+      const named = partsNamed(v, [namedThing(raw)])?.[0];
+      if (isYes(raw) || named !== undefined) {
         say("you", raw);
         settle();
+        // Any part they name is started here, so it can't turn into something else.
+        const there = named === undefined || v.parts.findLast((p) => p.from <= o.focus.from)?.from === named;
+        if (!there) openingRef.current = { ...o, focus: todays(v, todayHere(), named).focus };
         return answerOpening("focus");
       }
     }
@@ -1287,7 +1309,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
   }, [phase]);
 
   // --- session ------------------------------------------------------------------------------
-  /** `straight`: they asked to keep playing, so the opening question is skipped. */
+  /** `straight`: they asked to keep playing, so the opening question is skipped. So it is when their goal is one part: they've already said what they want. */
   const start = useCallback(async ({ straight = false } = {}) => {
     unlockAudio();
     setLessonEnd(null);
@@ -1325,7 +1347,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     if (isOff()) return;
     if (h && sg && h.song.playable.some(Boolean)) {
       const { focus } = todays(h.now(), todayHere());
-      if (straight) return startFocusRef.current(focus);
+      if (straight || h.now().goalParts.length === 1) return startFocusRef.current(focus);
       const top = spotsFor(allSpotsRef.current, sg.id)[0];
       const line = openingLine(h.now(), todayHere());
       setOpening({ focus, spot: top ? { label: spotLabel(top), issue: top.issue } : null });

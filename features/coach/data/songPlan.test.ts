@@ -178,6 +178,9 @@ describe("today", () => {
     const five = song("abcde");
     expect(todays(songView(five, { ...emptyPlan(), parts: [{ name: "A", from: 1 }] }), D1).focus).toMatchObject({ from: 1, to: 5 });
   });
+  it("goes to the part they ask for, in the goal or not", () => {
+    expect(todays(songView(S, goal()), D1, 21).focus).toMatchObject({ from: 21, to: 24, speed: 60, name: "Interlude", why: "learn" });
+  });
   it("opens with what got better and one question", () => {
     const v = songView(S, { ...play(goal(), 1, 12, D1, true, 100, 3), lastGain: "Verse 1" });
     expect(openingLine(v, D1)).toBe("Last time Verse 1 got steady. First half of Chorus 1 next, or something else?");

@@ -103,7 +103,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `lib/coach/access.ts`, `pricing.ts` | Who may use it, the cap, the usage rows, the prices |
 | `scripts/bass-bench/` | Scores the note detector and sound flags on sampled basses |
 | `scripts/bass-clips/` | The same for recordings of a real bass: what was heard, flagged, and what the coach would say |
-| `scripts/coach-replies/` | `run.mjs`: real Claude replies to 10 made-up situations, checked against the rules (about 5 to 20 cents). `robot.js`: a pretend beginner for the browser |
+| `scripts/coach-replies/` | `run.mjs`: real Claude replies to 12 made-up situations, checked against the rules (about 5 to 20 cents). `robot.js`: a pretend beginner for the browser |
 | `features/coach/components/` | `CoachStage`, `SongSetup` (parts, goal), `SongProgress` (the bar map, before and after a lesson), `InputMonitor` (live level, last note heard, notes in the last 5 s), `MiniTab`, `CameraView`, `ReferenceNotes`, `DebugPanel` |
 
 Small changes outside the folder: `makeClickTrack` in `drills.ts`,
@@ -136,6 +136,12 @@ five tables at the end of `supabase/schema.sql`.
   trust. Don't open live mode to others without counting on the server.
 - **The live mic is never the bass input** (`pickVoiceMic`). If the interface is
   the only input, live mode says so and doesn't start.
+- **Silence has no colours.** Until a note is heard, nothing on the tab is marked. A silent
+  take used to turn every note pink (missed), which read as a perfect take, and "Nothing
+  heard" was only in the log. Now the coach says it. The tab also says what its colours mean.
+- **The input card opens the input only if nothing has yet** (`DrillInputCard`). With a song
+  open the card moves to Options once the input is ready. It used to reopen the input there,
+  which made it not ready and moved it back: 702 openings in 6 s, stuck on "Opening…".
 - **Colours stay up while the take is discussed.** The next tempo is applied
   when the click starts (`armAfterSpeech(next)`), not when the coach talks.
 - **The click's clock is checked during the count-in.** An audio output can say
@@ -380,7 +386,11 @@ Built 23 Dec 2026 to the owner's approved design.
    problems don't count against a bar, and bars that can't be judged are left out.
 4. **Each lesson** starts with one question ("Chorus 1 next, or something else?"). It is
    written locally, costs nothing, and is the only time the coach asks before deciding.
-   A yes or the part's name starts at once; anything else goes to Claude.
+   A yes, or the name of any part, starts at once without Claude. Anything else goes to
+   Claude, and the question stays up until something is set. **When the goal is one part
+   there is no question:** they've already said what they want, so it goes straight in.
+   In a song Claude is told to set the song's bars, never a warm-up. On the first live try
+   (23 Dec) it set open strings instead of the part the player had picked.
 5. **After a take** Claude gets `goalProgress` ("2 of 3 clean takes in a row at goal
    speed"). `plan` is in the stable context and only changes when the goal does.
 6. **After the lesson** the review adds notes per part. Notes on parts that weren't
