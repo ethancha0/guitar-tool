@@ -21,7 +21,7 @@ switched on.
 
 | # | Problem | Checked | Fix | Status |
 | --- | --- | --- | --- | --- |
-| 1 | **The good voice is off on this machine.** `.env.local` has `OPEN_API_KEY`; the code reads `OPENAI_API_KEY`. `COACH_LIVE_USERS` is missing too. Both the natural voice and live mode silently fall back, so you hear the browser's robot voice. | Read | Rename the key, add your account email to `COACH_LIVE_USERS`, restart. Say on screen why the natural voice is off. | Open |
+| 1 | **The good voice is off on this machine.** `.env.local` has `OPEN_API_KEY`; the code reads `OPENAI_API_KEY`. `COACH_LIVE_USERS` is missing too. Both the natural voice and live mode silently fall back, so you hear the browser's robot voice. | Read | Rename the key, add your account email to `COACH_LIVE_USERS`, restart. Say on screen why the natural voice is off. | Keys reported set, 23 Dec (not seen working). Still to do: say on screen when it's off |
 | 2 | **A one-sentence reply isn't spoken until the whole reply has finished**, including the exercise data and a database write. `takeSentences` won't release a sentence at the end of the buffer, and one sentence is the normal reply. | Ran | Send a `text_end` event when Claude's text block ends, and flush then. Write the cost after closing the text, not before `done`. | **Done 22 Dec.** `text_end` event |
 | 3 | **Touching a string while the coach talks cancels the exercise.** Any onset hushes the coach, drops the reply and clears the pending count-in. Putting your hand on the neck is enough. The coach then goes silent until you say "again". | Read | While a count-in is pending, need two or three clear notes to interrupt. If interrupted, keep the exercise and count in once it's quiet. | **Done 22 Dec.** Three notes interrupt (`PlayGate`); the exercise is kept and counts in when they stop |
 | 4 | **The laptop mic as the bass input doesn't work with voice.** The coach's own voice sets off the note detector: 4 s of speech gave about 20 onsets, the first within 0.05 s, even quiet. So it interrupts itself, your talking starts a "take", and your words are then ignored without "hey coach". The click alone was heard as 16 notes. | Ran, with a computer voice fed straight to the detector | Add a mic mode: ignore onsets while the coach talks, tell speech from bass, need headphones for the click. Until then, say plainly that the interface is needed. | Open |
@@ -81,9 +81,9 @@ Known waits, from the code. The waits on Claude, OpenAI and speech recognition a
 
 | # | Problem | Checked | Fix | Status |
 | --- | --- | --- | --- | --- |
-| 22 | **The frets are two fixed points on the screen, but the bass moves.** After a shift, "wrong finger" and "flying finger" are measured against empty space. A changed camera size isn't noticed either. | Read | Follow the neck: re-find it from the picture every second or so, and switch hand checks off when unsure. | Open |
+| 22 | **The frets are two fixed points on the screen, but the bass moves.** After a shift, "wrong finger" and "flying finger" are measured against empty space. A changed camera size isn't noticed either. | Read | Follow the neck: re-find it from the picture every second or so, and switch hand checks off when unsure. | Open. All measured hand checks are **off** since 23 Dec (item 45) |
 | 23 | **The plucking hand is never checked.** Two hands are tracked, one is used. No wrist angle, alternating fingers, anchor or slap thumb. | Read | Send stills of it now; add measured checks later. | Partly: its stills are sent. No measured checks |
-| 24 | Without marking the frets there are no hand checks at all, only stills when asked. | Read | Curl, wrist and thumb need no frets. Run those always. | Open |
+| 24 | Without marking the frets there are no hand checks at all, only stills when asked. | Read | Curl, wrist and thumb need no frets. Run those always. | Open, but only once item 45 is proven |
 | 25 | Pictures for a question are taken after you ask, when you've stopped playing. | Read | Keep the last few seconds of stills and send ones from the take. | **Done 22 Dec.** Stills come from the take. Not tried with a real camera |
 | 26 | Stills are 640 px wide, so fingertips are a few pixels. | Read | Send a crop of the hand at full resolution. | **Done 22 Dec.** Cropped to the hands. Not tried with a real camera |
 | 27 | Confidence comes from MediaPipe's left-or-right score, which isn't how well the hand is seen. | Read | Use steadiness between frames and whether the points are in the picture. | Open |
@@ -96,7 +96,7 @@ is the wrong tool for fast fingers: keep Claude on chosen stills.
 | # | Problem | Checked | Fix | Status |
 | --- | --- | --- | --- | --- |
 | 28 | **Note length is never judged**, though the length is known and the drills already grade it (`takeAnalysis.ts`). Length is half of a bass groove. | Read | Reuse that check. | **Done 22 Dec** for notes let go too soon (`cutShort.ts`). Notes held too long are covered by the muting check |
-| 29 | Never tested on a real bass and interface. All scores are from samples. | Read | Record 20 real takes with known faults and add them to `bass-bench`. | Open |
+| 29 | Never tested on a real bass and interface. All scores are from samples. | Read | Record 20 real takes with known faults and add them to `bass-bench`. | Started 23 Dec: three clips, scored by `scripts/bass-clips`. Results in `ai-coach.md`, "First real clips" |
 | 30 | Weak on slap (one of two slap basses named 14% wrong), fretless and overlapping notes. | From `ai-coach.md`, not re-run | Tune on the recordings from 29. | Open |
 | 31 | Four strings in standard tuning only. | Read | Pass the string count and tuning through. | Open |
 | 39 | **Good slaps were called "not percussive enough".** The brightness rule knew only 4% of real slaps on a labelled bass. | Ran | Trained model (`noteModel.ts`), 94%. Without the trained file the old rule is still used. | **Done 22 Dec.** |
@@ -114,6 +114,24 @@ is the wrong tool for fast fingers: keep Claude on chosen stills.
 | 42 | **On newer Claude models the coach went silent** when it set an exercise: words before a tool call can be hidden. Ran, 6 of 8 replies. | Words moved into the tool's `say` field. | **Done 22 Dec.** |
 | 43 | **"Play that back" while a playback was starting left silence.** Ran. | One path for every replay, always followed by a count-in. | **Done 22 Dec.** |
 | 44 | **Too much on screen.** Setup, log, measurements and cost sat beside the lesson. | See The screen in `ai-coach.md`. | **Done 22 Dec.** |
+
+## Second audit, 23 December 2026
+
+An independent read of the whole coach. Items marked *Ran* were reproduced with made-up notes
+before fixing.
+
+| # | Problem | Checked | Fix | Status |
+| --- | --- | --- | --- | --- |
+| 45 | **The thumb and finger checks had the hand upside down.** The palm was taken to be above the neck; in the picture it is below. A thumb over the top passed, a good one was flagged. | Ran | Geometry turned the right way up, and every measured hand check switched off (`HAND_CHECKS`). | **Off 23 Dec.** Turn on when the tracked fingertip is on the right fret 80% of the time on real video |
+| 46 | **Sound checks listened too early,** by the input delay. At 60 ms: no dead note found, good ones called dead. | Ran | `takeSound` | **Done 23 Dec.** |
+| 47 | **A thump with no pitch counted as a right note.** Four in a row were "Clean". | Ran | `unnamed` in `match.ts` | **Done 23 Dec.** |
+| 48 | **Playing the tab's ghost notes counted as mistakes,** so those bars could never be clean. | Ran | `Exercise.ghosts` | **Done 23 Dec.** The played example still leaves them out |
+| 49 | **"Again" and "stop" didn't cancel the reply on its way.** Its exercise could swap the notes in the middle of the click. | Read | `dropReply` | **Done 23 Dec.** Not tried by voice |
+| 50 | **A knocked string became "the last take".** | Read | `isBump` | **Done 23 Dec.** Not tried with a bass |
+| 51 | **A finger landing just before the note could take the note's place,** and its timing. Seen in the first real clips. | Ran | Named notes are preferred | **Done 23 Dec.** |
+| 52 | **Buzz is judged against open strings only.** On the real clips it caught 4 of 56. | Ran, real bass | Take clean fretted notes too, or use the trained model. Set it on raw WAV | Open. **Next** |
+| 53 | **Small noises between notes are heard as extra notes:** 61 beside 51 real ones. A bar allows one. | Ran, real bass, but processed sound | Measure on raw WAV, then ignore what is far quieter than the notes around it | Open. **Next** |
+| 54 | The coach can say "Clean" after a take whose extra notes keep the bar from counting. | Read | Use one rule for both | Open, with 53 |
 
 ## Money and safety
 

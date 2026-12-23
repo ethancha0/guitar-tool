@@ -27,7 +27,7 @@ import { makeClickTrack } from "@/features/drills/data/drills";
 import { analyzeTake, habitReason, type HandSample, type RawNote, type TakeResult } from "./analyzeTake";
 import { loadUsage, reviewSession, streamCoach, type CoachUsage } from "./coachApi";
 import { loadLastLesson, loadWeakSpots, saveLastLesson, saveSession, saveWeakSpots, type CoachSetup, type StoredTake } from "./coachStore";
-import { expandExercise, totalBars, withBpm, type Exercise, type ExpectedNote } from "./exercise";
+import { expandExercise, expandGhosts, totalBars, withBpm, type Exercise, type ExpectedNote } from "./exercise";
 import { capSentences, hasWake, isYes, namedThing, parseIntent, speechCounts } from "./intents";
 import type { HeardPhrase } from "./liveRules";
 import { LiveVoice, LiveVoiceError, type LiveClosed } from "./liveVoice";
@@ -35,18 +35,18 @@ import { cutReplay, exampleNotes, exerciseKey, noteToReplay, renderNotes, replay
 import { addCandidate, addStill, handCrop, MAX_KEYFRAMES, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
 import { matchTake, MATCH_WINDOW_MS, type NoteMatch } from "./match";
 import { loadNoteModel, type NoteModel } from "./noteModel";
-import { neckFrame, pickFrettingHand, readHand, type Hand, type HandReading } from "./posture";
+import { HAND_CHECKS, neckFrame, pickFrettingHand, readHand, type Hand, type HandReading } from "./posture";
 import type { LastLesson, LiveEvent, LiveRequest, Turn, WeakSpot } from "./protocol";
 import {
   barResults, barStatus, cleanInRow, CLEAN_RUN, focusLine, lessonResult, openingLine, partsNamed, planContext, rangeName, recordTake, setGoal, setNote, todays,
   type Focus, type LessonResult, type PartNote, type SongView,
 } from "./songPlan";
 import { todayHere, useSongPlan } from "./songPlanStore";
-import { SampleRing, TakeSegmenter } from "./takeBuffer";
-import { localVerdict, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
+import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
+import { deadNotes, localVerdict, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
-import { addTurns, cutOff, median, PlayGate, TurnTimer, type OpenTurn, type TurnTiming } from "./turns";
+import { addTurns, cutOff, isBump, median, PlayGate, TurnTimer, type OpenTurn, type TurnTiming } from "./turns";
 import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 import { captureFrame, trackHands } from "./handTracker";
 
@@ -243,7 +243,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     setLog((l) => [...l.slice(-60), line]);
   };
 
-  const neck = useMemo(() => (setup.fret ? neckFrame(setup.fret) : null), [setup.fret]);
+  const neck = useMemo(() => (HAND_CHECKS && setup.fret ? neckFrame(setup.fret) : null), [setup.fret]);
   const neckRef = useRef(neck);
   neckRef.current = neck;
   const setupRef = useRef(setup);
@@ -440,6 +440,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     setPhase("countin");
     const beatMsLen = 60000 / ex.bpm;
     const slipped = new Set<number>();
+    const ghosts = expandGhosts(ex);
     const last = expectedRef.current[expectedRef.current.length - 1];
     const lastNoteMs = last ? last.timeMs + Math.min(last.lengthMs, 1500) : 0;
 
@@ -453,7 +454,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       setBeat(nowMs / beatMsLen);
       if (nowMs >= 0 && phaseRef.current === "countin") setPhase("playing");
       const played = notesRef.current.filter((n) => n.timeMs !== null).map((n) => ({ id: n.id, timeMs: n.timeMs!, midi: n.midi, kind: n.kind }));
-      const marks = matchTake(expectedRef.current, played, nowMs).notes;
+      const marks = matchTake(expectedRef.current, played, nowMs, ghosts).notes;
       setLive(marks);
       // A note is only called wrong or missed once its time has passed.
       const fresh = marks.filter((n) => n.final && n.verdict !== "hit" && !slipped.has(n.expected.id));
@@ -684,7 +685,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     goalProgressRef.current = null;
     if (!h || !m.section || !m.match || !m.exercise || !writtenBpmRef.current) return false;
     const { fromBar, toBar } = m.section;
-    const bars = barResults(m.match, { bpm: m.exercise.bpm, beatsPerBar: m.exercise.beatsPerBar, barOffset: fromBar - 1, complete: m.complete, unsure: unsureNotes(m) });
+    const bars = barResults(m.match, { bpm: m.exercise.bpm, beatsPerBar: m.exercise.beatsPerBar, barOffset: fromBar - 1, complete: m.complete, unsure: unsureNotes(m), dead: deadNotes(m) });
     if (!bars.length) return false;
     bars.forEach((b) => playedBarsRef.current.add(b.bar));
     const speed = Math.round(((m.ownTempoBpm ?? m.exercise.bpm) / writtenBpmRef.current) * 1000) / 10;
@@ -766,13 +767,11 @@ export function useCoachSession(deps: CoachSessionDeps) {
     }
     const first = notes.reduce((m, n) => Math.min(m, n.ctx), Infinity);
     const sliceFrom = Math.min(first, start ?? first) - 0.2;
-    const { samples, startTime } = ring.slice(sliceFrom, ctx.currentTime);
+    const { samples, startTime } = takeSound(ring, sliceFrom, depsRef.current.latencySec(), ctx.currentTime);
     // Without the click, a take is still checked against the exercise if it
     // lines up with it (played at their own tempo); otherwise it's free play.
     const ex = exerciseRef.current;
     const sec = modeRef.current === "tab" ? sectionRef.current : null;
-    // Played before the count-in: the tab must be the one it was checked against.
-    showNext();
     const result = analyzeTake({
       mode: ex ? (sec ? "tab" : "coach") : "free",
       exercise: ex,
@@ -793,6 +792,18 @@ export function useCoachSession(deps: CoachSessionDeps) {
       noteModel: noteModelRef.current,
     });
     handsRef.current = [];
+    // A knocked string isn't their last take: "how was that?" must still mean the real one.
+    if (isBump({ notes: notes.length, clicked: exerciseMode, matched: result.match !== null }) && (!words || lastBundleRef.current)) {
+      stillsRef.current = [];
+      candidatesRef.current = [];
+      timerRef.current.stop();
+      if (words) return handlePhrase(words, heard);
+      if (phaseRef.current !== "off") setPhase("listening");
+      if (late) void armAfterSpeech(late.next);
+      return;
+    }
+    // Played before the count-in: the tab must be the one it was checked against.
+    showNext();
     const progress = progressOf(takeAudioRef.current?.result.measurements ?? null, result.measurements);
     if (result.match) takeAudioRef.current = { audio: { samples, sampleRate: ring.sampleRate, startTime, notes }, result };
     takeStillsRef.current = { at: performance.now(), stills: stillsRef.current };
@@ -894,6 +905,19 @@ export function useCoachSession(deps: CoachSessionDeps) {
   };
   const bump = (k: string, n = 1) => flagCountsRef.current.set(k, (flagCountsRef.current.get(k) ?? 0) + n);
 
+  /**
+   * Drops the reply still being written, and remembers it as cut off. Otherwise
+   * the exercise it was about to set arrives in the middle of what they asked for
+   * instead, and a running click is graded against the wrong notes.
+   */
+  const dropReply = () => {
+    const open = openRef.current;
+    if (!open) return;
+    open.abort.abort();
+    openRef.current = null;
+    historyRef.current = addTurns(historyRef.current, ...cutOff(open.turn, null).turns);
+  };
+
   // --- what the player says ----------------------------------------------------------
   const endSessionRef = useRef<() => void>(() => {});
   /**
@@ -975,17 +999,20 @@ export function useCoachSession(deps: CoachSessionDeps) {
         else void goQuiet();
         return;
       case "again":
-        if (exerciseRef.current) startClick();
-        else void ask("question", raw);
+        if (!exerciseRef.current) return void ask("question", raw);
+        dropReply();
+        startClick();
         return;
       case "example":
         you(raw);
         if (!exerciseRef.current) return void ask("question", raw);
+        dropReply();
         shownRef.current.delete(exerciseKey(exerciseRef.current));
         void armAfterSpeech();
         return;
       case "replay": {
         you(raw);
+        dropReply();
         const t = takeAudioRef.current?.result.match;
         if (!t) return void mouth().speak("Play something first, then I'll play it back.");
         // Same path as a replay the coach chose: hear it, then it's their turn.
@@ -997,6 +1024,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
         return;
       }
       case "stop":
+        dropReply();
         stopClick();
         setPhase("listening");
         return;
@@ -1511,9 +1539,13 @@ export function useCoachSession(deps: CoachSessionDeps) {
     type: (text: string) => handlePhrase(text),
     again: () => {
       timerRef.current.stop();
-      if (exerciseRef.current) startClick();
+      if (!exerciseRef.current) return;
+      dropReply();
+      pendingArmRef.current = false;
+      startClick();
     },
     stopClick: () => {
+      dropReply();
       pendingArmRef.current = false;
       stopShow();
       stopClick();

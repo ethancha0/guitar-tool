@@ -12,17 +12,23 @@
  *    the note's real pluck is.
  *  - An expected note left over with a wrong-pitch note close by is "wrong";
  *    with nothing near it is "missed". Played notes left over are extras.
- *  - A played note with no pitch (heard but not named) matches on timing alone.
+ *  - A played note with no pitch (heard but not named) matches on timing alone,
+ *    but a named one is preferred, and it is counted as `unnamed`: it was in time,
+ *    and nobody knows whether it was right. Too many of those is not "clean".
+ *  - Ghost notes in the tab take the plucks played on them. Leaving one out is
+ *    never a mistake, and playing one is never an extra.
  *
  * Timing bands: tight under 25 ms (green), loose 25-60 ms (yellow), off over
  * 60 ms, a wrong pitch or a miss (red).
  */
 
-import type { ExpectedNote, Technique } from "./exercise";
+import type { ExpectedGhost, ExpectedNote, Technique } from "./exercise";
 
 export const MATCH_WINDOW_MS = 150;
 export const TIGHT_MS = 25;
 export const LOOSE_MS = 60;
+/** An unnamed pluck has to be this much closer than a named one to be taken for the note. */
+const UNNAMED_COST_MS = 75;
 
 export type Band = "tight" | "loose" | "off";
 export type NoteVerdict = "hit" | "wrong" | "missed";
@@ -55,6 +61,8 @@ export interface MatchSummary {
   wrong: number;
   missed: number;
   extras: number;
+  /** Hits with no pitch heard, slaps and pops aside (those are hard to name). */
+  unnamed: number;
   tight: number;
   loose: number;
   off: number;
@@ -66,13 +74,15 @@ export interface MatchSummary {
   spreadMs: number | null;
   /** Share of expected notes in the tight band, 0..100. */
   tightPct: number;
-  /** Every note a hit, none off, at most one extra, and at least half tight. */
+  /** Every note a hit, none off, at most one extra, at least half tight, and nearly all of them named. */
   clean: boolean;
 }
 
 export interface MatchResult {
   notes: NoteMatch[];
   extras: PlayedNote[];
+  /** Plucks that landed on the tab's ghost notes. */
+  ghosts: PlayedNote[];
   summary: MatchSummary;
 }
 
@@ -93,19 +103,30 @@ export function matchTake(
   expected: readonly ExpectedNote[],
   played: readonly PlayedNote[],
   nowMs = Infinity,
+  ghosts: readonly ExpectedGhost[] = [],
 ): MatchResult {
-  const pairs: Array<{ e: number; p: number; dt: number }> = [];
+  // `e` counts the notes first, then the ghosts.
+  const pairs: Array<{ e: number; p: number; dt: number; cost: number }> = [];
   for (let e = 0; e < expected.length; e++) {
     for (let p = 0; p < played.length; p++) {
       const dt = played[p].timeMs - expected[e].timeMs;
       if (Math.abs(dt) > MATCH_WINDOW_MS) continue;
       const m = played[p].midi;
       if (m !== null && pitchClass(m) !== pitchClass(expected[e].midi)) continue;
-      pairs.push({ e, p, dt });
+      pairs.push({ e, p, dt, cost: Math.abs(dt) + (m === null ? UNNAMED_COST_MS : 0) });
     }
   }
-  // Closest first; a named pitch beats an unnamed one at the same distance.
-  pairs.sort((a, b) => Math.abs(a.dt) - Math.abs(b.dt) || nullFirst(played[a.p].midi, played[b.p].midi));
+  const ghostPairs = (named: boolean) =>
+    ghosts.flatMap((g, k) =>
+      played.flatMap((n, p) => {
+        const dt = n.timeMs - g.timeMs;
+        return (n.midi !== null) === named && Math.abs(dt) <= MATCH_WINDOW_MS ? [{ e: expected.length + k, p, dt, cost: Math.abs(dt) }] : [];
+      }),
+    );
+  pairs.push(...ghostPairs(false));
+  // Closest first. A finger landing just before the note is often heard as an
+  // unnamed pluck, and must not take the place of the note itself.
+  pairs.sort((a, b) => a.cost - b.cost);
 
   const eTaken = new Map<number, { p: number; dt: number }>();
   const pTaken = new Set<number>();
@@ -125,6 +146,8 @@ export function matchTake(
       if (Math.abs(dt) <= MATCH_WINDOW_MS) wrongPairs.push({ e, p, dt });
     }
   }
+  // A ghost can come out with a pitch too; whichever it is closer to has it.
+  wrongPairs.push(...ghostPairs(true).filter((q) => !eTaken.has(q.e) && !pTaken.has(q.p)));
   wrongPairs.sort((a, b) => Math.abs(a.dt) - Math.abs(b.dt));
   const eWrong = new Map<number, { p: number; dt: number }>();
   for (const pair of wrongPairs) {
@@ -148,11 +171,18 @@ export function matchTake(
   });
 
   const extras = played.filter((_, p) => !pTaken.has(p) && played[p].timeMs <= nowMs);
-  return { notes, extras, summary: summarize(notes.filter((n) => n.final || n.played), extras.length) };
+  const onGhost = [...eTaken, ...eWrong].filter(([e]) => e >= expected.length).map(([, q]) => played[q.p]);
+  return { notes, extras, ghosts: onGhost, summary: summarize(notes.filter((n) => n.final || n.played), extras.length) };
 }
 
-function nullFirst(a: number | null, b: number | null): number {
-  return (a === null ? 1 : 0) - (b === null ? 1 : 0);
+/** In time, but what note it was couldn't be heard. Slaps and pops often can't be named. */
+export function isUnnamed(n: NoteMatch): boolean {
+  return n.verdict === "hit" && n.played?.midi === null && n.expected.technique !== "slap" && n.expected.technique !== "pop";
+}
+
+/** One unnamed note in four or more is the detector's doing; more than that and the notes weren't checked. */
+export function tooManyUnnamed(unnamed: number, notes: number): boolean {
+  return unnamed > Math.max(notes >= 4 ? 1 : 0, notes * 0.1);
 }
 
 export function summarize(notes: readonly NoteMatch[], extras: number): MatchSummary {
@@ -164,12 +194,14 @@ export function summarize(notes: readonly NoteMatch[], extras: number): MatchSum
   const loose = notes.filter((n) => n.band === "loose").length;
   const wrong = notes.filter((n) => n.verdict === "wrong").length;
   const missed = notes.filter((n) => n.verdict === "missed").length;
+  const unnamed = notes.filter(isUnnamed).length;
   return {
     expected: notes.length,
     hits: hits.length,
     wrong,
     missed,
     extras,
+    unnamed,
     tight,
     loose,
     off: notes.length - tight - loose,
@@ -182,7 +214,7 @@ export function summarize(notes: readonly NoteMatch[], extras: number): MatchSum
     tightPct: notes.length ? Math.round((100 * tight) / notes.length) : 0,
     // Every note right and none off, at most one stray, and mostly tight: a
     // steady 45 ms rush is all "loose" but not clean.
-    clean: notes.length > 0 && notes.every((n) => n.verdict === "hit" && n.band !== "off") && extras <= 1 && tight * 2 >= notes.length,
+    clean: notes.length > 0 && notes.every((n) => n.verdict === "hit" && n.band !== "off") && extras <= 1 && tight * 2 >= notes.length && !tooManyUnnamed(unnamed, notes.length),
   };
 }
 

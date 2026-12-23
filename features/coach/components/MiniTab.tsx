@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { ExpectedNote } from "../data/exercise";
+import type { ExpectedGhost, ExpectedNote } from "../data/exercise";
 import type { RingTail } from "../data/analyzeTake";
 import type { NoteMatch } from "../data/match";
 import { cn } from "@/lib/cn";
@@ -24,6 +24,7 @@ export function MiniTab({
   beatsPerBar,
   slips = 0,
   rings = [],
+  ghosts = [],
 }: {
   notes: readonly ExpectedNote[];
   marks: readonly NoteMatch[];
@@ -34,6 +35,8 @@ export function MiniTab({
   slips?: number;
   /** Notes that kept sounding after they should have stopped, once the take is measured. */
   rings?: readonly RingTail[];
+  /** Ghost notes: drawn, never graded. */
+  ghosts?: readonly ExpectedGhost[];
 }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -50,6 +53,7 @@ export function MiniTab({
   // Only what's on this tab, so a first lesson isn't full of signs it doesn't use.
   const used = new Set<string>(notes.map((n) => n.technique));
   const legend = Object.entries(TECH_NAME).filter(([t]) => used.has(t)).map(([t, name]) => `${TECH[t]} ${name}`);
+  if (ghosts.length > 0) legend.push("x ghost note (not graded)");
   if (rings.length > 0) legend.push("pink dots: kept ringing");
 
   return (
@@ -86,6 +90,18 @@ export function MiniTab({
             />
           );
         })}
+        {ghosts.map((g, i) => (
+          <text
+            key={`g${i}`}
+            x={30 + (g.timeMs / beatMs) * pxPerBeat}
+            y={12 + STRINGS.indexOf(g.string) * rowH + 4}
+            textAnchor="middle"
+            className="fill-ink-muted text-[12px] font-semibold"
+            aria-label={`${NAMES[g.string]} string ghost note`}
+          >
+            x
+          </text>
+        ))}
         {notes.map((n) => {
           const m = byId.get(n.id);
           const x = 24 + (n.timeMs / beatMs) * pxPerBeat + 6;

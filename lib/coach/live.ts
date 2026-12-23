@@ -16,6 +16,7 @@ import type { BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/m
 import { EXERCISE_SCHEMA, parseExercise } from "@/features/coach/data/exercise";
 import type { LiveEvent, LiveRequest } from "@/features/coach/data/protocol";
 import { JPEG_PREFIX } from "@/features/coach/data/protocol";
+import { HAND_CHECKS } from "@/features/coach/data/posture";
 import { isDay } from "@/features/coach/data/songPlan";
 import { liveSystem } from "./livePrompts";
 import { claudeCostUsd, type ClaudeUsage } from "./pricing";
@@ -66,8 +67,8 @@ const withSay = <T extends { required: readonly string[]; properties: object }>(
   properties: { say: SAY, ...schema.properties },
 });
 
-/** The same six tools on every call, in the same order, so the cache holds. */
-export const LIVE_TOOLS = [
+/** Every tool there is. */
+const ALL_TOOLS = [
   {
     name: "set_exercise",
     description:
@@ -137,6 +138,9 @@ export const LIVE_TOOLS = [
     strict: true,
   },
 ] satisfies Anthropic.Beta.Messages.BetaTool[];
+
+/** The same tools on every call, in the same order, so the cache holds. */
+export const LIVE_TOOLS = ALL_TOOLS.filter((t) => HAND_CHECKS || t.name !== "show_hand_guide");
 
 /** Session-stable context first (cached), then earlier turns, then this turn. */
 export function liveRequestBody(req: LiveRequest): BetaMessageStreamParams {

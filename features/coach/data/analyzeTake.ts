@@ -5,7 +5,7 @@
  * ends.
  */
 
-import { openMidi, type Exercise, type ExpectedNote } from "./exercise";
+import { expandGhosts, openMidi, type Exercise, type ExpectedNote } from "./exercise";
 import { pickKeyframes, type KeyframeCandidate } from "./keyframes";
 import { alignFree, matchTake, type AlignedTake, type MatchResult, type PlayedNote } from "./match";
 import { fingerOnNote, habitsOf, pickFrettingHand, readHand, type Hand, type HandReading, type NeckFrame } from "./posture";
@@ -145,7 +145,8 @@ export function analyzeTake(input: TakeInput): TakeResult {
       matchPlayed = aligned.played;
     } else expectedNotes = null;
   }
-  const match = expectedNotes ? matchTake(expectedNotes, matchPlayed) : null;
+  const match = expectedNotes ? matchTake(expectedNotes, matchPlayed, Infinity, expandGhosts(input.exercise)) : null;
+  const ghostIds = new Set(match?.ghosts.map((n) => n.id));
   const expectedByPlayed = new Map<number, ExpectedNote>();
   match?.notes.forEach((m) => m.played && expectedByPlayed.set(m.played.id, m.expected));
 
@@ -172,17 +173,21 @@ export function analyzeTake(input: TakeInput): TakeResult {
     const inp = usable.find((u) => u.id === s.id)!;
     const exp = expectedByPlayed.get(s.id);
     const raw = sorted.find((n) => n.id === s.id)!;
+    // A ghost note is meant to be a dead thump.
+    if (ghostIds.has(s.id)) continue;
     const flags = soundFlags(s, referenceFor(input.reference, inp.string), {
       typical,
       slap: exp?.technique === "slap" || exp?.technique === "pop",
-      // A legato note or an unnamed thump has no pluck of its own to be weak.
-      noAttack: raw.kind === "change" || raw.midi === null,
+      // A legato note has no pluck of its own to be weak or die.
+      noAttack: raw.kind === "change" || (raw.midi === null && !exp),
+      // A written note that came out as a thump with no pitch may well be a dead one.
+      unnamed: raw.midi === null,
     });
     soundFlagsByPlayed.set(s.id, flags);
     for (const f of flags) counts[f] = (counts[f] ?? 0) + 1;
   }
   // A flag here and there is measuring noise; only a pattern is passed on.
-  for (const f of Object.keys(counts) as SoundFlag[]) if (!isSoundPattern(counts[f], stats.length)) delete counts[f];
+  for (const f of Object.keys(counts) as SoundFlag[]) if (!isSoundPattern(counts[f], stats.length - ghostIds.size)) delete counts[f];
   for (const [id, flags] of soundFlagsByPlayed) soundFlagsByPlayed.set(id, flags.filter((f) => counts[f]));
   const hitIds = new Set(match?.notes.filter((n) => n.verdict === "hit" && n.played).map((n) => n.played!.id) ?? []);
   // Muting has its own rule for what's a habit, so it's added after the others are filtered.
@@ -196,7 +201,7 @@ export function analyzeTake(input: TakeInput): TakeResult {
           // A right note is often heard an octave low, above all with a low string ringing
           // under it. What's written says which one it really was.
           const hit = hitIds.has(u.id);
-          return { id: u.id, startSec: u.startSec, midi: hit && exp ? exp.midi : u.midi, string: u.string, lengthSec: exp ? (exp.lengthMs * scale) / 1000 : null };
+          return { id: u.id, startSec: u.startSec, midi: hit && exp ? exp.midi : ghostIds.has(u.id) ? null : u.midi, string: u.string, lengthSec: exp ? (exp.lengthMs * scale) / 1000 : null };
         }),
       )
     : [];

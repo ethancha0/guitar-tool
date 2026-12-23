@@ -28,6 +28,14 @@ export class PlayGate {
   }
 }
 
+/** Fewer notes than this, on their own, is a string knocked while reaching for something. */
+export const TAKE_NOTES = 3;
+
+/** Not a take at all: no click, nothing it lines up with, and only a note or two. */
+export function isBump(o: { notes: number; clicked: boolean; matched: boolean }): boolean {
+  return !o.clicked && !o.matched && o.notes < TAKE_NOTES;
+}
+
 /**
  * History grows to `MAX_TURNS`, then drops to half in one go. Dropping one turn
  * at a time would change the start of every request, and nothing would be cached.

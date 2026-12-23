@@ -38,7 +38,7 @@ take, then the next tempo. It used to be called quiet mode.
    locally ("again", "stop", "go live", "that's it for today"); anything
    else goes to Claude.
 2. Claude answers in speech, and may call a tool: `set_exercise`,
-   `set_section` (Tab mode), `show_hand_guide`, `play_example` or `replay_take`.
+   `set_section` (Tab mode), `play_example` or `replay_take` (`show_hand_guide` is off, see Hand checks).
    **Its words travel inside the tool call, in a `say` field that comes first**
    (`spokenIn` reads it as soon as that string is complete, then sends `text_end`).
    Don't wait for `done` to speak.
@@ -54,7 +54,8 @@ take, then the next tempo. It used to be called quiet mode.
    against the set exercise or section: `alignFree` in `match.ts` lines the
    notes up by pitch and fits your own tempo. If under half the notes line up,
    it's free play: logged, **not commented on**, and attached to your next
-   question ("how was that?").
+   question ("how was that?"). One or two notes on their own are a knocked string
+   (`isBump`): ignored, so "how was that?" still means the take before.
 6. `analyzeTake.ts` runs everything: match, sound, techniques, hand. Then
    `takeSummary.ts` builds the bundle and a **local verdict**, which is what
    you hear if Claude fails, in live mode, or with "just tell me if it's right".
@@ -74,7 +75,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `lingering.ts` | Muting: which older strings are still sounding, under a note or in a rest |
 | `cutShort.ts` | Notes let go too soon |
 | `techniques.ts` | Hammer-on, pull-off, slide, slap/pop checks |
-| `posture.ts` | Fret math from the two-tap calibration, finger-on-fret, curled/flying/thumb-over, habits |
+| `posture.ts` | **Off** (`HAND_CHECKS`). Fret math from the two-tap calibration, finger-on-fret, curled/flying/thumb-over, habits |
 | `keyframes.ts` | Picks the few stills worth sending |
 | `takeSummary.ts` | Local verdict and the bundle sent to Claude |
 | `analyzeTake.ts` | One pure function that runs all of the above on a finished take |
@@ -100,6 +101,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `lib/coach/openaiVoice.ts` | The calls to OpenAI |
 | `lib/coach/access.ts`, `pricing.ts` | Who may use it, the cap, the usage rows, the prices |
 | `scripts/bass-bench/` | Scores the note detector and sound flags on sampled basses |
+| `scripts/bass-clips/` | The same for recordings of a real bass: what was heard, flagged, and what the coach would say |
 | `scripts/coach-replies/` | `run.mjs`: real Claude replies to 10 made-up situations, checked against the rules (about 5 to 20 cents). `robot.js`: a pretend beginner for the browser |
 | `features/coach/components/` | `CoachStage`, `SongSetup` (parts, goal), `SongProgress` (the bar map, before and after a lesson), `InputMonitor` (live level, last note heard, notes in the last 5 s), `MiniTab`, `CameraView`, `ReferenceNotes`, `DebugPanel` |
 
@@ -164,22 +166,39 @@ five tables at the end of `supabase/schema.sql`.
 - **Matching:** a played note counts for an expected one within ±150 ms and the
   same pitch class (octave errors forgiven). Bands: tight < 25 ms, loose 25–60,
   off > 60. A take is "clean" only if every note hit, none off, at most one
-  extra, and at least half tight.
+  extra, at least half tight, and nearly every note named.
+- **A note with no pitch isn't a right note.** It counts as in time (`unnamed`), never as
+  correct: with more than one or a tenth of them the coach says it couldn't make them out,
+  and song bars with that many are left out. It can still be found dead. Slaps and pops are
+  exempt: the detector often can't name them. A named note beats an unnamed one 75 ms
+  closer, because a finger landing just before the pluck is heard as an unnamed note.
+- **Ghost notes in the tab** are kept apart from the graded notes (`Exercise.ghosts`), drawn
+  as an x, and take the plucks played on them. Playing or skipping one is never a mistake.
+- **Two clocks.** Notes have the input delay taken off; the sample ring doesn't. Always cut a
+  take's sound with `takeSound`, or every sound check listens that much too early: at 60 ms
+  it missed every dead note and called good ones dead.
+- **"Again", "stop", "show me" and "play that back" drop a reply still being written**
+  (`dropReply`), or its exercise replaces the notes in the middle of the click.
 - **Verdict order** (`localVerdict`): nothing played → clean (+5 BPM) → wrong
   notes → missed (−10 BPM if over 25% bad) → technique → rushing/dragging (bias
   and mean both ≥ 30 ms) → uneven → sound → posture.
 - **Sound flags compare to your own clean notes** (setup step "Your clean
-  notes"), not fixed levels. Buzz needs that reference.
+  notes"), not fixed levels. Buzz needs that reference. **It barely works yet:** see
+  "First real clips".
 - **A sound flag has to be a pattern:** at least 3 notes and a quarter of the
   take (`isSoundPattern`). One odd note is never mentioned.
 - **Cut short is a sudden drop, not quietness.** Strings fade by themselves, so a note counts
   only if it falls 14 dB within 0.1 s before 60% of its written length, and stays down. On
-  real notes stopped on purpose: 84 of 84 found, 0 of 469 good ones flagged, and no habit
+  real notes cut short on the computer (not by a hand): 84 of 84 found, 0 of 469 good ones flagged, and no habit
   reported on 17 lines by a pro (`scripts/bass-model/cut_score.mjs`).
 - **What each flag looks for.** Dead: the level collapses 90–160 ms after the
   pluck (a short note played on purpose doesn't). Weak: against the take's own typical
   note. Clank: a bright click *and* little body under it. Ringing: see Muting.
-- **Hand checks need calibration:** tap the nut, then the 12th fret, on the
+- **Hand checks are off** (`HAND_CHECKS` in `posture.ts`) until the clips show the tracked
+  fingertip is on the right fret at least 80% of the time. The first version had the hand
+  upside down (the palm is *below* the neck in the picture), so "thumb over" fired on good
+  hands. While off: no fret marking, no finger or thumb claims, no hand guide. Claude still
+  gets stills and may mention only what is plain to see. When on, they need calibration: tap the nut, then the 12th fret, on the
   mirrored preview. Fret n is at L(1−2^(−n/12)) with L = 2 × nut-to-12th.
   Finger-on-fret says "unknown" unless confident. A habit needs 3+ notes.
 - **Half duplex voice** (`useVoice.ts`), unless "I'm on headphones" is on in
@@ -202,8 +221,8 @@ five tables at the end of `supabase/schema.sql`.
 
 The first version's note detector (loudness jumps) and sound flags were wrong
 too often to coach from. Both were rebuilt in Dec 2026 and scored on sampled
-basses with known notes: 6 instruments, 10 patterns, 4 kinds of signal, 7,896
-notes, plus notes with faults added on purpose.
+basses with known notes: 6 instruments, 10 patterns, about 1,900 different notes
+heard through 4 kinds of signal (7,896 in all), plus notes with faults added on purpose.
 
 | Per 100 notes | Before | After |
 | --- | --- | --- |
@@ -218,7 +237,8 @@ notes, plus notes with faults added on purpose.
 Finger and pick basses do best (99% found, about 1% wrong). Weak spots: one of
 the two slap basses (14% wrong), fretless (91% found, 8.5 false changes), and
 notes that overlap (38% exact). Of the added faults it catches 98% of dead
-notes, 98% of buzz and 79% of ringing (the check before `lingering.ts`).
+notes, 98% of buzz (47 of 48, all heavy) and 79% of ringing (the check before
+`lingering.ts`). Quiet buzz, by the same rule: 0 to 24%.
 
 **These are samples, and the faults are simulated. None of it is a real bass
 through a real interface.** Check the Measurements panel on real takes first.
@@ -233,6 +253,29 @@ scripts/bass-bench/run.sh /tmp/bass              # about 25 s
 
 `found` is right pitch at the right time; `+pluck` and `+chg` are notes nobody
 played; flags are false alarms unless marked `BAD:` (a fault that was added).
+
+### First real clips, 23 December 2026
+
+Three clips of the owner's bass, saved as video with Clean bass on, so the sound had been
+gated, compressed and limited. Run with `scripts/bass-clips`:
+
+| | |
+| --- | --- |
+| Clean notes named right, frets 0 to 12, one at a time | 51 of 51 |
+| Clean notes wrongly called buzz / dead / weak | 0 / 0 / 0 of 51 |
+| **Buzz caught** in the clip of buzzing notes | **4 of 56** |
+| Same, if clean *fretted* notes were the comparison | 16 of 56, but 3 of 51 clean ones flagged |
+| Sounds heard between the 51 notes that weren't notes | 61, all but 10 quieter than a pluck |
+
+- **Buzz is compared with open strings** ("Your clean notes" takes only those). Open strings
+  ring far brighter than fretted ones, so the bar is much too high. Not fixed yet: the new
+  comparison should be set on raw recordings.
+- **The extra sounds** (a finger landing, a string let go) would keep every bar from being
+  clean, since only one extra is allowed. Roughly undoing the compression brought 61 down to
+  19 to 37, so measure on raw WAV before touching the detector.
+- The 56 are the loud notes in the clip; nobody has marked which ones really buzz.
+- If that clip is frets 0 to 12 in order, many of its notes sound a half to a whole fret
+  sharp (a guess: pressed hard or pulled sideways), so they'd be called wrong notes too.
 
 Tried and dropped: a fixed look-back for steady ripple (a long one hid fast
 repeats, a short one split a low B in two), so it follows the note's period;
@@ -375,6 +418,9 @@ One rule from the owner: simple, and one thing at a time.
   a real bass, or the account table. That test found the bass input could be opened
   twice at once, with both copies feeding one detector and inventing notes; fixed in
   `bassInput.ts`.
+- `fairGrading.test.ts`: the bugs fixed on 23 Dec 2026 (audit items 46 to 51), with made-up
+  notes. The changes in `useCoachSession.ts` (dropping a reply, ignoring a knocked string)
+  have no test of their own and weren't tried by voice.
 - The hand thresholds (`HAND`, `TECH`) are still first guesses from synthetic data.
 
 ## Muting

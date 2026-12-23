@@ -236,7 +236,7 @@ export function typicalOf(stats: readonly NoteSoundStats[]): TakeTypical | null 
 export function soundFlags(
   stats: NoteSoundStats,
   ref: StringReference | undefined,
-  opts: { slap?: boolean; noAttack?: boolean; typical?: TakeTypical | null } = {},
+  opts: { slap?: boolean; noAttack?: boolean; unnamed?: boolean; typical?: TakeTypical | null } = {},
 ): SoundFlag[] {
   const flags: SoundFlag[] = [];
   if (opts.slap) {
@@ -249,7 +249,7 @@ export function soundFlags(
   if (!opts.slap && !opts.noAttack && cleanFall !== null && stats.collapseDb !== null) {
     if (stats.collapseDb >= SOUND.deadMinDb && stats.collapseDb >= cleanFall + SOUND.deadDb) flags.push("dead");
   }
-  if (!opts.noAttack && opts.typical && stats.attackDb < opts.typical.attackDb - SOUND.weakDb) flags.push("weak");
+  if (!opts.noAttack && !opts.unnamed && opts.typical && stats.attackDb < opts.typical.attackDb - SOUND.weakDb) flags.push("weak");
   return flags;
 }
 

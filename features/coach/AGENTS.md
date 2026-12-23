@@ -40,7 +40,8 @@ useCoachSession -> /api/coach/live (Claude, streamed) -> mouth() -> click -> nex
 - Never commit `public/local-models/` or any recording: the licence forbids sharing them.
 - Live mode never starts by itself, and refuses when the month's cost can't be read.
 - `PluckDetector` is shared with Play Along and drills: run `scripts/bass-bench`
-  before and after touching it.
+  before and after touching it. `scripts/bass-clips` does the same for real recordings.
+- Finger and thumb checks are off (`HAND_CHECKS`) until proven on real video. Don't turn them on to fix a test.
 
 ## Check your work
 

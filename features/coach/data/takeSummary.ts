@@ -10,7 +10,7 @@
 
 import { noteName, stringName, type Exercise, type ExpectedNote } from "./exercise";
 import type { MatchResult, NoteMatch, PlayedNote } from "./match";
-import { gapSpreadMs, transcribe } from "./match";
+import { gapSpreadMs, tooManyUnnamed, transcribe } from "./match";
 import type { Habit, FingerName } from "./posture";
 import type { CutShort } from "./cutShort";
 import type { Muting } from "./lingering";
@@ -57,6 +57,7 @@ export type FixKind =
   | "short"
   | "weak"
   | "clank"
+  | "unclear"
   | "posture";
 
 export interface LocalVerdict {
@@ -84,6 +85,11 @@ export function unsureNotes(m: TakeMeasurements): Set<number> {
     if (n.verdict !== "hit" && (rings[i] || rings[i - 1] || rings[i + 1])) out.add(n.expected.id);
   });
   return out;
+}
+
+/** Expected notes that died as soon as they were plucked. */
+export function deadNotes(m: TakeMeasurements): Set<number> {
+  return new Set([...m.extras].filter(([, x]) => x.sound.includes("dead")).map(([id]) => id));
 }
 
 /** Above this share of wrong and missed notes, the notes themselves come first. */
@@ -134,6 +140,10 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
   }
   const sound = soundProblem(m);
   if (sound) return sound;
+  // In time, but nobody could tell which notes they were: not clean, and not their fault either.
+  if (s && tooManyUnnamed(s.unnamed, s.expected)) {
+    return { fix: "unclear", word: "Again", say: "I couldn't make out all of those notes. Play it once more, and let each one ring.", nextBpm: bpm };
+  }
   const habit = m.posture.habits[0];
   if (habit) {
     const who = FINGER_WORD[habit.finger] ?? habit.finger;
@@ -263,6 +273,7 @@ export function takeBundle(m: TakeMeasurements) {
           wrong: s.wrong,
           missed: s.missed,
           extras: s.extras,
+          unnamed: s.unnamed || undefined,
           tight: s.tight,
           loose: s.loose,
           off: s.off,
@@ -280,7 +291,8 @@ export function takeBundle(m: TakeMeasurements) {
         },
     techniques: m.techniques ? { counts: m.techniques.counts, slap: m.techniques.slap } : null,
     sound: m.sound,
-    posture: m.posture,
+    // Left out while nothing is measured, so an empty list never reads as "the hand is fine".
+    ...(m.posture.cameraOn ? { posture: m.posture } : null),
     keyframes: m.keyframes,
     local: { biggestFix: verdict.fix, suggestedBpm: verdict.nextBpm },
   };
