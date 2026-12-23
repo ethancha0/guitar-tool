@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { ExpectedGhost, ExpectedNote } from "../data/exercise";
 import type { RingTail } from "../data/analyzeTake";
-import { isUnnamed, type NoteMatch } from "../data/match";
+import { isRightNote, isUnnamed, type NoteMatch } from "../data/match";
 import { cn } from "@/lib/cn";
 
 const STRINGS = [4, 3, 2, 1];
@@ -13,7 +13,8 @@ const TECH_NAME: Record<string, string> = { hammer: "hammer-on", pull: "pull-off
 
 /**
  * The expected notes as a small tab, coloured as they are played: green tight,
- * yellow loose, red off, wrong or missed, a dashed outline when something was
+ * yellow for the right note early or late (with the word under the first of a run when
+ * it's well off), pink wrong or missed, a dashed outline when something was
  * played but no single note was heard, and a plus underneath for each note that
  * isn't in the tab. Each note also says it in text for
  * screen readers, so colour is never the only cue.
@@ -61,6 +62,7 @@ export function MiniTab({
   if (marks.some(isUnnamed)) legend.push("dashed: no clear note, pluck one string");
   if (strays.length > 0) legend.push("pink +: extra note");
   if (ghosts.length > 0) legend.push("x ghost note (not graded)");
+  const shift = (m: NoteMatch | undefined) => (!m || !isRightNote(m) || isUnnamed(m) || m.band !== "off" || !m.offsetMs ? null : m.offsetMs > 0 ? "late" : "early");
   if (rings.length > 0) legend.push("pink dots: kept ringing");
 
   return (
@@ -121,11 +123,12 @@ export function MiniTab({
             x
           </text>
         ))}
-        {notes.map((n) => {
+        {notes.map((n, i) => {
           const m = byId.get(n.id);
+          const off = shift(m);
           const x = 24 + (n.timeMs / beatMs) * pxPerBeat + 6;
           const y = 12 + STRINGS.indexOf(n.string) * rowH;
-          const tone = !m || (!m.final && !m.played) ? "idle" : isUnnamed(m) ? "vague" : m.band === "tight" ? "tight" : m.band === "loose" ? "loose" : "off";
+          const tone = !m || (!m.final && !m.played) ? "idle" : isUnnamed(m) ? "vague" : m.band === "tight" ? "tight" : isRightNote(m) ? "loose" : "off";
           const label = `${NAMES[n.string]} string fret ${n.fret}${m?.final || m?.played ? `: ${isUnnamed(m) ? "no clear note" : m.verdict === "hit" ? m.band : m.verdict}` : ""}`;
           return (
             <g key={n.id} aria-label={label}>
@@ -146,6 +149,11 @@ export function MiniTab({
               <text x={x} y={y + 4} textAnchor="middle" className={cn("text-[12px] font-semibold", tone === "idle" ? "fill-ink" : tone === "vague" ? "fill-ink-muted" : "fill-paper")}>
                 {n.fret}
               </text>
+              {off && off !== shift(byId.get(notes[i - 1]?.id)) && (
+                <text x={x} y={12 + 3 * rowH + 25} textAnchor="middle" className="fill-ink-muted text-[11px]">
+                  {off}
+                </text>
+              )}
               {n.technique !== "pluck" && (
                 <text x={x - 14} y={y - 8} className="fill-ink-muted text-[10px]">
                   {TECH[n.technique]}
@@ -155,7 +163,7 @@ export function MiniTab({
           );
         })}
       </svg>
-      <p className="mt-1 text-[12px] text-ink-muted">{["Green: on time", "yellow: a bit off", "pink: wrong or missed", ...legend].join(" · ")}</p>
+      <p className="mt-1 text-[12px] text-ink-muted">{["Green: on time", "yellow: right note, early or late", "pink: wrong or missed", ...legend].join(" · ")}</p>
     </div>
   );
 }

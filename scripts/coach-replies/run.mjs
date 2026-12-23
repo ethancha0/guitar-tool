@@ -64,6 +64,7 @@ const scenarios = {
   clean: { req: ofTake(take({ off: steady })), want: ["exercise"], not: /wrong|late|behind|ring/i },
   wrong: { req: ofTake(take({ off: steady, wrong: [1, 5] })), want: NEXT, say: /\bG\b|fret|third|\bE\b/i },
   late: { req: ofTake(take({ off: late })), want: NEXT, say: /late|behind|drag|click|beat|ahead|sooner|earl/i },
+  rhythm: { req: ofTake(take({ off: (id) => (id >= 3 ? 450 : 5) })), want: NEXT, say: /wait|late|soon|beat|count|hold|long|behind|rush/i, not: /miss|firm|harder|didn't (come|hear)/i },
   strummed: { req: ofTake(take({ off: steady, strummed: true })), want: NEXT, say: /one string|single|one at a time|one note|quiet|mute|strum/i, not: /clean|nice|good|great/i },
   muting: { req: ofTake(take({ off: steady, muting: openE })), want: NEXT, say: /ring|touch|rest|mute|quiet|stop/i },
   better: { req: ofTake(take({ off: steady, missed: [6] }), take({ off: late, missed: [2, 5, 6] })), want: NEXT, say: /better|closer|steadi|nice|good|clean|more|improv|tight|on time/i },

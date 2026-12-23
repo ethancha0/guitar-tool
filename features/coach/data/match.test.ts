@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { expandExercise, parseExercise, repBeats, totalBars, type Exercise } from "./exercise";
-import { alignFree, bandOf, gapSpreadMs, matchTake, transcribe, type PlayedNote } from "./match";
+import { alignFree, bandOf, gapSpreadMs, matchTake, rhythmSlip, transcribe, type PlayedNote } from "./match";
 
 const hammer: Exercise = {
   label: "Hammer A to C",
@@ -49,6 +49,70 @@ describe("exercise", () => {
     expect(parseExercise({ bpm: 60, notes: [] })).toBeNull();
     expect(parseExercise({ bpm: "fast", notes: [{ string: 1, fret: 0, beat: 0 }] })).toBeNull();
     expect(parseExercise(null)).toBeNull();
+  });
+});
+
+/** A line like the owner's: four quarter notes, then one on the "and", at 56 bpm. */
+const line: Exercise = {
+  label: "Verse",
+  bpm: 56,
+  reps: 1,
+  beatsPerBar: 4,
+  notes: [
+    ...[0, 1].map((beat) => ({ string: 2, fret: 1, beat, beats: 1, technique: "pluck" as const })),
+    ...[2, 3].map((beat) => ({ string: 1, fret: 1, beat, beats: 1, technique: "pluck" as const })),
+    ...[3.5, 4.5, 5.5].map((beat) => ({ string: 2, fret: 3, beat, beats: 1, technique: "pluck" as const })),
+    ...[6.5, 7].map((beat) => ({ string: 2, fret: 5, beat, beats: 0.5, technique: "pluck" as const })),
+  ],
+};
+
+describe("right notes at the wrong time", () => {
+  const exp = expandExercise(line);
+  // The fourth note held a whole beat instead of half, and everything after it behind.
+  const held = play(exp, [-20, 15, 20, -10, 540, 450, 225, 330, 250]);
+
+  it("calls them late, not missed and extra", () => {
+    const r = matchTake(exp, held);
+    expect(r.notes.map((n) => n.verdict)).toEqual(["hit", "hit", "hit", "hit", "late", "late", "late", "late", "late"]);
+    expect(r.extras).toEqual([]);
+    expect(r.summary).toMatchObject({ hits: 4, late: 5, early: 0, missed: 0, wrong: 0, clean: false });
+  });
+
+  it("finds the one wait that went wrong", () => {
+    const s = rhythmSlip(matchTake(exp, held).notes)!;
+    expect(s.at.expected.id).toBe(exp[4].id);
+    expect([Math.round(s.writtenMs), Math.round(s.playedMs)]).toEqual([536, 1086]);
+    expect(rhythmSlip(matchTake(exp, play(exp, exp.map(() => 20))).notes)).toBeNull();
+    // A smaller wobble before it isn't the one.
+    expect(rhythmSlip(matchTake(exp, play(exp, [50, -50, 145, 100, 540, 145, -200, 330, 300])).notes)!.at.expected.id).toBe(exp[4].id);
+  });
+
+  it("still calls a note that never came missed, and a wrong one wrong", () => {
+    const some = held.filter((n) => n.id !== 6).map((n) => (n.id === 1 ? { ...n, midi: n.midi! + 2 } : n));
+    const r = matchTake(exp, some);
+    expect(r.notes[1].verdict).toBe("wrong");
+    expect(r.summary).toMatchObject({ missed: 1, wrong: 1, late: 4 });
+  });
+
+  it("doesn't take a note with no pitch, or one past the next note, for a late one", () => {
+    const e = [exp[0], exp[1]];
+    expect(matchTake(e, [{ id: 0, timeMs: 400, midi: null, kind: "pluck" }]).summary).toMatchObject({ late: 0, missed: 2, extras: 1 });
+    const fast = expandExercise({ ...line, bpm: 200 });
+    expect(matchTake([fast[0], fast[1]], [{ id: 0, timeMs: 5, midi: 34, kind: "pluck" }, { id: 1, timeMs: 750, midi: 34, kind: "pluck" }]).notes[1].verdict).toBe("missed");
+  });
+
+  it("while playing: not missed until it can't come any more, and an early one waits for the real one", () => {
+    const four = held.slice(0, 4);
+    const at = (ms: number, notes = four) => matchTake(exp, notes, exp[4].timeMs + ms);
+    expect(at(300).notes[4]).toMatchObject({ verdict: "missed", final: false });
+    expect(at(650).notes[4]).toMatchObject({ verdict: "missed", final: true });
+    // Gone past it: known at once.
+    const past = matchTake(exp, [...four, { ...held[5], timeMs: exp[5].timeMs }], exp[5].timeMs + 1);
+    expect(past.notes[4]).toMatchObject({ verdict: "missed", final: true });
+    // The same pitch 400 ms ahead of the fifth note is neither it nor an extra yet.
+    const ahead = matchTake(exp, [{ id: 0, timeMs: exp[5].timeMs - 400, midi: exp[5].midi, kind: "pluck" }, { id: 1, timeMs: exp[4].timeMs, midi: exp[4].midi, kind: "pluck" }], exp[5].timeMs - 200);
+    expect(ahead.notes[5].played).toBeNull();
+    expect(ahead.extras).toEqual([]);
   });
 });
 

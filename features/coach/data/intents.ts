@@ -104,6 +104,44 @@ export function isEcho(heard: string, spoken: string): boolean {
   return inside / h.length >= 0.6;
 }
 
+/** Said over the coach, one of these is enough: nobody says "wait" to be polite. */
+const CUT_IN = /^(stop|wait|hold on|pause|okay stop|ok stop|no|nope|quiet|shush|enough|hang on|skip)\b/;
+
+/** Enough words to be talk, not a cough: a word that stops, a command, or two words. */
+export function cutsIn(text: string): boolean {
+  const t = norm(stripWake(text));
+  const intent = parseIntent(text);
+  return hasWake(text) || CUT_IN.test(t) || t.includes(" ") || (intent !== null && intent.type !== "ask");
+}
+
+/**
+ * What the player said over the coach, or null when it's only the coach's own voice from
+ * the speakers. The app knows every word the coach is saying, so an echo is a run of
+ * those words in that order, give or take a word misheard. Somebody else's sentence isn't,
+ * even when it is about the same frets.
+ */
+export function saidOver(heard: string, spoken: string): string | null {
+  if (hasWake(heard)) return wakeOnward(heard);
+  const words = heard.trim().split(/\s+/).filter((w) => norm(w));
+  const h = words.map(norm);
+  const s = norm(spoken).split(" ").filter(Boolean);
+  const known = new Set(s);
+  const pairs = new Set(s.slice(1).map((w, i) => `${s[i]} ${w}`));
+  const triples = new Set(s.slice(2).map((w, i) => `${s[i]} ${s[i + 1]} ${w}`));
+  // The mic often has the coach first and the player after: start past the last run of the coach's.
+  let from = 0;
+  for (let i = 0; i + 2 < h.length; i++) if (triples.has(`${h[i]} ${h[i + 1]} ${h[i + 2]}`)) from = i + 3;
+  while (from > 0 && from < h.length && pairs.has(`${h[from - 1]} ${h[from]}`)) from++;
+  const mine = h.slice(from);
+  const text = words.slice(from).join(" ");
+  if (!mine.length) return null;
+  // Half-heard words of the coach's come through as "no" (note) or "stop" (stops).
+  if (CUT_IN.test(mine.join(" ")) && !s.some((w) => w.startsWith(mine[0]))) return text;
+  const own = mine.filter((w, i) => !(i > 0 && pairs.has(`${mine[i - 1]} ${w}`)) && !(i + 1 < mine.length && pairs.has(`${w} ${mine[i + 1]}`)));
+  const fresh = mine.filter((w) => !known.has(w));
+  return own.length >= 3 && own.length / mine.length >= 0.6 && fresh.length >= 2 ? text : null;
+}
+
 /** Splits streamed text into whole sentences to speak, keeping the unfinished rest. */
 export function takeSentences(buffer: string): { sentences: string[]; rest: string } {
   const sentences: string[] = [];

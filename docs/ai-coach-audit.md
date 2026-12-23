@@ -139,6 +139,8 @@ before fixing.
 | 59 | **Strumming passed as right notes,** and extra notes weren't shown while playing. | Seen by the owner; ran, before and after | No pitch, no hit; extras marked live and counted; strumming isn't a try without the click | **Done 23 Dec.** Strums on the beat: about 80% right before, 1% now. Not tried on the real bass live |
 | 60 | **The click was piercing in earphones.** | Heard by the owner; measured | Lower, plain tones, about 8 to 9 dB quieter to the ear | **Done 23 Dec.** By numbers, not by ear |
 | 61 | **One long growl or buzz scored as right notes.** | Seen by the owner; ran, with made-up voices | `heldSound.ts`: wobbles that don't jump like plucks have no note | **Done 23 Dec.** 53 to 58% right before, 5 to 8% now. Singing the right notes in time still passes |
+| 62 | **Right notes played late were called missed, plus extra,** and the coach gave the wrong advice. | Seen in the owner's recording, with sound; ran, before and after | `late` and `early`, yellow on the tab; the coach names the wait that slipped | **Done 23 Dec.** The prompt rule not run with real Claude |
+| 63 | **Talking couldn't stop the coach** without "hey coach" or the headphones setting. | Seen by the owner; ran, before and after | Stops on the first words that aren't its own; a "Stop talking" button | **Done 23 Dec.** Not tried with a real mic |
 
 ## Money and safety
 

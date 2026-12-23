@@ -12,7 +12,7 @@
 import { CLICK } from "@/features/drills/data/drills";
 import type { RawNote } from "./analyzeTake";
 import { expandExercise, repBeats, LEGATO, type Exercise, type ExpectedNote } from "./exercise";
-import type { MatchResult, NoteMatch } from "./match";
+import { rhythmSlip, type MatchResult, type NoteMatch } from "./match";
 
 export interface Demo {
   samples: Float32Array;
@@ -104,12 +104,12 @@ export interface TakeAudio {
   notes: readonly RawNote[];
 }
 
-/** The note worth hearing again: the one asked for, else wrong, else missed, else the furthest off the beat. */
+/** The note worth hearing again: the one asked for, else wrong, else missed, else where the rhythm slipped, else the furthest off the beat. */
 export function noteToReplay(match: MatchResult, wanted: number | null): NoteMatch | null {
   const asked = wanted === null ? undefined : match.notes.find((n) => n.expected.id === wanted);
   if (asked) return asked;
   const worst = [...match.notes].filter((n) => n.verdict === "hit" && n.offsetMs !== null).sort((a, b) => Math.abs(b.offsetMs!) - Math.abs(a.offsetMs!))[0];
-  return match.notes.find((n) => n.verdict === "wrong") ?? match.notes.find((n) => n.verdict === "missed") ?? worst ?? null;
+  return match.notes.find((n) => n.verdict === "wrong") ?? match.notes.find((n) => n.verdict === "missed") ?? rhythmSlip(match.notes)?.at ?? worst ?? null;
 }
 
 export interface Replay {

@@ -10,7 +10,7 @@
 
 import { noteName, stringName, type Exercise, type ExpectedNote } from "./exercise";
 import type { MatchResult, NoteMatch, PlayedNote } from "./match";
-import { extrasAllowed, gapSpreadMs, isUnnamed, tooManyUnnamed, transcribe } from "./match";
+import { extrasAllowed, gapSpreadMs, isRightNote, isUnnamed, rhythmSlip, tooManyUnnamed, transcribe, type RhythmSlip } from "./match";
 import type { Habit, FingerName } from "./posture";
 import type { CutShort } from "./cutShort";
 import type { Muting } from "./lingering";
@@ -47,6 +47,7 @@ export type FixKind =
   | "nothing"
   | "wrong_notes"
   | "missed"
+  | "rhythm"
   | "technique"
   | "rushing"
   | "dragging"
@@ -83,7 +84,7 @@ export function unsureNotes(m: TakeMeasurements): Set<number> {
   const notes = [...m.match.notes].sort((a, b) => a.expected.timeMs - b.expected.timeMs);
   const rings = notes.map((n) => m.extras.get(n.expected.id)?.sound.includes("ringing") ?? false);
   notes.forEach((n, i) => {
-    if (n.verdict !== "hit" && (rings[i] || rings[i - 1] || rings[i + 1])) out.add(n.expected.id);
+    if (!isRightNote(n) && (rings[i] || rings[i - 1] || rings[i + 1])) out.add(n.expected.id);
   });
   return out;
 }
@@ -106,6 +107,17 @@ function mostlyUnnamed(m: TakeMeasurements): boolean {
   if (written.some((n) => n.expected.technique === "slap" || n.expected.technique === "pop") || (m.sound.counts.dead ?? 0) > 0) return false;
   const loose = m.match ? [...written.filter(isUnnamed).map((n) => n.played!), ...m.match.extras.filter((n) => n.midi === null)] : m.played.filter((n) => n.midi === null);
   return loose.length >= 3 && loose.length * 2 > m.played.length;
+}
+
+const BEATS: Record<number, string> = { 0.25: "a quarter of a beat", 0.5: "half a beat", 0.75: "three quarters of a beat", 1: "one beat", 1.5: "a beat and a half", 2: "two beats", 3: "three beats", 4: "four beats" };
+
+/** The wait to fix, in words a beginner can count. */
+export function rhythmWords(s: RhythmSlip, bpm: number | null): string {
+  const e = s.at.expected;
+  const where = `${e.fret ? `fret ${e.fret}` : "the open note"} on the ${stringName(e.string)} string`;
+  const beats = bpm ? BEATS[Math.round((s.writtenMs * bpm) / 15000) / 4] : undefined;
+  const after = beats ? `: it's ${beats} after the note before` : "";
+  return s.playedMs > s.writtenMs ? `Right notes, but you waited too long before ${where}${after}.` : `Right notes, but you rushed into ${where}${after}.`;
 }
 
 /** The one biggest problem, or clean. */
@@ -133,6 +145,17 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
     // A buzzing string starts a fret too high. When buzz is the habit, that's what such "wrong" notes are.
     const buzz = m.sound.counts.buzz ? soundProblem(m) : null;
     if (bad > 0 && buzz?.fix === "buzz" && m.match!.notes.every((n) => n.verdict === "hit" || (n.verdict === "wrong" && n.played?.midi === n.expected.midi + 1))) return buzz;
+    // The fingers did what's written. Being late on one note makes the rest late too, so only the first is named.
+    const moved = s.late + s.early;
+    if (moved > 0 && moved >= bad) {
+      const slip = rhythmSlip(m.match!.notes);
+      return {
+        fix: "rhythm",
+        word: "Close",
+        say: slip ? rhythmWords(slip, bpm) : `Right notes, but ${s.late >= s.early ? "late" : "early"}. Listen for the click and play right on it.`,
+        nextBpm: bpm,
+      };
+    }
     if (s.wrong >= Math.max(1, s.missed) && s.wrong > 0) {
       const w = m.match!.notes.find((n) => n.verdict === "wrong")!;
       return {
@@ -263,13 +286,15 @@ function noteRow(n: NoteMatch, extras: NoteExtras | undefined, tech: TechniqueSu
 }
 
 function problemScore(n: NoteMatch, extras: NoteExtras | undefined): number {
-  return (n.verdict !== "hit" ? 4 : 0) + (n.band === "off" ? 2 : n.band === "loose" ? 1 : 0) + (extras?.sound.length ?? 0);
+  return (isRightNote(n) ? 0 : 4) + (n.band === "off" ? 2 : n.band === "loose" ? 1 : 0) + (extras?.sound.length ?? 0);
 }
 
 /** What goes in the request. Stable key order, so prompt caching keeps working. */
 export function takeBundle(m: TakeMeasurements) {
   const verdict = localVerdict(m);
   const s = m.match?.summary ?? null;
+  const slip = m.match ? rhythmSlip(m.match.notes) : null;
+  const inBeats = (ms: number) => (m.exercise ? Math.round((ms * m.exercise.bpm) / 6000) / 10 : null);
   let notes: ReturnType<typeof noteRow>[] = [];
   if (m.match) {
     const ranked = m.match.notes
@@ -300,6 +325,8 @@ export function takeBundle(m: TakeMeasurements) {
           hits: s.hits,
           wrong: s.wrong,
           missed: s.missed,
+          late: s.late || undefined,
+          early: s.early || undefined,
           extras: s.extras,
           unnamed: s.unnamed || undefined,
           tight: s.tight,
@@ -310,6 +337,9 @@ export function takeBundle(m: TakeMeasurements) {
           spreadMs: s.spreadMs,
         }
       : null,
+    rhythmSlip: slip
+      ? { id: slip.at.expected.id, string: stringName(slip.at.expected.string), fret: slip.at.expected.fret, beatsAfterLastNote: { written: inBeats(slip.writtenMs), played: inBeats(slip.playedMs) } }
+      : undefined,
     notes,
     freePlay: m.match
       ? null
@@ -369,5 +399,5 @@ export function takeLine(m: TakeMeasurements): string {
   if (!s) return `free play: ${m.played.length} notes`;
   const what = m.section ? `bars ${m.section.fromBar}-${m.section.toBar} @${m.section.speedPercent}%` : m.exercise ? `${m.exercise.label} @${m.exercise.bpm}` : "take";
   const tempo = m.ownTempoBpm ? ` (no click, own tempo ${m.ownTempoBpm})` : "";
-  return `${what}${tempo}: ${s.hits}/${s.expected} right${s.unnamed ? `, ${s.unnamed} unclear` : ""}${s.extras ? `, ${s.extras} extra` : ""}, mean ${s.meanAbsMs ?? "-"} ms, main issue ${v.fix}`;
+  return `${what}${tempo}: ${s.hits}/${s.expected} right${s.late + s.early ? `, ${s.late + s.early} right but late or early` : ""}${s.unnamed ? `, ${s.unnamed} unclear` : ""}${s.extras ? `, ${s.extras} extra` : ""}, mean ${s.meanAbsMs ?? "-"} ms, main issue ${v.fix}`;
 }

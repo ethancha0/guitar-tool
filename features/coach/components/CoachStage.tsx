@@ -185,6 +185,11 @@ export function CoachStage() {
           <p className="mr-auto text-[17px] font-semibold" role="status">
             {coach.showing ? SHOWING_WORDS[coach.showing] : PHASE_WORDS[coach.phase]}
           </p>
+          {coach.phase === "speaking" && !coach.showing && (
+            <Button size="sm" variant="secondary" onClick={coach.quiet}>
+              Stop talking
+            </Button>
+          )}
           <Button size="sm" variant="secondary" onClick={() => void coach.end()} disabled={coach.phase === "thinking"}>
             <Square className="h-4 w-4" /> End lesson
           </Button>
@@ -505,7 +510,7 @@ export function CoachStage() {
           </div>
           <SwitchRow
             label="I'm on headphones"
-            detail="Talk over the coach to stop it. Off, the mic can hear the coach, so start with “hey coach” to cut in."
+            detail="Two words over the coach are enough to stop it. On speakers it takes “stop”, “wait” or a few words more, so it doesn't mistake its own voice for yours."
             checked={setup.headphones}
             onChange={() => setSetup({ headphones: !setup.headphones })}
           />

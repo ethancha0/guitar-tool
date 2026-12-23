@@ -10,7 +10,7 @@
  *    between hits.
  */
 
-import type { NoteMatch } from "./match";
+import { isRightNote, type NoteMatch } from "./match";
 import type { NoteStyle } from "./noteModel";
 import { pitchAt, type NoteSoundStats } from "./soundDescriptors";
 import type { Technique } from "./exercise";
@@ -123,7 +123,7 @@ export function checkTechniques(input: TechniqueInput): TechniqueSummary {
   ordered.forEach((m, i) => {
     const want = m.expected.technique;
     const prev = i > 0 ? ordered[i - 1] : null;
-    const heard = m.verdict === "hit" ? heardOf(m, prev, input) : null;
+    const heard = isRightNote(m) ? heardOf(m, prev, input) : null;
     const sound = m.played ? input.sound.get(m.played.id) : undefined;
     const prevSound = prev?.played ? input.sound.get(prev.played.id) : undefined;
 

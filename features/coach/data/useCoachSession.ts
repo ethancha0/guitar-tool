@@ -28,7 +28,7 @@ import { analyzeTake, habitReason, straysSoFar, type HandSample, type RawNote, t
 import { loadUsage, reviewSession, streamCoach, type CoachUsage } from "./coachApi";
 import { loadLastLesson, loadWeakSpots, saveLastLesson, saveSession, saveWeakSpots, type CoachSetup, type StoredTake } from "./coachStore";
 import { expandExercise, expandGhosts, totalBars, withBpm, type Exercise, type ExpectedNote } from "./exercise";
-import { capSentences, hasWake, isYes, parseIntent, speechCounts } from "./intents";
+import { capSentences, cutsIn, hasWake, isYes, parseIntent, speechCounts } from "./intents";
 import type { HeardPhrase } from "./liveRules";
 import { LiveVoice, LiveVoiceError, type LiveClosed } from "./liveVoice";
 import { cutReplay, exampleNotes, exerciseKey, noteToReplay, renderNotes, replayIntro, type Demo, type TakeAudio } from "./demo";
@@ -268,12 +268,12 @@ export function useCoachSession(deps: CoachSessionDeps) {
     natural: usage?.liveAllowed === true && (usage.monthUsd ?? Infinity) < usage.capUsd,
     onPhrase: (t) => onPhraseRef.current(t),
     onBargeIn: () => {
-      if (phaseRef.current === "speaking") {
-        mutedRef.current = openRef.current?.abort ?? null;
-        voiceRef.current.hush();
-        pendingArmRef.current = false;
-        setPhase("listening");
-      }
+      if (phaseRef.current === "off") return;
+      // Dropped, not just silenced: its exercise would count in while they're still talking.
+      dropReply();
+      pendingArmRef.current = false;
+      voiceRef.current.hush();
+      if (phaseRef.current === "speaking") setPhase("listening");
     },
     onSound: () => mark("firstSound"),
     // "Chorus 1" answers "Chorus 1 next?", but is also what the coach just said.
@@ -299,6 +299,14 @@ export function useCoachSession(deps: CoachSessionDeps) {
     if (talking) talkRef.current = [...talkRef.current.slice(-20), { from: now - WORDS_LAG_SEC, to: Infinity }];
     else talkRef.current = talkRef.current.map((t) => (t.to === Infinity ? { ...t, to: now } : t));
   }, [talking]);
+  // Talking stops an example, or the count-in about to start, at the first words. Once the
+  // click runs, what they said no longer counts, so waiting for the end of the phrase loses it.
+  useEffect(() => {
+    if (voiceMode === "live" || clickRef.current || !cutsIn(interim)) return;
+    if (!showRef.current && !pendingArmRef.current) return;
+    pendingArmRef.current = false;
+    showRef.current?.stop();
+  }, [interim, voiceMode]);
   /** Only with no click running: in a take, talking over real notes must not remove them. */
   const dropVoice = () => {
     const { played, voice: said } = withoutTalk(notesRef.current, talkRef.current);
@@ -1031,7 +1039,9 @@ export function useCoachSession(deps: CoachSessionDeps) {
     }
     const bassActive = segRef.current.playing || clickRef.current !== null;
     // Live mode has the player's own mic, so a plain command counts mid-click.
-    if (!speechCounts(raw, clickRef.current ? "take" : bassActive ? "around" : "quiet") && !(heard && command)) return void settle();
+    // So does one in the count-in ("stop", "show me"): nothing is being played yet.
+    const early = phaseRef.current === "countin" && command && intent.type !== "again";
+    if (!speechCounts(raw, clickRef.current ? "take" : bassActive ? "around" : "quiet") && !(heard && command) && !early) return void settle();
     // Speaking ends a take that's under way.
     if (bassActive && !command) {
       const ours = !heard || heard.delegation !== null;
@@ -1629,6 +1639,14 @@ export function useCoachSession(deps: CoachSessionDeps) {
       dropReply();
       pendingArmRef.current = false;
       startClick();
+    },
+    /** Stop talking: the rest of the reply, and the count-in it was leading to, are dropped. */
+    quiet: () => {
+      dropReply();
+      pendingArmRef.current = false;
+      mouth().hush();
+      stopShow();
+      if (phaseRef.current === "speaking") setPhase("listening");
     },
     stopClick: () => {
       dropReply();

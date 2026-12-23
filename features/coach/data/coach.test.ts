@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeTake, type RawNote } from "./analyzeTake";
 import { expandExercise, type Exercise } from "./exercise";
-import { capSentences, hasWake, isEcho, isHandQuestion, isYes, parseIntent, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
+import { capSentences, cutsIn, hasWake, isEcho, isHandQuestion, isYes, parseIntent, saidOver, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
 import { addCandidate, addStill, handCrop, pickKeyframes, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
 import { isLiveRequest, isReviewReply, isReviewRequest, type LiveRequest } from "./protocol";
 import { localVerdict, progressOf, takeBundle, takeLine } from "./takeSummary";
@@ -113,6 +113,25 @@ describe("voice intents", () => {
   it("the coach's own voice from the speakers is not a barge-in", () => {
     expect(isEcho("press closer to the fret", "Clean. Press closer to the fret next time.")).toBe(true);
     expect(isEcho("wait what about my thumb", "Clean. Again at 80.")).toBe(false);
+  });
+
+  it("talking over the coach is told apart from the coach's own voice", () => {
+    const said = "Way better. That thickest-string note was fret 2, so press just behind the first metal bar.";
+    // Its own voice, whole, half heard, and with words misheard.
+    for (const echo of ["way better", "way better that thickest string", "that thickest string note was fret 2 so press", "way better the thickest string no", "that thickest string note was threat to so press just behind the first medal bar", "way butter that thickest string"]) expect(saidOver(echo, said)).toBeNull();
+    // Theirs, alone or after some of the coach's.
+    expect(saidOver("stop", said)).toBe("stop");
+    expect(saidOver("wait", said)).toBe("wait");
+    expect(saidOver("can we do the chorus instead", said)).toBe("can we do the chorus instead");
+    expect(saidOver("Way better that thickest string can we do the chorus instead", said)).toBe("can we do the chorus instead");
+    expect(saidOver("hey coach slower", said)).toBe("hey coach slower");
+    // About the same note, in their own words.
+    expect(saidOver("is that note supposed to buzz like this", said)).toBe("is that note supposed to buzz like this");
+  });
+
+  it("a cough doesn't cut the coach off, a word that stops does", () => {
+    expect(["stop", "Wait", "show me", "slow down", "hey coach"].map(cutsIn)).toEqual([true, true, true, true, true]);
+    expect(["", "uh", "the"].map(cutsIn)).toEqual([false, false, false]);
   });
 
   it("speaks whole sentences as they stream in", () => {

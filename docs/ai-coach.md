@@ -189,6 +189,18 @@ five tables at the end of `supabase/schema.sql`.
   same pitch class (octave errors forgiven). Bands: tight < 25 ms, loose 25–60,
   off > 60. A take is "clean" only if every note hit, none off, next to no
   extras (one, or one in 25 notes), at least half tight, and nearly every note named.
+- **Late isn't missed.** On the owner's own bass, holding one note a whole beat instead of
+  half put the next five 200 to 550 ms behind. Each was a pink "missed" plus a pink +, and the coach said
+  to pluck more firmly, though every note was right. Now what's left after the ±150 ms pass is
+  lined up in order (`movedPairs`): the right pitch, no further off than the next note along and
+  600 ms at most, is `late` or `early`. It is never a hit and never clean. The coach names the one wait that
+  slipped (`rhythmSlip`, fix `rhythm`), not the notes it dragged along. Live, a note isn't
+  called missed until it can't come any more or a later one is played.
+- **Tab colours:** green tight; yellow the right note early or late, with the word under the first
+  of a run when it's over 60 ms; pink only wrong or missed. The green limit (25 ms) wasn't touched:
+  in that recording the timely notes were 121 ms early to 145 ms late with no steady lean, so no wrong delay
+  setting explains it. The picture and sound of a screen recording aren't lined up well enough
+  to check the delay itself.
 - **A note with no pitch isn't a right note.** It counts as in time (`unnamed`), never as
   a hit, and on the tab it's a dashed outline, not green: with more than one or a tenth of them the coach says it couldn't make them out,
   and song bars with that many are left out. It can still be found dead. Slaps and pops are
@@ -242,14 +254,20 @@ five tables at the end of `supabase/schema.sql`.
   mirrored preview. Fret n is at L(1−2^(−n/12)) with L = 2 × nut-to-12th.
   Finger-on-fret says "unknown" unless confident. A habit needs 3+ notes.
 - **Half duplex voice** (`useVoice.ts`), unless "I'm on headphones" is on in
-  setup: then nothing is dropped and any words over the coach stop it. On laptop speakers the recognizer
+  setup: then nothing is dropped and "stop" or any two words over the coach stop it. On laptop speakers the recognizer
   hears the coach and finalizes that text a second or two after it stops; the
   first version passed it on as the player's words, so the coach answered
   itself in a loop. Now: speech that began while the coach was audible (or
-  0.7 s after) is dropped unless it has "hey coach", the recognizer is reset
+  0.7 s after) is dropped unless it's the player's (next point), the recognizer is reset
   when the coach goes quiet, and for 5 s after, text that's 60%+ the coach's
-  own words is dropped. Barge-in by voice needs "hey coach"; playing a note
-  always interrupts.
+  own words is dropped. Playing a note always interrupts.
+- **Cutting in** works on the first words heard, not at the end of the phrase, and drops the reply
+  and its count-in. It used to need "hey coach" or the headphones setting, so everything else said over the
+  coach was thrown away. The app knows what the coach is saying, so its echo is a run of those
+  words in order (`saidOver`); "stop", "wait" or about three other words are the player. In the
+  app: quiet 0.4 s after the first word, against never. Talking also stops an example or a count-in
+  about to start, and commands work during the count-in. "Stop talking" on screen does the same.
+  Tried with fed-in words only, not a real mic or a real echo.
 - **"Weak" only where it means something.** Legato and unnamed notes are never
   weak (no pluck of their own), plucking spread counts only real plucks that
   hit (over 9 dB), and free play gets no sound verdict at all: songs have soft
