@@ -555,6 +555,15 @@ One rule from the owner: simple, and one thing at a time.
   standby may keep it from speaking after a take (audit item 5). The server logs
   OpenAI's reason if a session is refused. The four tables exist in the project;
   saving to them hasn't been checked.
+- **A line the live voice never says is said by the quiet voice** (`unsaid` in `liveVoice.ts`,
+  wired to `useVoice().speak`). `SpokenWait` gives up after 5 s without the line starting;
+  the line then goes out the other way, the live speaker is turned down in case it wakes up
+  late, and the count-in waits for the other voice. If the provider sends `session.paused`
+  (its docs say it can; not seen), the other voice is used at once until `session.resumed` or
+  anything heard or said. Before this the verdict was simply lost and the click came after 5 s
+  of silence. Tested against the stand-in only. Not known: whether the events arrive on the
+  data channel, and whether a late line really is muted. On speakers the live mic may hear the
+  quiet voice, since the browser's echo cancelling doesn't cover the system voice.
 - **Song goals, 23 Dec 2026:** a whole lesson in headless Chrome with a pretend player and
   a stand-in for Claude: parts, goal, a spoken answer, four takes, bars learned, notes,
   reload. Not tried with real Claude (the prompt changed: run `scripts/coach-replies`),

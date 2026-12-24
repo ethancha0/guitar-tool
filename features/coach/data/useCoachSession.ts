@@ -1210,6 +1210,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
         personality: setupRef.current.personality,
         context: liveContext(),
         onPhrase: (p) => handlePhraseRef.current(p.text, p),
+        // A line the live voice never says is said by the quiet one.
+        unsaid: { say: (text) => voiceRef.current.speak(text), stop: () => voiceRef.current.hush() },
         onInterim: setLiveInterim,
         onCaption: setCaption,
         onSpeaking: (on) => {

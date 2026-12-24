@@ -159,6 +159,58 @@ describe("the live voice", () => {
     expect(ofType("session.commentary.append")[1].delegation_id).toBeNull();
   });
 
+  it("a line it never says is said another way, and the count-in waits for that", async () => {
+    let spoken: (() => void) | null = null;
+    const say = vi.fn((_text: string) => new Promise<void>((r) => (spoken = r)));
+    const v = await LiveVoice.open({ ...options, unsaid: { say, stop: vi.fn() } });
+    let heard = false;
+    void v.speak("Clean. Again at 75.").then(() => (heard = true));
+    // Standby after 20 s without talk: the line is sent, and nothing comes out.
+    await wait(4000);
+    expect(say).not.toHaveBeenCalled();
+    await wait(1500);
+    expect(say).toHaveBeenCalledWith("Clean. Again at 75.");
+    expect(v.speakingRef.current).toBe(true);
+    // If it wakes up late, it isn't heard on top of the other voice.
+    expect(speakers[0].volume).toBe(0);
+    expect(heard).toBe(false);
+    spoken!();
+    await wait(100);
+    expect(heard).toBe(true);
+    expect(v.speakingRef.current).toBe(false);
+  });
+
+  it("a line it does say isn't said twice", async () => {
+    const say = vi.fn(async () => {});
+    const v = await LiveVoice.open({ ...options, unsaid: { say, stop: vi.fn() } });
+    void v.speak("Clean.");
+    await wait(500);
+    loud = 0.1;
+    await wait(1000);
+    loud = 0;
+    await wait(8000);
+    expect(say).not.toHaveBeenCalled();
+  });
+
+  it("paused by the provider: said the other way at once, and hushing stops it", async () => {
+    const stop = vi.fn();
+    const say = vi.fn(() => new Promise<void>(() => {}));
+    const v = await LiveVoice.open({ ...options, unsaid: { say, stop } });
+    event({ type: "session.paused" });
+    void v.speak("One note didn't come through.");
+    await wait(100);
+    expect(say).toHaveBeenCalledWith("One note didn't come through.");
+    // It is told what was said, without being asked to say it.
+    expect(ofType("session.commentary.append")).toEqual([]);
+    expect(ofType("session.thinking.append").at(-1)).toMatchObject({ content: expect.stringContaining("One note didn't come through.") });
+    v.hush();
+    expect(stop).toHaveBeenCalled();
+    // Awake again: back to its own voice.
+    event({ type: "session.resumed" });
+    void v.speak("Clean.");
+    expect(ofType("session.commentary.append")).toHaveLength(1);
+  });
+
   it("an older hand-over is let go when a newer one is answered", async () => {
     const v = await LiveVoice.open(options);
     v.answer("d1");
