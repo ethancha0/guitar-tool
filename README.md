@@ -28,7 +28,7 @@ recording with an alignment pipeline built for real-song tempo drift.
 Library / ImportSongDialog
   -> Songsterr API routes resolve metadata and convert revisions to .gp files
   -> YouTube API routes use yt-dlp + ffprobe/ffmpeg for search and audio import
-  -> tab bytes are stored as song metadata; audio Blob is cached in IndexedDB
+  -> tab bytes are stored as song metadata; audio bytes are cached in IndexedDB
   -> tab/audio files upload to Supabase Storage and metadata to Postgres, then the song is added
   -> player route opens immediately and queues background alignment
 
@@ -58,7 +58,7 @@ Alignment / align/
   available for custom hosts.
 - **Tab import:** Songsterr lookup/download helpers resolve current revisions
   and convert fetched parts into Guitar Pro data for alphaTab.
-- **Persistence:** IndexedDB for large local audio Blobs, localStorage for small
+- **Persistence:** IndexedDB for large local audio files (as bytes, since iOS Safari can refuse Blobs), localStorage for small
   preferences/sync metadata, and Supabase Auth + Postgres + private Storage for
   imports (optional in local development).
 - **Alignment:** TypeScript `SyncMap` utilities plus a Python offline pipeline
