@@ -28,7 +28,7 @@ import { analyzeTake, habitReason, straysSoFar, type HandSample, type RawNote, t
 import { loadUsage, reviewSession, streamCoach, type CoachUsage } from "./coachApi";
 import { loadLastLesson, loadWeakSpots, saveLastLesson, saveSession, saveWeakSpots, type CoachSetup, type StoredTake } from "./coachStore";
 import { expandExercise, expandGhosts, totalBars, withBpm, type Exercise, type ExpectedNote } from "./exercise";
-import { capSentences, cutsIn, hasWake, isYes, parseIntent, speechCounts } from "./intents";
+import { capSentences, cutsIn, hasWake, heardDuring, isYes, parseIntent, speechCounts } from "./intents";
 import type { HeardPhrase } from "./liveRules";
 import { LiveVoice, LiveVoiceError, type LiveClosed } from "./liveVoice";
 import { cutReplay, exampleNotes, exerciseKey, noteToReplay, renderNotes, replayIntro, type Demo, type TakeAudio } from "./demo";
@@ -290,6 +290,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
    * what they said.
    */
   const talkRef = useRef<Talk[]>([]);
+  /** They began a sentence in this count-in. It is often only complete after the first beat. */
+  const talkedInCountInRef = useRef(false);
   const [hearsVoice, setHearsVoice] = useState(false);
   const interim = voiceMode === "live" ? liveInterim : voice.interim;
   const talking = interim !== "";
@@ -297,6 +299,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const now = getAudioContext()?.currentTime;
     if (now === undefined) return;
     if (talking) talkRef.current = [...talkRef.current.slice(-20), { from: now - WORDS_LAG_SEC, to: Infinity }];
+    if (talking && phaseRef.current === "countin") talkedInCountInRef.current = true;
     else talkRef.current = talkRef.current.map((t) => (t.to === Infinity ? { ...t, to: now } : t));
   }, [talking]);
   // Talking stops an example, or the count-in about to start, at the first words. Once the
@@ -468,6 +471,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     showNext();
     mark("countIn");
     lateArmRef.current = null;
+    talkedInCountInRef.current = false;
     gateRef.current.reset();
     liveRef.current?.hold(true);
     const sound = makeClickTrack({ bpm: ex.bpm, beatsPerBar: ex.beatsPerBar, bars: totalBars(ex) }, { countInBars: COUNT_IN_BARS });
@@ -1038,10 +1042,10 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (heard.repeat && command) return void settle();
     }
     const bassActive = segRef.current.playing || clickRef.current !== null;
+    // Nothing is being played in the count-in, so what's said there is for the coach.
+    const where = heardDuring({ click: clickRef.current !== null, countIn: phaseRef.current === "countin" || talkedInCountInRef.current, notes: notesRef.current.length, around: bassActive });
     // Live mode has the player's own mic, so a plain command counts mid-click.
-    // So does one in the count-in ("stop", "show me"): nothing is being played yet.
-    const early = phaseRef.current === "countin" && command && intent.type !== "again";
-    if (!speechCounts(raw, clickRef.current ? "take" : bassActive ? "around" : "quiet") && !(heard && command) && !early) return void settle();
+    if (!speechCounts(raw, where) && !(heard && command)) return void settle();
     // Speaking ends a take that's under way.
     if (bassActive && !command) {
       const ours = !heard || heard.delegation !== null;

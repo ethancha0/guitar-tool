@@ -114,7 +114,7 @@ real bass; **low** = depends on something not seen.
 
 | # | What | Checked | Where | Fix | Sure | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| A1 | A question in the count-in is ignored: not logged, the click goes on. Only "stop", "show me" and the like count there. | Ran, app | `useCoachSession.ts:1043` | Any words but counting along stop the click and are answered. | High | To fix |
+| A1 | A question in the count-in is ignored: not logged, the click goes on. Only "stop", "show me" and the like count there. | Ran, app | `useCoachSession.ts:1043` | Any words but counting along stop the click and are answered. | High | **Fixed**, rerun in the app |
 | A2 | After a question cuts off the coach, or a pending count-in, the answer is given and then nothing: the exercise sits there until they say "again". | Ran, app | `useCoachSession.ts:270`, `:722` | Remember that a count-in was owed, and give it after the answer. | High | To fix |
 | A3 | Playing slowly can't interrupt the coach: three notes must fall within 1.5 s, which quarter notes under 80 bpm never do. The click then starts on top of them. | Ran | `turns.ts:11` | The window follows the exercise's tempo. | High | To fix |
 | A4 | In one-word mode, "stop" said during the word is obeyed and the click starts 1.5 s later anyway, at the new tempo. | Ran, app | `useCoachSession.ts:940` | One path for every local verdict, armed before the word is spoken; never change the notes under a running click. | High | To fix |

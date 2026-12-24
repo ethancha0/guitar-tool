@@ -266,8 +266,13 @@ five tables at the end of `supabase/schema.sql`.
   coach was thrown away. The app knows what the coach is saying, so its echo is a run of those
   words in order (`saidOver`); "stop", "wait" or about three other words are the player. In the
   app: quiet 0.4 s after the first word, against never. Talking also stops an example or a count-in
-  about to start, and commands work during the count-in. "Stop talking" on screen does the same.
+  about to start. "Stop talking" on screen does the same.
   Tried with fed-in words only, not a real mic or a real echo.
+- **Anything said in the count-in counts** (`speechCounts` with `"countin"`), since nothing is being
+  played yet: the click stops and the question is answered. Only counting along ("one two three
+  four"), a filler word or "again" is let go. It used to be commands only, so "wait, which fret?"
+  was dropped without a trace and the take ran on. A sentence begun in the count-in still counts
+  when it is finished after the first beat, as long as no note has been played (`heardDuring`).
 - **"Weak" only where it means something.** Legato and unnamed notes are never
   weak (no pluck of their own), plucking spread counts only real plucks that
   hit (over 9 dB), and free play gets no sound verdict at all: songs have soft

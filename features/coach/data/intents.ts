@@ -83,12 +83,36 @@ export function isYes(raw: string): boolean {
  * phrase, so nothing said in passing ends it. Playing around with no click, a command
  * or two words are enough: the "bass" may be their own voice in the input. A single
  * other word there is likelier an amp in the room.
+ *
+ * The count-in is different: nothing is being played yet, so anything said there is
+ * meant for the coach, unless it's only counting along. "Again" is left out, since the
+ * click is already counting.
  */
-export function speechCounts(text: string, bass: "quiet" | "take" | "around"): boolean {
+export function speechCounts(text: string, bass: Hearing): boolean {
   if (bass === "quiet" || hasWake(text)) return true;
   if (bass === "take") return false;
   const intent = parseIntent(text);
+  if (bass === "countin") return intent !== null && intent.type !== "again" && !countsAlong(text);
   return intent !== null && (intent.type !== "ask" || norm(text).includes(" "));
+}
+
+/** What the bass is doing while something is said. */
+export type Hearing = "quiet" | "countin" | "take" | "around";
+
+/**
+ * `countIn`: the click is counting in, or they began talking while it was (a phrase is
+ * only complete a second later, often past the first beat). `notes`: played since the click began.
+ */
+export function heardDuring(o: { click: boolean; countIn: boolean; notes: number; around: boolean }): Hearing {
+  if (o.click) return o.countIn && o.notes === 0 ? "countin" : "take";
+  return o.around ? "around" : "quiet";
+}
+
+const COUNT_WORDS = new Set("one two three four five six seven eight 1 2 3 4 5 6 7 8 and a e uh um er ok okay yeah yep yes right alright ready go here we cool so".split(" "));
+
+/** Counting along with the click, or a filler word: not something to answer. */
+export function countsAlong(text: string): boolean {
+  return norm(text).split(" ").every((w) => COUNT_WORDS.has(w));
 }
 
 /**

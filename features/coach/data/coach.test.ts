@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeTake, type RawNote } from "./analyzeTake";
 import { expandExercise, type Exercise } from "./exercise";
-import { capSentences, cutsIn, hasWake, isEcho, isHandQuestion, isYes, parseIntent, saidOver, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
+import { capSentences, cutsIn, hasWake, heardDuring, isEcho, isHandQuestion, isYes, parseIntent, saidOver, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
 import { addCandidate, addStill, handCrop, pickKeyframes, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
 import { isLiveRequest, isReviewReply, isReviewRequest, type LiveRequest } from "./protocol";
 import { localVerdict, progressOf, takeBundle, takeLine } from "./takeSummary";
@@ -108,6 +108,24 @@ describe("voice intents", () => {
     expect(hasWake("Okay coach")).toBe(true);
     expect(stripWake("Hey coach, is this right?")).toBe("is this right?");
     expect(isHandQuestion("what should my hand look like")).toBe(true);
+  });
+
+  it("talking in the count-in counts, counting along doesn't", () => {
+    // Nothing is being played yet, so a question there is a question.
+    expect(speechCounts("wait which fret is it", "countin")).toBe(true);
+    expect(speechCounts("which string", "countin")).toBe(true);
+    expect(speechCounts("slower", "countin")).toBe(true);
+    expect(speechCounts("stop", "countin")).toBe(true);
+    expect(speechCounts("show me", "countin")).toBe(true);
+    for (const along of ["one two three four", "1 2 3 4", "one and two and", "okay", "here we go", "um", "ready"]) expect(speechCounts(along, "countin"), along).toBe(false);
+    // The click is already counting: "again" would only start it over.
+    expect(speechCounts("again", "countin")).toBe(false);
+    expect(heardDuring({ click: true, countIn: true, notes: 0, around: false })).toBe("countin");
+    // Once they play, it's a take, and only the wake phrase gets through.
+    expect(heardDuring({ click: true, countIn: true, notes: 2, around: false })).toBe("take");
+    expect(heardDuring({ click: true, countIn: false, notes: 0, around: false })).toBe("take");
+    expect(heardDuring({ click: false, countIn: false, notes: 0, around: true })).toBe("around");
+    expect(heardDuring({ click: false, countIn: false, notes: 0, around: false })).toBe("quiet");
   });
 
   it("the coach's own voice from the speakers is not a barge-in", () => {
