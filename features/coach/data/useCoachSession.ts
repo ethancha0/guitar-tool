@@ -47,7 +47,7 @@ import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
 import { deadNotes, lessonSoFar, localVerdict, nextGo, nothingHeard, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
-import { addTurns, cutOff, gateWindowSec, isBump, median, OwedCountIn, PlayGate, TAKE_NOTES, TurnTimer, withoutTalk, type OpenTurn, type Talk, type TurnTiming } from "./turns";
+import { addTurns, cutOff, gateWindowSec, isBump, median, OwedCountIn, PlayGate, TAKE_NOTES, trackTalk, TurnTimer, withoutTalk, type OpenTurn, type Talk, type TurnTiming } from "./turns";
 import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 import { captureFrame, trackHands } from "./handTracker";
 
@@ -301,9 +301,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
   useEffect(() => {
     const now = getAudioContext()?.currentTime;
     if (now === undefined) return;
-    if (talking) talkRef.current = [...talkRef.current.slice(-20), { from: now - WORDS_LAG_SEC, to: Infinity }];
+    talkRef.current = trackTalk(talkRef.current, talking, now, WORDS_LAG_SEC);
     if (talking && phaseRef.current === "countin") talkedInCountInRef.current = true;
-    else talkRef.current = talkRef.current.map((t) => (t.to === Infinity ? { ...t, to: now } : t));
   }, [talking]);
   // Talking stops an example, or the count-in about to start, at the first words. Once the
   // click runs, what they said no longer counts, so waiting for the end of the phrase loses it.

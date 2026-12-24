@@ -80,6 +80,16 @@ export interface Talk {
   to: number;
 }
 
+/**
+ * They began talking, or finished. A stretch stays open until they finish: closed early,
+ * the rest of a sentence that reaches the bass input counts as playing. `lagSec`: words
+ * show up about this long after they're said.
+ */
+export function trackTalk(talk: readonly Talk[], talking: boolean, now: number, lagSec: number): Talk[] {
+  if (talking) return [...talk.slice(-20), { from: now - lagSec, to: Infinity }];
+  return talk.map((t) => (t.to === Infinity ? { ...t, to: now } : t));
+}
+
 /** Splits off the notes heard while they talked: that was their voice in the bass input, not playing. */
 export function withoutTalk<T extends { ctx: number }>(notes: readonly T[], talk: readonly Talk[]): { played: T[]; voice: number } {
   const played = notes.filter((n) => !talk.some((s) => n.ctx >= s.from && n.ctx <= s.to));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isHandQuestion, parseIntent } from "./intents";
 import { MAX_TURNS, type Turn } from "./protocol";
-import { addTurns, cutOff, gateWindowSec, median, OwedCountIn, PlayGate, TurnTimer, withoutTalk, type OpenTurn } from "./turns";
+import { addTurns, cutOff, gateWindowSec, median, OwedCountIn, PlayGate, trackTalk, TurnTimer, withoutTalk, type OpenTurn } from "./turns";
 
 describe("playing over the coach", () => {
   it("a hand landing on the strings isn't playing; three quick notes are", () => {
@@ -66,6 +66,15 @@ describe("their voice in the bass input", () => {
     const at = (...t: number[]) => t.map((ctx) => ({ ctx }));
     expect(withoutTalk(at(1, 2, 5, 6, 9), [{ from: 4, to: 7 }, { from: 8.5, to: Infinity }])).toEqual({ played: at(1, 2), voice: 3 });
     expect(withoutTalk(at(1, 2), [])).toEqual({ played: at(1, 2), voice: 0 });
+  });
+
+  it("a sentence counts as talking until it ends, not just its first second", () => {
+    const at = (...t: number[]) => t.map((ctx) => ({ ctx }));
+    const voice = at(10, 10.4, 11, 11.6, 12.3, 13, 13.8);
+    const during = trackTalk([], true, 11, 1);
+    expect(withoutTalk(voice, during)).toEqual({ played: [], voice: 7 });
+    const after = trackTalk(during, false, 14.5, 1);
+    expect(withoutTalk([...voice, ...at(15)], after)).toEqual({ played: at(15), voice: 7 });
   });
 });
 
