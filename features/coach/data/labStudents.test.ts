@@ -47,7 +47,11 @@ describe("the lab's students", () => {
 });
 
 describe("the coach is fair to", () => {
-  it.each(["Steady", "Always a bit late", "Always a bit early", "Plays one wrong", "Leaves one", "Last two", "Stops halfway", "Adds notes"])("%s", (who) => {
+  it.each(["Steady", "Shaky", "Comes in", "Slows down", "Always a bit late", "Always a bit early", "Plays one wrong", "Leaves one", "Last two", "Stops halfway", "Adds notes"])("%s", (who) => {
     expect(fairShare(named(who))).toBeGreaterThan(0.88);
+  });
+  // Lower because a same-note exercise hides where the slip was, or it's now and then a real wobble.
+  it.each(["Ordinary", "Holds a note half", "Holds a note a beat"])("%s, most of the time", (who) => {
+    expect(fairShare(named(who))).toBeGreaterThan(0.75);
   });
 });

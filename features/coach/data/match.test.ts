@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { expandExercise, parseExercise, repBeats, totalBars, type Exercise } from "./exercise";
-import { alignFree, bandOf, gapSpreadMs, matchTake, rhythmSlip, transcribe, type PlayedNote } from "./match";
+import { alignFree, bandOf, gapSpreadMs, isClean, matchTake, rhythmSlip, transcribe, type PlayedNote } from "./match";
 
 const hammer: Exercise = {
   label: "Hammer A to C",
@@ -191,6 +191,26 @@ describe("lining a take up in order", () => {
     const t = performance.now();
     for (let k = 0; k < 5; k++) matchTake(long, play(long, long.map(() => 10)));
     expect((performance.now() - t) / 5).toBeLessThan(100);
+  });
+});
+
+describe("clean", () => {
+  const bar = (n: number, off: number[]) => {
+    const exp = expandExercise({ label: "x", bpm: 60, reps: 1, beatsPerBar: 4, notes: Array.from({ length: n }, (_, i) => ({ string: 1, fret: i % 5, beat: (i * 4) / n, beats: 4 / n, technique: "pluck" as const })) });
+    return matchTake(exp, play(exp, exp.map((_, i) => off[i] ?? 0)));
+  };
+  it("is within reach of ordinary hands, and one note may slip", () => {
+    expect(bar(4, [35, -30, 20, -40]).summary.clean).toBe(true);
+    expect(bar(4, [10, 70, -10, 5]).summary.clean).toBe(true);
+    expect(bar(8, [10, 70, -10, 5, 70]).summary.clean).toBe(false);
+    expect(bar(16, [10, 70, -10, 5, 70]).summary.clean).toBe(true);
+  });
+  it("isn't a note that's plainly late, a steady lean, or a short bar with a slip", () => {
+    expect(bar(4, [0, 90, 0, 0]).summary.clean).toBe(false);
+    expect(bar(4, [45, 45, 45, 45]).summary.clean).toBe(false);
+    expect(bar(4, [-45, -45, -45, -45]).summary.clean).toBe(false);
+    expect(bar(2, [0, 70]).summary.clean).toBe(false);
+    expect(isClean([])).toBe(false);
   });
 });
 

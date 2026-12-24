@@ -174,6 +174,8 @@ export function stoppedAt(notes: readonly NoteMatch[]): { played: number; of: nu
 
 const whereWords = (e: ExpectedNote) => `${e.fret ? `fret ${e.fret}` : "the open note"} on the ${stringName(e.string)} string`;
 
+const uneven = (bpm: number | null): LocalVerdict => ({ fix: "uneven_timing", word: "Close", say: "The timing wobbles a bit. Lock onto the click and keep it steady.", nextBpm: bpm });
+
 /** The one biggest problem, or clean. */
 export function localVerdict(m: TakeMeasurements): LocalVerdict {
   const bpm = m.exercise?.bpm ?? null;
@@ -249,7 +251,7 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
         : { fix: "dragging", word: "Close", say: "You're a little behind the click. Play right on it.", nextBpm: bpm };
     }
     if (s.off > 0 || (s.spreadMs ?? 0) > 35) {
-      return { fix: "uneven_timing", word: "Close", say: "The timing wobbles a bit. Lock onto the click and keep it steady.", nextBpm: bpm };
+      return uneven(bpm);
     }
   }
   const sound = soundProblem(m);
@@ -273,6 +275,8 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
           : `Your ${who} flies away from the strings. Keep it close, ready for the next note.`;
     return { fix: "posture", word: "Close", say, nextBpm: bpm };
   }
+  // Every other reason has been ruled out: a bar of it wasn't clean, so the take isn't either.
+  if (s && s.expected > 0 && !s.clean) return uneven(bpm);
   if (!m.match) return { fix: "clean", word: "Clean", say: "Sounds good.", nextBpm: null };
   return { fix: "clean", word: "Clean", say: bpm ? `Clean. Again at ${bpm + 5}.` : "Clean.", nextBpm: bpm ? bpm + 5 : null };
 }

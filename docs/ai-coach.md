@@ -202,6 +202,12 @@ five tables at the end of `supabase/schema.sql`.
   forgiven). Within ±150 ms is a hit; further out is `late` or `early`, never a hit and never clean.
   A slip in time costs once, where it happens, and staying that late afterwards costs almost nothing.
   Bands: tight < 25 ms, loose 25–60, off > 60.
+- **Clean has one rule** (`isClean` in `match.ts`), judged per bar: every note right, within 40 ms of the
+  beat on average, and not leaning early or late by more than 40. In a bar of four or more, one
+  note (or one in eight) may be 60 to 80 ms off. A take is clean when every bar in it is, there's next to no
+  extras (one, or one in 25 notes) and nearly every note was named. It used to be two rules
+  that disagreed, and no note could be over 60 ms off: hands that wobble by 30 ms, ordinary for a
+  beginner, were clean 67% of the time and now 8 in 10 or more (`scripts/coach-lab`). The numbers are a choice, not measured on the owner.
 - **Late isn't missed.** On the owner's own bass, holding one note a whole beat instead of
   half put the next five 200 to 550 ms behind. Each was a pink "missed" plus a pink +, and the coach said
   to pluck more firmly, though every note was right. The coach names the one wait that slipped
@@ -472,8 +478,8 @@ Built 23 Dec 2026 to the owner's approved design.
 3. **Progress is measured per bar** (`barResults`), never judged by a model. *Learning*:
    tried. *Solid*, which counts as learned: three clean takes in a row at the goal's
    speed. *Mastered*: clean again on a later day. Two poor takes in a row drop it a step.
-   Clean means every note right, none off, half of them tight, at most one extra (none, when the
-   take is full of them). Sound
+   A bar is clean by the same rule as a take (`isClean`, below), with at most one extra (none, when
+   the take is full of them). Sound
    problems don't count against a bar, and bars that can't be judged are left out.
 4. **Each lesson** starts with one question ("Chorus 1 next, or something else?"). It is
    written locally, costs nothing, and is the only time the coach asks before deciding.

@@ -12,7 +12,7 @@
  */
 
 import type { TrackTab } from "@/features/player/data/trackSynth";
-import { extrasAllowed, isUnnamed, tooManyUnnamed, type MatchResult } from "./match";
+import { byBar, isClean, extrasAllowed, isUnnamed, tooManyUnnamed, type MatchResult } from "./match";
 
 export const CLEAN_RUN = 3;
 /** This many poor takes in a row, at a speed it was good at, and it drops a step. */
@@ -278,14 +278,12 @@ export interface BarResult {
 }
 
 /**
- * Each bar of a take, clean or not, by the same rule as a whole take: every note
- * right, none off, at least half tight, at most one extra. Bars that can't be
+ * Each bar of a take, clean or not, by the same rule as a whole take (`isClean`), with at
+ * most one extra. Bars that can't be
  * judged are left out: not reached, with a note a ringing string may have hidden, or
  * with several notes that had no clear pitch. A dead note is never clean.
  */
 export function barResults(m: MatchResult, o: { bpm: number; beatsPerBar: number; barOffset: number; complete: boolean; unsure: ReadonlySet<number>; dead?: ReadonlySet<number> }): BarResult[] {
-  const by = new Map<number, MatchResult["notes"]>();
-  for (const n of m.notes) by.set(n.expected.bar, [...(by.get(n.expected.bar) ?? []), n]);
   const barMs = (60000 / o.bpm) * o.beatsPerBar;
   const extras = new Map<number, number>();
   for (const e of m.extras) {
@@ -296,13 +294,12 @@ export function barResults(m: MatchResult, o: { bpm: number; beatsPerBar: number
   const strayLimit = m.extras.length <= extrasAllowed(m.notes.length) ? 1 : 0;
   const reached = Math.max(0, ...m.notes.filter((n) => n.played).map((n) => n.expected.bar));
   const out: BarResult[] = [];
-  for (const [bar, notes] of by) {
+  for (const [bar, notes] of byBar(m.notes)) {
     if (!o.complete && bar >= reached) continue;
     if (notes.some((n) => n.verdict !== "hit" && o.unsure.has(n.expected.id))) continue;
-    const right = notes.every((n) => n.verdict === "hit" && n.band !== "off" && !(isUnnamed(n) && o.dead?.has(n.expected.id)));
-    if (right && tooManyUnnamed(notes.filter(isUnnamed).length, notes.length)) continue;
-    const tight = notes.filter((n) => n.band === "tight").length;
-    out.push({ bar, clean: right && tight * 2 >= notes.length && (extras.get(bar) ?? 0) <= strayLimit });
+    const clean = isClean(notes) && !notes.some((n) => isUnnamed(n) && o.dead?.has(n.expected.id));
+    if (clean && tooManyUnnamed(notes.filter(isUnnamed).length, notes.length)) continue;
+    out.push({ bar, clean: clean && (extras.get(bar) ?? 0) <= strayLimit });
   }
   return out;
 }

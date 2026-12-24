@@ -109,7 +109,7 @@ export interface MatchSummary {
   spreadMs: number | null;
   /** Share of expected notes in the tight band, 0..100. */
   tightPct: number;
-  /** Every note a hit, none off, next to no extras, at least half tight, and nearly all of them named. */
+  /** Every bar is clean (`isClean`), next to no extras, and nearly all the notes named. */
   clean: boolean;
 }
 
@@ -331,6 +331,37 @@ export function tooManyUnnamed(unnamed: number, notes: number): boolean {
  */
 export const extrasAllowed = (notes: number) => Math.max(1, Math.floor(notes / 25));
 
+/** Even a steady beginner puts a note further out than `LOOSE_MS` now and then. Never this far, ms. */
+const SLIP_MS = 80;
+/** Leaning on the beat by more than this is late or early playing, not wobble, ms. */
+const LEAN_MS = 40;
+
+/**
+ * Were these notes played clean? The one rule for it, used for each bar of a take; a take is
+ * clean when all its bars are. Every note is the right one, close to the beat on average and
+ * not leaning early or late. In a bar of four or more, one note (or one in eight) may slip.
+ * It has to be reachable: hands that wobble by 30 ms are ordinary for a beginner.
+ */
+export function isClean(notes: readonly NoteMatch[]): boolean {
+  if (!notes.length || notes.some((n) => n.verdict !== "hit")) return false;
+  const offs = notes.map((n) => n.offsetMs ?? 0);
+  const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+  const slips = notes.length < 4 ? 0 : Math.max(1, Math.floor(notes.length / 8));
+  return (
+    notes.filter((n) => n.band === "off").length <= slips &&
+    offs.every((o) => Math.abs(o) <= SLIP_MS) &&
+    Math.abs(mean(offs)) <= LEAN_MS &&
+    mean(offs.map(Math.abs)) <= LEAN_MS
+  );
+}
+
+/** The notes of each bar, in order. */
+export function byBar(notes: readonly NoteMatch[]): Map<number, NoteMatch[]> {
+  const bars = new Map<number, NoteMatch[]>();
+  for (const n of notes) bars.set(n.expected.bar, [...(bars.get(n.expected.bar) ?? []), n]);
+  return bars;
+}
+
 export function summarize(notes: readonly NoteMatch[], extras: number): MatchSummary {
   const hits = notes.filter((n) => n.verdict === "hit");
   const offsets = hits.map((n) => n.offsetMs ?? 0);
@@ -360,9 +391,7 @@ export function summarize(notes: readonly NoteMatch[], extras: number): MatchSum
         ? Math.round(Math.sqrt(mean(offsets.map((o) => (o - bias) ** 2))))
         : null,
     tightPct: notes.length ? Math.round((100 * tight) / notes.length) : 0,
-    // Every note right and none off, next to no strays, and mostly tight: a
-    // steady 45 ms rush is all "loose" but not clean.
-    clean: notes.length > 0 && notes.every((n) => n.verdict === "hit" && n.band !== "off") && extras <= extrasAllowed(notes.length) && tight * 2 >= notes.length && !tooManyUnnamed(unnamed, notes.length),
+    clean: notes.length > 0 && [...byBar(notes).values()].every(isClean) && extras <= extrasAllowed(notes.length) && !tooManyUnnamed(unnamed, notes.length),
   };
 }
 

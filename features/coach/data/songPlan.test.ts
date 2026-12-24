@@ -116,6 +116,18 @@ describe("bars of a take", () => {
   it("are judged one by one, on the song's bar numbers", () => {
     expect(barResults(hit([5], [9]), opts)).toEqual([{ bar: 13, clean: true }, { bar: 14, clean: false }, { bar: 15, clean: false }]);
   });
+  it("a take is clean exactly when all its bars are: 'Clean' never comes with a bar that isn't", () => {
+    let seed = 3;
+    const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    let clean = 0;
+    for (let k = 0; k < 400; k++) {
+      const m = matchTake(exp, exp.map((e) => ({ id: e.id, timeMs: e.timeMs + (rnd() + rnd() - 1) * 90 + 20, midi: e.midi, kind: "pluck" as const })));
+      if (m.summary.clean) clean++;
+      expect(m.summary.clean).toBe(barResults(m, opts).every((b) => b.clean));
+    }
+    expect(clean).toBeGreaterThan(50);
+    expect(clean).toBeLessThan(350);
+  });
   it("leaves out what can't be judged", () => {
     expect(barResults(hit([5]), { ...opts, unsure: new Set([5]) }).map((r) => r.bar)).toEqual([13, 15]);
     expect(barResults(hit([6, 7, 8, 9, 10, 11]), { ...opts, complete: false })).toEqual([{ bar: 13, clean: true }]);
