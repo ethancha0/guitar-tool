@@ -9,6 +9,11 @@ BENCH_REPO=$PWD node --no-warnings --experimental-transform-types \
   --import ./scripts/bass-bench/register.mjs scripts/coach-lab/run.mjs
 ```
 
+**To play with it yourself**, open `/coach/lab` (`npm run dev`, or any Vercel preview; the live site
+hides it). Pick a student or drag the notes, and the verdict changes as you go. "Copy this take"
+puts it on the clipboard as text, to paste to whoever fixes it. The page and the script share their students
+(`features/coach/data/labStudents.ts`). The page plays fewer takes, so its numbers differ by a few points.
+
 Run it before and after changing `match.ts`, `takeSummary.ts` or the tempo rules. Tune on the
 plain run. Add `--final` (other exercises, tempos and dice) once, at the end: if only the plain
 run got better, the change fits the lab and not the player. To score another checkout, point

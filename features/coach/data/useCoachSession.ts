@@ -37,6 +37,7 @@ import { heldSounds, LEVEL_AFTER_SEC, LEVEL_BEFORE_SEC, noteLevel, withoutHeld, 
 import { isUnnamed, matchTake, MATCH_WINDOW_MS, tooManyUnnamed, type NoteMatch } from "./match";
 import { loadNoteModel, type NoteModel } from "./noteModel";
 import { HAND_CHECKS, neckFrame, pickFrettingHand, readHand, type Hand, type HandReading } from "./posture";
+import { CLICK_TAIL_SEC, COUNT_IN_BARS, READY_PAUSE_MS } from "./pacing";
 import type { LastLesson, LiveEvent, LiveRequest, Turn, WeakSpot } from "./protocol";
 import {
   barResults, barStatus, cleanInRow, CLEAN_RUN, focusLine, lessonResult, openingLine, partAsked, partsNamed, planContext, rangeName, recordTake, setGoal, setNote, todays,
@@ -96,11 +97,6 @@ export interface CoachSessionDeps {
   cameraLive: boolean;
 }
 
-/** After the last note should have ended, the take keeps listening this long. */
-const CLICK_TAIL_SEC = 0.35;
-/** Two bars of count-in, and a pause before it, so there's time to get ready. */
-const COUNT_IN_BARS = 2;
-const READY_PAUSE_MS = 1500;
 /** A click take stops early after this long with nothing played and notes going by. */
 const EARLY_STOP_SEC = 3;
 /** Replies are cut to this many sentences, whatever the model writes. */
