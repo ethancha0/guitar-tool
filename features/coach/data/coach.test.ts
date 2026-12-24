@@ -73,7 +73,7 @@ describe("stopping partway through a take", () => {
     expect(stoppedAt(m.match!.notes)).toMatchObject({ played: 2, of: 4 });
     const v = localVerdict(m);
     expect(v.fix).toBe("stopped");
-    expect(v.say).toBe("Good as far as you went. You stopped before fret 2 on the G string, 2 of 4 notes in. Again, right to the end.");
+    expect(v.say).toBe("Good so far, but you stopped before fret 2 on the G string, 2 of 4 notes in. Again, right to the end.");
     expect(v.nextBpm).toBe(70);
     expect(takeBundle(m)).toMatchObject({ local: { biggestFix: "stopped" }, stopped: { played: 2, of: 4, before: { string: "G", fret: 2 } } });
   });

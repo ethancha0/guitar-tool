@@ -85,6 +85,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `posture.ts` | **Off** (`HAND_CHECKS`). Fret math from the two-tap calibration, finger-on-fret, curled/flying/thumb-over, habits |
 | `keyframes.ts` | Picks the few stills worth sending |
 | `takeSummary.ts` | Local verdict and the bundle sent to Claude |
+| `practice.ts` | What comes after a take: other words, a loop of the hard notes, or Claude |
 | `analyzeTake.ts` | One pure function that runs all of the above on a finished take |
 | `demo.ts` | Showing and replaying: draws the example's sound, cuts their take at one note and makes the right version |
 | `protocol.ts` | Request/response types and their guards (shared by client and routes) |
@@ -257,6 +258,15 @@ five tables at the end of `supabase/schema.sql`.
 - **Verdict order** (`localVerdict`): nothing played → clean (+5 BPM) → stopped → wrong
   notes → missed (−10 BPM if over 25% bad) → technique → rushing/dragging (bias
   and mean both ≥ 30 ms) → uneven → sound → posture.
+- **The same mistake twice changes the exercise** (`Practice` in `practice.ts`), for verdicts the
+  browser says itself. The second time the same written note goes wrong, that note and its
+  neighbours are looped four times, 10 bpm slower; one clean loop gives the whole thing back at
+  the old speed. A mistake with no place (behind the click, wobbling) gets a click 10 bpm slower.
+  Four takes with the same mistake, three missed loops or a third loop of the same line go to
+  Claude with `take.stuck`. One-word mode just slows down. Bars of a song aren't counted while
+  their hard notes are looped. Takes without the click, and takes they talked over, don't count.
+- **No line is said twice running.** Each problem has two or three wordings, all in
+  `practice.ts`; "slower" is said exactly when the click will be slower (tested).
 - **Stopping partway isn't missing notes** (`stoppedAt`): a take that ends in four or more
   written notes nobody played (or two or three, if that's a third of the take), after at least
   two that were, is "stopped". Fewer at the end may only have been too quiet, so the coach says

@@ -45,6 +45,7 @@ import {
 } from "./songPlan";
 import { todayHere, useSongPlan } from "./songPlanStore";
 import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
+import { Practice, type Step } from "./practice";
 import { deadNotes, lessonSoFar, localVerdict, nextGo, nothingHeard, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
@@ -188,6 +189,9 @@ export function useCoachSession(deps: CoachSessionDeps) {
   /** Seconds of live voice in sessions already closed. */
   const liveDoneSecRef = useRef(0);
   const cleanRunRef = useRef(0);
+  const practiceRef = useRef(new Practice());
+  /** The bars the hard notes came from, while those are looped. */
+  const wholeRef = useRef<{ section: Section | null; barOffset: number }>({ section: null, barOffset: 0 });
   const lastHeardRef = useRef("");
   const [usage, setUsage] = useState<CoachUsage | null>(null);
   const usageRef = useRef<CoachUsage | null>(null);
@@ -593,7 +597,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
 
   // --- talking to Claude ----------------------------------------------------------
   const ask = useCallback(
-    async (kind: LiveRequest["kind"], words: string | null, opts: { take?: TakeBundle | null; clicked?: boolean; frames?: string[]; hand?: boolean; labels?: string[]; userLine?: string; heard?: HeardPhrase } = {}) => {
+    async (kind: LiveRequest["kind"], words: string | null, opts: { take?: TakeBundle | null; clicked?: boolean; frames?: string[]; hand?: boolean; labels?: string[]; userLine?: string; heard?: HeardPhrase; step?: Step } = {}) => {
       abortRef.current?.abort();
       stopShow();
       showNext();
@@ -628,7 +632,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
         takeLines: takeLinesRef.current.slice(-10),
         weakSpots: spotsFor(allSpotsRef.current, modeRef.current === "tab" ? (sg?.id ?? null) : null),
         exercise: exerciseRef.current,
-        tab: modeRef.current === "tab" && sg ? tabContext(sg.tab, sg.title, sectionRef.current) : null,
+        tab: modeRef.current === "tab" && sg ? tabContext(sg.tab, sg.title, practiceRef.current.drilling(exerciseRef.current) ? wholeRef.current.section : sectionRef.current) : null,
         frames: opts.frames ?? [],
         handQuestion: opts.hand ?? false,
         frameLabels: opts.labels,
@@ -697,7 +701,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       let localNext: (() => void) | undefined;
       if (failed && !text) {
         // Claude can't be reached: the browser's own verdict, and the lesson goes on by itself.
-        const go = opts.take ? nextGo(localVerdict(lastTakeMeasurementsRef.current!), exerciseRef.current?.bpm ?? null, ceiling()) : null;
+        const go = opts.step ?? (opts.take ? nextGo(localVerdict(lastTakeMeasurementsRef.current!), exerciseRef.current?.bpm ?? null, ceiling()) : null);
         text = go?.say ?? "I can't reach the coach right now. Ask me again in a bit.";
         setCaption(text);
         say("coach", text);
@@ -706,7 +710,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
           mouth().feed(`${text} `);
         }
         if (go && go.bpm !== null && opts.clicked && exerciseRef.current) {
-          localNext = setTempo(go.bpm);
+          localNext = setUp(go);
           arm = true;
         }
       } else {
@@ -957,31 +961,36 @@ export function useCoachSession(deps: CoachSessionDeps) {
     // Kept now, not only at "that's it for today": a closed tab is how most lessons end.
     saveLessonSoFar({ at: Date.now(), ...lessonSoFar(storedTakesRef.current.length, m) }, storedTakesRef.current.length);
     const learnedNow = track(result);
-    cleanRunRef.current = attempt && localVerdict(m).fix === "clean" ? cleanRunRef.current + 1 : 0;
+    const looping = practiceRef.current.drilling(m.exercise);
+    cleanRunRef.current = attempt && !looping && localVerdict(m).fix === "clean" ? cleanRunRef.current + 1 : 0;
+    // Said by the browser itself. Without the click there is no next take to change.
+    const local = verdictOnlyRef.current || liveRef.current !== null;
+    const step = attempt && !words && exerciseMode && local ? practiceRef.current.after(m, ceiling()) : null;
+    if (step?.stuck) bundle.stuck = step.stuck;
 
     if (verdictOnlyRef.current && !words) {
       const v = localVerdict(m);
       chime(ctx, v.word === "Clean");
       // These bars are learned, so this mode moves to the next ones by itself.
       const onto = learnedNow ? todays(planRef.current!.now(), todayHere()).focus : null;
-      const line = onto ? `${v.word}. Now ${onto.name}.` : v.word;
+      const line = onto ? `${v.word}. Now ${onto.name}.` : (step?.word ?? v.word);
       say("coach", line);
       // This mode keeps the loop going on its own: faster when clean, slower when not.
-      const bpm = exerciseRef.current ? nextGo(v, exerciseRef.current.bpm, ceiling()).bpm : null;
+      const go = step ?? (exerciseRef.current ? nextGo(v, exerciseRef.current.bpm, ceiling()) : null);
       if (exerciseMode && onto) sayLocal(line, { countIn: true, next: () => void applySection({ fromBar: onto.from, toBar: onto.to, speedPercent: onto.speed }) });
-      else sayLocal(line, { countIn: exerciseMode && bpm !== null, next: bpm !== null ? setTempo(bpm) : undefined });
+      else sayLocal(line, { countIn: exerciseMode && go !== null && go.bpm !== null, next: go ? setUp(go) : undefined });
       return;
     }
     // Live: the verdict is already known here, so it's said at once instead of
     // waiting for Claude. Claude picks what comes after a run of clean takes.
-    if (liveRef.current && !words && !learnedNow && cleanRunRef.current < CLEAN_RUN) {
+    if (liveRef.current && !words && !learnedNow && cleanRunRef.current < CLEAN_RUN && !step?.stuck) {
       // The sentence names the tempo the click will play, which a song's goal speed can hold back.
-      const go = nextGo(localVerdict(m), exerciseRef.current?.bpm ?? null, ceiling());
+      const go = step ?? nextGo(localVerdict(m), exerciseRef.current?.bpm ?? null, ceiling());
       say("app", line);
       liveRef.current.note(`Measured, the last take: ${line}`);
-      historyRef.current = addTurns(historyRef.current, { role: "user", text: `Take: ${line}` }, { role: "assistant", text: go.say });
+      historyRef.current = addTurns(historyRef.current, { role: "user", text: `Take: ${line}` }, { role: "assistant", text: go.say + (step?.exercise ? ` [set: ${step.exercise.label} @ ${step.exercise.bpm} bpm]` : "") });
       storedTakesRef.current[storedTakesRef.current.length - 1].feedbackText = go.say;
-      sayLocal(go.say, { countIn: exerciseMode && exerciseRef.current !== null && go.bpm !== null, next: go.bpm !== null ? setTempo(go.bpm) : undefined });
+      sayLocal(go.say, { countIn: exerciseMode && exerciseRef.current !== null && go.bpm !== null, next: setUp(go) });
       return;
     }
     if (cleanRunRef.current >= CLEAN_RUN) cleanRunRef.current = 0;
@@ -995,11 +1004,27 @@ export function useCoachSession(deps: CoachSessionDeps) {
     }
     say("app", line);
     if (words && !heard) say("you", words);
-    void ask("take", words, { take: bundle, clicked: exerciseMode, frames, labels, heard, userLine: `Take: ${line}${words ? `. Player said: "${words}"` : ""}` });
+    void ask("take", words, { take: bundle, clicked: exerciseMode, frames, labels, heard, step: step ?? undefined, userLine: `Take: ${line}${words ? `. Player said: "${words}"` : ""}` });
   };
 
   const setTempo = (bpm: number) => () => {
     if (exerciseRef.current) applyExercise(withBpm(exerciseRef.current, bpm), barOffsetRef.current);
+  };
+  /**
+   * Puts what comes next on the stand. Another exercise is there at once, so "stop" and then
+   * "again" plays it, and shows when the coach has finished talking. A new speed is what's
+   * returned: it's set just before the count-in, so the last take's colours stay up until then.
+   */
+  const setUp = (s: { bpm: number | null; exercise?: Exercise | null; change?: Step["change"] }): (() => void) | undefined => {
+    if (!s.exercise) return s.bpm !== null ? setTempo(s.bpm) : undefined;
+    if (s.change === "drill") {
+      wholeRef.current = { section: sectionRef.current, barOffset: barOffsetRef.current };
+      sectionRef.current = null;
+      applyExercise(s.exercise, 0, true);
+    } else {
+      sectionRef.current = wholeRef.current.section;
+      applyExercise(s.exercise, wholeRef.current.barOffset, true);
+    }
   };
   const bump = (k: string, n = 1) => flagCountsRef.current.set(k, (flagCountsRef.current.get(k) ?? 0) + n);
 
@@ -1418,6 +1443,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     storedTakesRef.current = [];
     flagCountsRef.current = new Map();
     cleanRunRef.current = 0;
+    practiceRef.current = new Practice();
     shownRef.current = new Set();
     takeAudioRef.current = null;
     takeStillsRef.current = { at: 0, stills: [] };
