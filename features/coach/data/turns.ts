@@ -28,6 +28,31 @@ export class PlayGate {
   }
 }
 
+/**
+ * A count-in that talking cancelled. They asked something; once it's answered the
+ * count-in is still owed, or the exercise sits there until they think of saying "again".
+ */
+export class OwedCountIn {
+  private owed = false;
+
+  /** Talking stopped a count-in that was coming, or one that was running. */
+  cancelled(): void {
+    this.owed = true;
+  }
+
+  /** They said stop or asked for something else, or a count-in began. */
+  clear(): void {
+    this.owed = false;
+  }
+
+  /** After an answer: true, once, when the count-in should come now. */
+  due(o: { exercise: boolean; armed: boolean }): boolean {
+    const due = this.owed && o.exercise && !o.armed;
+    this.owed = false;
+    return due;
+  }
+}
+
 /** Fewer notes than this, on their own, is a string knocked while reaching for something. */
 export const TAKE_NOTES = 3;
 

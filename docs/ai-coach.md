@@ -273,6 +273,12 @@ five tables at the end of `supabase/schema.sql`.
   four"), a filler word or "again" is let go. It used to be commands only, so "wait, which fret?"
   was dropped without a trace and the take ran on. A sentence begun in the count-in still counts
   when it is finished after the first beat, as long as no note has been played (`heardDuring`).
+- **A count-in a question cancelled comes back after the answer** (`OwedCountIn` in `turns.ts`):
+  whether the question cut off the coach, an example, the pause before the click or the count-in
+  itself. Without it the exercise sat on screen under "Listening" until they said "again". A
+  command ("stop", "wait") clears it, and so does an answer that sets something itself. Not
+  covered: "hang on, I need to tune" goes to Claude as a question, so the click follows its
+  answer; "stop" ends that.
 - **"Weak" only where it means something.** Legato and unnamed notes are never
   weak (no pluck of their own), plucking spread counts only real plucks that
   hit (over 9 dB), and free play gets no sound verdict at all: songs have soft

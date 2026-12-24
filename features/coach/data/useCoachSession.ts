@@ -47,7 +47,7 @@ import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
 import { deadNotes, localVerdict, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
-import { addTurns, cutOff, isBump, median, PlayGate, TAKE_NOTES, TurnTimer, withoutTalk, type OpenTurn, type Talk, type TurnTiming } from "./turns";
+import { addTurns, cutOff, isBump, median, OwedCountIn, PlayGate, TAKE_NOTES, TurnTimer, withoutTalk, type OpenTurn, type Talk, type TurnTiming } from "./turns";
 import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 import { captureFrame, trackHands } from "./handTracker";
 
@@ -226,6 +226,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
   /** A count-in that found the player playing. It goes ahead when they stop. */
   const lateArmRef = useRef<{ next?: () => void } | null>(null);
   const armNo = useRef(0);
+  /** A count-in their question cancelled: it comes back after the answer. */
+  const owedRef = useRef(new OwedCountIn());
   /** The example or replay being heard. */
   const lastLessonRef = useRef<LastLesson | null>(null);
   const showRef = useRef<{ stop: () => void } | null>(null);
@@ -271,6 +273,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (phaseRef.current === "off") return;
       // Dropped, not just silenced: its exercise would count in while they're still talking.
       dropReply();
+      if (pendingArmRef.current || showRef.current) owedRef.current.cancelled();
       pendingArmRef.current = false;
       voiceRef.current.hush();
       if (phaseRef.current === "speaking") setPhase("listening");
@@ -307,6 +310,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
   useEffect(() => {
     if (voiceMode === "live" || clickRef.current || !cutsIn(interim)) return;
     if (!showRef.current && !pendingArmRef.current) return;
+    owedRef.current.cancelled();
     pendingArmRef.current = false;
     showRef.current?.stop();
   }, [interim, voiceMode]);
@@ -471,6 +475,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     showNext();
     mark("countIn");
     lateArmRef.current = null;
+    owedRef.current.clear();
     talkedInCountInRef.current = false;
     gateRef.current.reset();
     liveRef.current?.hold(true);
@@ -723,7 +728,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
       }
       // After hearing the mistake, it's their turn to fix it.
       if (replay && exerciseRef.current) arm = true;
-      if (arm) await armAfterSpeech(undefined, replay ?? undefined);
+      const resume = owedRef.current.due({ exercise: exerciseRef.current !== null, armed: arm }) && kind === "question" && !failed;
+      if (arm || resume) await armAfterSpeech(undefined, replay ?? undefined);
       else {
         await mouth().flush();
         if (pendingArmRef.current) return;
@@ -1046,6 +1052,9 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const where = heardDuring({ click: clickRef.current !== null, countIn: phaseRef.current === "countin" || talkedInCountInRef.current, notes: notesRef.current.length, around: bassActive });
     // Live mode has the player's own mic, so a plain command counts mid-click.
     if (!speechCounts(raw, where) && !(heard && command)) return void settle();
+    // A question stops the count-in, or the one about to start. It comes back after the answer.
+    if (command) owedRef.current.clear();
+    else if (where === "countin" || pendingArmRef.current || showRef.current) owedRef.current.cancelled();
     // Speaking ends a take that's under way.
     if (bassActive && !command) {
       const ours = !heard || heard.delegation !== null;

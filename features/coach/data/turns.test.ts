@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isHandQuestion, parseIntent } from "./intents";
 import { MAX_TURNS, type Turn } from "./protocol";
-import { addTurns, cutOff, median, PlayGate, TurnTimer, withoutTalk, type OpenTurn } from "./turns";
+import { addTurns, cutOff, median, OwedCountIn, PlayGate, TurnTimer, withoutTalk, type OpenTurn } from "./turns";
 
 describe("playing over the coach", () => {
   it("a hand landing on the strings isn't playing; three quick notes are", () => {
@@ -14,6 +14,32 @@ describe("playing over the coach", () => {
     expect(g.note(5)).toBe(4);
     // It starts over after letting playing through.
     expect(g.note(5.1)).toBeNull();
+  });
+});
+
+describe("a count-in that a question cancelled", () => {
+  it("comes back after the answer, once", () => {
+    const owed = new OwedCountIn();
+    // Nothing was cancelled: an answer is just an answer.
+    expect(owed.due({ exercise: true, armed: false })).toBe(false);
+    owed.cancelled();
+    expect(owed.due({ exercise: true, armed: false })).toBe(true);
+    expect(owed.due({ exercise: true, armed: false })).toBe(false);
+  });
+
+  it("not when the answer set something itself, or there's nothing to play", () => {
+    const owed = new OwedCountIn();
+    owed.cancelled();
+    expect(owed.due({ exercise: true, armed: true })).toBe(false);
+    owed.cancelled();
+    expect(owed.due({ exercise: false, armed: false })).toBe(false);
+  });
+
+  it("not after they said stop", () => {
+    const owed = new OwedCountIn();
+    owed.cancelled();
+    owed.clear();
+    expect(owed.due({ exercise: true, armed: false })).toBe(false);
   });
 });
 
