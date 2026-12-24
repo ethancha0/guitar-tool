@@ -76,6 +76,14 @@ export function useDrillInput() {
     [input],
   );
   useEffect(() => () => void input.stop(), [input]);
+  // Something was plugged in, or the computer's default input was changed.
+  useEffect(() => {
+    const media = navigator.mediaDevices;
+    if (!media?.addEventListener) return;
+    const relist = () => void listInputDevices().then(setDevices, () => {});
+    media.addEventListener("devicechange", relist);
+    return () => media.removeEventListener("devicechange", relist);
+  }, []);
 
   const deviceKey = useCallback(
     () => input.deviceId || settingsRef.current.deviceId || "default",

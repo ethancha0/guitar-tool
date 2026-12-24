@@ -163,19 +163,36 @@ export interface MicChoice {
   label: string;
 }
 
+const BUILT_IN = /macbook|built-?in|internal/i;
+const bareLabel = (label: string) => label.replace(/^(default|communications)\s*-\s*/i, "");
+
+/**
+ * The browser's speech recognition always listens to the computer's default input. When that's
+ * the interface the bass is plugged into, it never hears the player. Returns that input's name,
+ * or null when it's another one, or there's no telling. A built-in mic can hear both, so it's fine.
+ */
+export function deafMic(devices: readonly MicChoice[], bassId: string): string | null {
+  const bass = devices.find((d) => d.deviceId === bassId);
+  if (!bass) return null;
+  // Chrome lists the default a second time, under its own id. Others don't say which it is.
+  const chosen = devices.find((d) => d.deviceId === "default") ?? (devices.length === 1 ? devices[0] : null);
+  const name = bareLabel(bass.label);
+  return chosen && bareLabel(chosen.label) === name && !BUILT_IN.test(name) ? name : null;
+}
+
 /**
  * The microphone for talking. Never the bass input: the live voice must not
  * hear the bass. The saved one if it's still plugged in, else a built-in mic,
  * else whatever else there is.
  */
 export function pickVoiceMic(devices: readonly MicChoice[], bassId: string, savedId: string): MicChoice | null {
-  const bass = devices.find((d) => d.deviceId === bassId)?.label.replace(/^default\s*-\s*/i, "");
+  const bass = devices.find((d) => d.deviceId === bassId)?.label;
   const others = voiceMics(devices, bassId);
   // "Default" can be the interface under another name.
-  const usable = bass ? others.filter((d) => d.label.replace(/^default\s*-\s*/i, "") !== bass) : others;
+  const usable = bass ? others.filter((d) => bareLabel(d.label) !== bareLabel(bass)) : others;
   return (
     usable.find((d) => d.deviceId === savedId) ??
-    usable.find((d) => /macbook|built-?in|internal/i.test(d.label)) ??
+    usable.find((d) => BUILT_IN.test(d.label)) ??
     usable.find((d) => /headset|headphone|airpods|earbuds/i.test(d.label)) ??
     usable[0] ??
     null

@@ -37,14 +37,15 @@ import { heldSounds, LEVEL_AFTER_SEC, LEVEL_BEFORE_SEC, noteLevel, withoutHeld, 
 import { isUnnamed, matchTake, MATCH_WINDOW_MS, tooManyUnnamed, type NoteMatch } from "./match";
 import { loadNoteModel, type NoteModel } from "./noteModel";
 import { HAND_CHECKS, neckFrame, pickFrettingHand, readHand, type Hand, type HandReading } from "./posture";
-import { CLICK_TAIL_SEC, countInBars, READY_PAUSE_MS } from "./pacing";
+import { countInBars, READY_PAUSE_MS } from "./pacing";
 import type { LastLesson, LiveEvent, LiveRequest, Turn, WeakSpot } from "./protocol";
 import {
   barResults, barStatus, cleanInRow, CLEAN_RUN, focusLine, lessonResult, openingLine, partAsked, partsNamed, planContext, rangeName, recordTake, setGoal, setNote, todays,
   type Focus, type LessonResult, type PartNote, type SongView,
 } from "./songPlan";
 import { todayHere, useSongPlan } from "./songPlanStore";
-import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
+import { QUIET_LEVEL, SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
+import { silenceSec, takeIsOver } from "./takeEnd";
 import { isObvious, Practice, type Step } from "./practice";
 import { deadNotes, lessonSoFar, localVerdict, nextGo, nothingHeard, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
@@ -267,10 +268,15 @@ export function useCoachSession(deps: CoachSessionDeps) {
 
   // --- voice ---------------------------------------------------------------------
   const onPhraseRef = useRef<(text: string) => void>(() => {});
+  /** The browser has understood them at least once, so its microphone works. */
+  const [heardYou, setHeardYou] = useState(false);
   const voice = useVoice({
     headphones: setup.headphones,
     natural: usage?.liveAllowed === true && (usage.monthUsd ?? Infinity) < usage.capUsd,
-    onPhrase: (t) => onPhraseRef.current(t),
+    onPhrase: (t) => {
+      setHeardYou(true);
+      onPhraseRef.current(t);
+    },
     onBargeIn: () => {
       if (phaseRef.current === "off") return;
       // Dropped, not just silenced: its exercise would count in while they're still talking.
@@ -501,7 +507,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const levels = new Map<number, NoteLevel>();
     const ghosts = expandGhosts(ex);
     const last = expectedRef.current[expectedRef.current.length - 1];
-    const lastNoteMs = last ? last.timeMs + Math.min(last.lengthMs, 1500) : 0;
+    const lastNoteMs = last ? last.timeMs + last.lengthMs : 0;
+    let quietFrom: number | null = null;
 
     const tick = () => {
       if (clickRef.current !== c) return;
@@ -550,10 +557,10 @@ export function useCoachSession(deps: CoachSessionDeps) {
           return;
         }
       }
-      // Every note is settled and the last one has had its length: no need to wait
-      // for the click track's own silent tail.
-      const settled = marks.length > 0 && marks.every((n) => n.final) && nowMs > lastNoteMs + CLICK_TAIL_SEC * 1000;
-      if (audio.ended || settled || nowMs > lastNoteMs + 3000 + beatMsLen) {
+      // No need to wait for the click track's own silent tail.
+      quietFrom = input.level > QUIET_LEVEL ? null : (quietFrom ?? nowMs);
+      const sounding = quietFrom === null || nowMs - quietFrom < 200;
+      if (audio.ended || takeIsOver({ marks, nowMs, bpm: ex.bpm, sounding }) || nowMs > lastNoteMs + 3000 + beatMsLen) {
         finishTakeRef.current({ complete: true });
         return;
       }
@@ -564,7 +571,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       stopClick();
       setPhase("listening");
     });
-  }, [stopClick, showNext, stopShow]);
+  }, [stopClick, showNext, stopShow, input]);
 
   /**
    * After the coach finishes talking, count the exercise in. `next` changes the
@@ -1365,7 +1372,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     ];
     const id = window.setInterval(() => {
       if (clickRef.current || phaseRef.current === "off") return;
-      const ev = segRef.current.tick(ctx.currentTime - lat(), input.level);
+      const ev = segRef.current.tick(ctx.currentTime - lat(), input.level, silenceSec(exerciseRef.current, notesRef.current.length));
       if (ev?.type === "end") finishTakeRef.current({ complete: true });
     }, 50);
     return () => {
@@ -1684,6 +1691,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     interim,
     /** Talking shows up as notes: the wrong input or channel is picked. */
     hearsVoice,
+    heardYou,
     clearHearsVoice: () => setHearsVoice(false),
     usage,
     sessionUsd,

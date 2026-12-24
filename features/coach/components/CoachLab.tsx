@@ -11,7 +11,6 @@ import { analyzeTake } from "../data/analyzeTake";
 import { renderNotes } from "../data/demo";
 import { expandExercise, MAX_FRET, openMidi, type ExpectedNote } from "../data/exercise";
 import { dice, FINAL_TUNES, isFair, labTake, listensUntil, playAs, STUDENTS, TUNES, type LabNote, type Student } from "../data/labStudents";
-import { CLICK_TAIL_SEC } from "../data/pacing";
 import { localVerdict, type FixKind } from "../data/takeSummary";
 import { LabTimeline, type BoardNote } from "./LabTimeline";
 
@@ -64,7 +63,7 @@ function scoreOf(s: Student): Score {
       for (let k = 0; k < TAKES; k++) {
         const ex = { ...t, bpm };
         const expected = expandExercise(ex);
-        const { fix } = localVerdict(analyzeTake(labTake(ex, expected, playAs(s, expected, bpm, rnd), CLICK_TAIL_SEC)).measurements);
+        const { fix } = localVerdict(analyzeTake(labTake(ex, expected, playAs(s, expected, bpm, rnd))).measurements);
         got.set(fix, (got.get(fix) ?? 0) + 1);
         all++;
       }
@@ -101,9 +100,9 @@ export function CoachLab() {
     setSelected(null);
   };
 
-  const result = useMemo(() => analyzeTake(labTake(exercise, expected, played, CLICK_TAIL_SEC)), [exercise, expected, played]);
+  const result = useMemo(() => analyzeTake(labTake(exercise, expected, played)), [exercise, expected, played]);
   const verdict = useMemo(() => localVerdict(result.measurements), [result]);
-  const gone = useMemo(() => new Set(played.filter((n) => n.timeMs >= listensUntil(expected, CLICK_TAIL_SEC)).map((n) => n.id)), [played, expected]);
+  const gone = useMemo(() => new Set(played.filter((n) => n.timeMs >= listensUntil(exercise, expected, played)).map((n) => n.id)), [played, expected]);
 
   const change = (f: (notes: BoardNote[]) => BoardNote[]) => {
     stop();

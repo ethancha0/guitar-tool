@@ -13,7 +13,7 @@ type Change = (n: LabNote, i: number, all: LabNote[]) => LabNote | null;
 const take = (ex: Exercise, change: Change = (n) => n) => {
   const expected = expandExercise(ex);
   const written: LabNote[] = expected.map((e) => ({ timeMs: e.timeMs, midi: e.midi }));
-  return analyzeTake(labTake(ex, expected, written.map(change).filter((n) => n !== null), 0.35)).measurements;
+  return analyzeTake(labTake(ex, expected, written.map(change).filter((n) => n !== null))).measurements;
 };
 const wrongAt = (...at: number[]): Change => (n, i) => (at.includes(i) ? { ...n, midi: n.midi! + 1 } : n);
 const late = (ms: number): Change => (n) => ({ ...n, timeMs: n.timeMs + ms });

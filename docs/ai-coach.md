@@ -49,10 +49,13 @@ take, then the next tempo. It used to be called quiet mode.
    (`makeClickTrack` from drills), and the take starts. All in `armAfterSpeech`.
 4. Plucks come from the existing `BassInput` / `PluckDetector`, minus the
    saved latency. `match.ts` colours notes live.
-5. The take ends when the click track ends, after 3 s of silence with 3+
-   notes skipped, or when you speak. `takeBuffer.ts` keeps the last 75 s of
+5. The take ends when it's over (`takeIsOver` in `takeEnd.ts`): every note is settled and the last
+   one has had its length. Someone running late gets that much longer, a last note that hasn't come
+   gets a beat and a half, and a long last note may ring as long as it's written. Also after 3 s of
+   silence with 3+ notes skipped, or when you speak. `takeBuffer.ts` keeps the last 75 s of
    samples for the sound checks.
-   Playing with no click (after 1.5 s of silence ends it) is still checked
+   Playing with no click (1.5 s of silence ends it, longer while an exercise with long notes isn't
+   finished: `silenceSec`) is still checked
    against the set exercise or section: `alignFree` in `match.ts` lines the
    notes up by pitch and fits your own tempo. If under half the notes line up,
    it's free play: logged, **not commented on**, and attached to your next
@@ -87,6 +90,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `posture.ts` | **Off** (`HAND_CHECKS`). Fret math from the two-tap calibration, finger-on-fret, curled/flying/thumb-over, habits |
 | `keyframes.ts` | Picks the few stills worth sending |
 | `takeSummary.ts` | Local verdict and the bundle sent to Claude |
+| `takeEnd.ts` | When a take is over, with the click and without |
 | `practice.ts` | What comes after a take: other words, a loop of the hard notes, or Claude |
 | `analyzeTake.ts` | One pure function that runs all of the above on a finished take |
 | `demo.ts` | Showing and replaying: draws the example's sound, cuts their take at one note and makes the right version |
@@ -324,6 +328,10 @@ five tables at the end of `supabase/schema.sql`.
   app: quiet 0.4 s after the first word, against never. Talking also stops an example or a count-in
   about to start. "Stop talking" on screen does the same.
   Tried with fed-in words only, not a real mic or a real echo.
+- **A deaf microphone is said out loud** (`deafMic`): the browser's speech recognition always uses
+  the computer's default input. When that is the interface the bass is on, a box says so, before
+  the lesson and in it, until the browser has understood something. Only Chrome names the default,
+  so other browsers are only warned when the bass input is the only one.
 - **Anything said in the count-in counts** (`speechCounts` with `"countin"`), since nothing is being
   played yet: the click stops and the question is answered. Only counting along ("one two three
   four"), a filler word or "again" is let go. It used to be commands only, so "wait, which fret?"

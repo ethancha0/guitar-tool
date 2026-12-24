@@ -8,6 +8,8 @@
  */
 
 export const TAKE_SILENCE_SEC = 1.5;
+/** Peak level (0..1) below which the string counts as quiet. */
+export const QUIET_LEVEL = 0.02;
 /** Kept in memory, seconds: longer than any take the coach judges. */
 export const RING_SEC = 75;
 
@@ -88,9 +90,7 @@ export class TakeSegmenter {
   private quietSince: number | null = null;
 
   constructor(
-    private readonly silenceSec = TAKE_SILENCE_SEC,
-    /** Peak level (0..1) below which the string counts as quiet. */
-    private readonly quietLevel = 0.02,
+    private readonly quietLevel = QUIET_LEVEL,
   ) {}
 
   get playing(): boolean {
@@ -109,8 +109,8 @@ export class TakeSegmenter {
     return { type: "start", time };
   }
 
-  /** Call often (every block or frame) with the current peak level. */
-  tick(time: number, level: number): SegmentEvent | null {
+  /** Call often (every block or frame) with the current peak level, and how long a silence ends this take. */
+  tick(time: number, level: number, silenceSec = TAKE_SILENCE_SEC): SegmentEvent | null {
     if (!this.active) return null;
     if (level > this.quietLevel) {
       this.quietSince = null;
@@ -119,9 +119,9 @@ export class TakeSegmenter {
     }
     const sinceNote = time - this.lastNote;
     // A note left ringing is still the take; it ends once it fades or after
-    // twice the silence time, whichever comes first.
+    // twice the usual silence, whichever comes first.
     const faded = this.quietSince !== null && time - this.quietSince >= 0.3;
-    if (sinceNote >= this.silenceSec && (faded || sinceNote >= this.silenceSec * 2)) {
+    if (sinceNote >= silenceSec && (faded || sinceNote >= TAKE_SILENCE_SEC * 2)) {
       this.active = false;
       return { type: "end", time, reason: "silence" };
     }

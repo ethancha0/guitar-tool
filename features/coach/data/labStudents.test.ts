@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { analyzeTake } from "./analyzeTake";
 import { expandExercise } from "./exercise";
 import { dice, isBlamed, isFair, labTake, listensUntil, playAs, STUDENTS, TUNES, type Student } from "./labStudents";
-import { CLICK_TAIL_SEC } from "./pacing";
 import { localVerdict } from "./takeSummary";
 
 const named = (start: string): Student => STUDENTS.find((s) => s.name.startsWith(start))!;
@@ -18,7 +17,7 @@ function fairShare(s: Student, takes = 20): number {
         const ex = { ...t, bpm };
         const expected = expandExercise(ex);
         all++;
-        if (isFair(s, localVerdict(analyzeTake(labTake(ex, expected, playAs(s, expected, bpm, rnd), CLICK_TAIL_SEC)).measurements).fix)) fair++;
+        if (isFair(s, localVerdict(analyzeTake(labTake(ex, expected, playAs(s, expected, bpm, rnd))).measurements).fix)) fair++;
       }
   return fair / all;
 }
@@ -34,8 +33,8 @@ describe("the lab's students", () => {
   it("notes after the coach stopped listening aren't given to it", () => {
     const ex = TUNES[0];
     const expected = expandExercise(ex);
-    const until = listensUntil(expected, CLICK_TAIL_SEC);
-    const notes = labTake(ex, expected, [{ timeMs: until + 1, midi: 40 }, { timeMs: 0, midi: 28 }], CLICK_TAIL_SEC).notes;
+    const until = listensUntil(ex, expected, []);
+    const notes = labTake(ex, expected, [{ timeMs: until + 1, midi: 40 }, { timeMs: 0, midi: 28 }]).notes;
     expect(notes.map((n) => n.midi)).toEqual([28]);
   });
 

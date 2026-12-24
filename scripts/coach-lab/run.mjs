@@ -12,7 +12,7 @@ const { expandExercise } = await load("exercise");
 const { localVerdict } = await load("takeSummary");
 const { exerciseKey } = await load("demo");
 const { isObvious, Practice } = await load("practice");
-const { CLICK_TAIL_SEC, countInBars, READY_PAUSE_MS } = await load("pacing");
+const { countInBars, READY_PAUSE_MS } = await load("pacing");
 const { dice, FINAL_TUNES, isBlamed, isFair, labTake, playAs, STUDENTS, TUNES } = await load("labStudents");
 
 const FINAL = process.argv.includes("--final");
@@ -24,7 +24,7 @@ const pct = (n, of) => `${Math.round((100 * n) / of)}%`.padStart(5);
 
 function measured(student, exercise) {
   const expected = expandExercise(exercise);
-  return analyzeTake(labTake(exercise, expected, playAs(student, expected, exercise.bpm, rnd), CLICK_TAIL_SEC)).measurements;
+  return analyzeTake(labTake(exercise, expected, playAs(student, expected, exercise.bpm, rnd))).measurements;
 }
 const verdict = (student, tune, bpm) => localVerdict(measured(student, { ...tune, bpm }));
 

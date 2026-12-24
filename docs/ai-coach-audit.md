@@ -73,7 +73,7 @@ Known waits, from the code. The waits on Claude, OpenAI and speech recognition a
 | 16 | If you interrupt, the coach forgets both your question and what it had said. History is saved only when a reply finishes. | Read | Save the turn on interruption, marked "(interrupted)". | **Done 22 Dec.** Kept, marked "(interrupted)" |
 | 17 | Local verdicts are one fixed line per problem, so ten takes sound like a recording. | Read | A few wordings each, never the same twice running, and mention change: "that's the note you missed last time". | **Fixed 24 Dec**: `practice.ts` |
 | 18 | "Okay again", "play it again please", "wait stop" and "ready when you are" miss the instant commands and go to Claude. "That's it, I got it" ends the session. | Ran | Allow filler words. End only on "for today", "I'm done" and the like. | **Done 22 Dec.** See `turns.test.ts` |
-| 19 | Browser speech always uses the system's default mic. If that is the interface, the coach never hears you, and nothing says so. | Read | Warn when the default input is the bass input. | Open |
+| 19 | Browser speech always uses the system's default mic. If that is the interface, the coach never hears you, and nothing says so. | Read | Warn when the default input is the bass input. | **Done 24 Dec** (`deafMic`), not tried with a real interface |
 | 20 | GPT-Live rephrases what we send (its docs say so), so a measured fact can drift. | Docs | Keep live lines short and literal. Compare its transcript with the line sent. | Open |
 | 21 | `hush()` only turns the live voice down. | Docs | OpenAI now says an appended instruction can interrupt speech. Try it. There is still no cancel event. | Open |
 

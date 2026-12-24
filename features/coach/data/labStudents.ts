@@ -5,7 +5,10 @@
  */
 
 import type { TakeInput } from "./analyzeTake";
-import type { Exercise, ExpectedNote } from "./exercise";
+import { TAIL_SEC } from "@/features/drills/data/drills";
+import { beatMs, totalBars, type Exercise, type ExpectedNote } from "./exercise";
+import { matchTake } from "./match";
+import { takeIsOver } from "./takeEnd";
 import type { FixKind } from "./takeSummary";
 
 /** A note in the lab. `string` is only for drawing it; the coach never sees it. */
@@ -91,11 +94,18 @@ export const STUDENTS: readonly Student[] = [
 const NOISE = 2 / 52;
 const UNNAMED = 1 / 50;
 
-/** When the app stops listening, ms from the first beat. */
-export function listensUntil(expected: readonly ExpectedNote[], tailSec: number): number {
-  const last = expected[expected.length - 1];
-  return last.timeMs + Math.min(last.lengthMs, 1500) + tailSec * 1000;
+const FRAME_MS = 50;
+/** When the app stops listening, ms from the first beat: the session's own rule, on what was played by then. */
+export function listensUntil(exercise: Exercise, expected: ExpectedNote[], played: readonly LabNote[]): number {
+  const notes = heard(played);
+  // The click's sound file ends here, whatever is still to come.
+  const end = totalBars(exercise) * exercise.beatsPerBar * beatMs(exercise.bpm) + TAIL_SEC * 1000;
+  let nowMs = expected[expected.length - 1].timeMs;
+  const over = () => takeIsOver({ marks: matchTake(expected, notes.filter((n) => n.timeMs < nowMs), nowMs).notes, nowMs, bpm: exercise.bpm, sounding: false });
+  while (nowMs < end && !over()) nowMs += FRAME_MS;
+  return Math.min(nowMs, end);
 }
+const heard = (played: readonly LabNote[]) => played.map((n, id) => ({ id, ctx: 10 + n.timeMs / 1000, timeMs: n.timeMs, midi: n.midi, cents: 0, kind: "pluck" as const })).sort((a, b) => a.timeMs - b.timeMs);
 
 /** One go at the exercise by this student, unsteady hands and stray noises included. */
 export function playAs(student: Student, expected: readonly ExpectedNote[], bpm: number, rnd: () => number): LabNote[] {
@@ -108,12 +118,9 @@ export function playAs(student: Student, expected: readonly ExpectedNote[], bpm:
 }
 
 /** What the coach would be given for these notes. Notes after it stopped listening are gone. */
-export function labTake(exercise: Exercise, expected: ExpectedNote[], played: readonly LabNote[], tailSec: number): TakeInput {
-  const until = listensUntil(expected, tailSec);
-  const notes = played
-    .map((n, id) => ({ id, ctx: 10 + n.timeMs / 1000, timeMs: n.timeMs, midi: n.midi, cents: 0, kind: "pluck" as const }))
-    .filter((n) => n.timeMs < until)
-    .sort((a, b) => a.timeMs - b.timeMs);
+export function labTake(exercise: Exercise, expected: ExpectedNote[], played: readonly LabNote[]): TakeInput {
+  const until = listensUntil(exercise, expected, played);
+  const notes = heard(played).filter((n) => n.timeMs < until);
   return {
     mode: "coach", exercise, expected, section: null, notes, samples: new Float32Array(0), sampleRate: 48000, samplesStart: 9.8,
     durationSec: until / 1000, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true,
