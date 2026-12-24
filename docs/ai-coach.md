@@ -38,7 +38,7 @@ take, then the next tempo. It used to be called quiet mode.
    locally ("again", "stop", "go live", "that's it for today"); anything
    else goes to Claude.
 2. Claude answers in speech, and may call a tool: `set_exercise`,
-   `set_section` (Tab mode), `show_hand_guide`, `play_example` or `replay_take`.
+   `set_section` (Tab mode), `play_example` or `replay_take` (`show_hand_guide` is off, see Hand checks).
    **Its words travel inside the tool call, in a `say` field that comes first**
    (`spokenIn` reads it as soon as that string is complete, then sends `text_end`).
    Don't wait for `done` to speak.
@@ -54,12 +54,20 @@ take, then the next tempo. It used to be called quiet mode.
    against the set exercise or section: `alignFree` in `match.ts` lines the
    notes up by pitch and fits your own tempo. If under half the notes line up,
    it's free play: logged, **not commented on**, and attached to your next
-   question ("how was that?").
+   question ("how was that?"). One or two notes on their own are a knocked string
+   (`isBump`): ignored, so "how was that?" still means the take before.
 6. `analyzeTake.ts` runs everything: match, sound, techniques, hand. Then
    `takeSummary.ts` builds the bundle and a **local verdict**, which is what
    you hear if Claude fails, in live mode, or with "just tell me if it's right".
 7. `/api/coach/live` streams Claude's reply (SSE). "Just tell me if it's
    right" skips Claude: a chime, one word, and the next tempo picked locally.
+   Every verdict the browser gives by itself (one-word mode, live mode, and when Claude can't
+   be reached after a take) goes through one path, `sayLocal`: it asks for the count-in
+   *before* the words are spoken, so "stop" said over them cancels it. Asked for afterwards,
+   the click began anyway, at the new tempo. When Claude can't be reached the lesson now
+   goes on by itself; it used to say "Again at 85." and wait for ever. `nextGo` makes the
+   sentence name the tempo the click will play: a song's goal speed holds a clean take back,
+   and live mode said 85 while playing 80.
 8. "That's it for today" sends the session to `/api/coach/review` (Opus,
    structured output), which updates weak spots and speaks a short recap.
 
@@ -74,7 +82,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `lingering.ts` | Muting: which older strings are still sounding, under a note or in a rest |
 | `cutShort.ts` | Notes let go too soon |
 | `techniques.ts` | Hammer-on, pull-off, slide, slap/pop checks |
-| `posture.ts` | Fret math from the two-tap calibration, finger-on-fret, curled/flying/thumb-over, habits |
+| `posture.ts` | **Off** (`HAND_CHECKS`). Fret math from the two-tap calibration, finger-on-fret, curled/flying/thumb-over, habits |
 | `keyframes.ts` | Picks the few stills worth sending |
 | `takeSummary.ts` | Local verdict and the bundle sent to Claude |
 | `analyzeTake.ts` | One pure function that runs all of the above on a finished take |
@@ -86,6 +94,8 @@ take, then the next tempo. It used to be called quiet mode.
 | `songPlanStore.ts` | Keeps it: this device always, `coach_song_plans` when signed in |
 | `weakSpots.ts`, `coachStore.ts` | Setup and weak spots (localStorage + Supabase), saving sessions |
 | `handTracker.ts` | MediaPipe Hand Landmarker at ~15 fps, frame capture |
+| `heldSound.ts` | One long sound (a growl, a buzz) heard as many plucks: those have no note |
+| `fretBuzz.ts` | Buzz from the pitch: a note that starts a fret high, then settles |
 | `noteModel.ts` | Trained model: was that note slapped, popped, muted...? Asked only for slap and pop notes. Needs the git-ignored `public/local-models/bass-technique.json`; without it, a weak brightness rule. Training: `scripts/bass-model/` |
 | `useVoice.ts` | Quiet mode: speech recognition, spoken replies, barge-in, chime, wrong-note thud |
 | `neuralVoice.ts` | Quiet mode's natural voice: fetches and plays sentences in order |
@@ -100,7 +110,8 @@ take, then the next tempo. It used to be called quiet mode.
 | `lib/coach/openaiVoice.ts` | The calls to OpenAI |
 | `lib/coach/access.ts`, `pricing.ts` | Who may use it, the cap, the usage rows, the prices |
 | `scripts/bass-bench/` | Scores the note detector and sound flags on sampled basses |
-| `scripts/coach-replies/` | `run.mjs`: real Claude replies to 10 made-up situations, checked against the rules (about 5 to 20 cents). `robot.js`: a pretend beginner for the browser |
+| `scripts/bass-clips/` | The same for recordings of a real bass: what was heard, flagged, and what the coach would say |
+| `scripts/coach-replies/` | `run.mjs`: real Claude replies to 12 made-up situations, checked against the rules (about 5 to 20 cents). `robot.js`: a pretend beginner for the browser |
 | `features/coach/components/` | `CoachStage`, `SongSetup` (parts, goal), `SongProgress` (the bar map, before and after a lesson), `InputMonitor` (live level, last note heard, notes in the last 5 s), `MiniTab`, `CameraView`, `ReferenceNotes`, `DebugPanel` |
 
 Small changes outside the folder: `makeClickTrack` in `drills.ts`,
@@ -133,8 +144,32 @@ five tables at the end of `supabase/schema.sql`.
   trust. Don't open live mode to others without counting on the server.
 - **The live mic is never the bass input** (`pickVoiceMic`). If the interface is
   the only input, live mode says so and doesn't start.
+- **Speech counts unless a take is running.** It used to be ignored whenever the bass was
+  sounding. On 23 Dec the owner's voice was getting into the bass input, so every sentence
+  looked like playing and was dropped, though it was heard word for word. Now only a
+  running click needs "hey coach" (`speechCounts`).
+- **Notes heard while the player talks aren't notes** (`withoutTalk`, from when their words
+  show up on screen, less 1 s). Not during a take: talking over real notes must not remove
+  them. When a sentence brings three notes and nothing else was played, the lesson says the
+  bass input is picking up the voice and offers the channel there and then.
+- **A part is found inside a whole sentence** (`partAsked`): "is it okay if we just learn the
+  interlude". Any word that could change the meaning ("slower", "not") sends it to Claude.
+- **Silence has no colours.** Until a note is heard, nothing on the tab is marked. A silent
+  take used to turn every note pink (missed), which read as a perfect take, and "Nothing
+  heard" was only in the log. Now the coach says it. The tab also says what its colours mean.
+- **A silent count-in only points at the cable once.** `nothingHeard`: "I didn't hear your bass.
+  Check the cable and the volume" until the bass has been heard in this lesson; after that
+  "No rush. Say “again” when you're ready." It used to blame the cable twelve seconds after
+  hearing four notes through it.
+- **The input card opens the input only if nothing has yet** (`DrillInputCard`). With a song
+  open the card moves to Options once the input is ready. It used to reopen the input there,
+  which made it not ready and moved it back: 702 openings in 6 s, stuck on "Opening…".
 - **Colours stay up while the take is discussed.** The next tempo is applied
   when the click starts (`armAfterSpeech(next)`), not when the coach talks.
+- **The click is a soft knock:** plain 880 and 660 Hz tones (`CLICK` in `drills.ts`, shared with
+  the drills and the played example). It was a square wave at 1600 and 1000 Hz, piercing in
+  earphones; this is about 8 to 9 dB quieter as the ear hears it. Clicks start at the same times.
+  The song player's metronome is separate and unchanged.
 - **The click's clock is checked during the count-in.** An audio output can say
   "playing" and then stand still for a while; without the check the whole take
   is graded against a clock running ahead.
@@ -163,34 +198,106 @@ five tables at the end of `supabase/schema.sql`.
   `eager_input_streaming` is off.
 - **Matching:** a played note counts for an expected one within ±150 ms and the
   same pitch class (octave errors forgiven). Bands: tight < 25 ms, loose 25–60,
-  off > 60. A take is "clean" only if every note hit, none off, at most one
-  extra, and at least half tight.
-- **Verdict order** (`localVerdict`): nothing played → clean (+5 BPM) → wrong
+  off > 60. A take is "clean" only if every note hit, none off, next to no
+  extras (one, or one in 25 notes), at least half tight, and nearly every note named.
+- **Late isn't missed.** On the owner's own bass, holding one note a whole beat instead of
+  half put the next five 200 to 550 ms behind. Each was a pink "missed" plus a pink +, and the coach said
+  to pluck more firmly, though every note was right. Now what's left after the ±150 ms pass is
+  lined up in order (`movedPairs`): the right pitch, no further off than the next note along and
+  600 ms at most, is `late` or `early`. It is never a hit and never clean. The coach names the one wait that
+  slipped (`rhythmSlip`, fix `rhythm`), not the notes it dragged along. Live, a note isn't
+  called missed until it can't come any more or a later one is played.
+- **Tab colours:** green tight; yellow the right note early or late, with the word under the first
+  of a run when it's over 60 ms; pink only wrong or missed. The green limit (25 ms) wasn't touched:
+  in that recording the timely notes were 121 ms early to 145 ms late with no steady lean, so no wrong delay
+  setting explains it. The picture and sound of a screen recording aren't lined up well enough
+  to check the delay itself.
+- **A note with no pitch isn't a right note.** It counts as in time (`unnamed`), never as
+  a hit, and on the tab it's a dashed outline, not green: with more than one or a tenth of them the coach says it couldn't make them out,
+  and song bars with that many are left out. It can still be found dead. Slaps and pops are
+  exempt: the detector often can't name them. A named note beats an unnamed one 75 ms
+  closer, because a finger landing just before the pluck is heard as an unnamed note.
+- **Strumming earns nothing.** A strum has no one pitch, so it used to match every note on
+  timing alone: strums on the beat were about 80% "right", and without the click they passed as
+  a try at the exercise. Now they score 0 to 1% (the owner's notes mixed into strums), the coach
+  says to pluck one string at a time (`mostlyUnnamed`), and lining up without the click needs
+  notes with a pitch (`alignFree`). Single wrong notes were always judged properly.
+- **One held sound isn't many notes** (`heldSound.ts`). The owner growled into the input and it
+  scored as playing: every wobble is heard as a pluck, so held near the tab's note one always
+  landed on the beat (53 to 58% right). A pluck falls and rises 10 to 25 dB on a real bass, a wobble 1
+  to 3. Seven in a row moving under 5 dB, with half as many again as the tab has there, lose their
+  pitch: 5 to 8% now. Five in a row and 6 dB cost the owner's buzzing clip 5 right notes, so don't.
+  Clean takes, the buzzing clip and every sampled-bass verdict are unchanged. **Not caught:**
+  separate sounds at the right pitch on the beat, sung or not. The input is taken to be a bass.
+  Only tried with made-up voices.
+- **Extra notes show and count.** A pink + under the tab, the flash and the optional thud, once
+  the note can't belong to a written one (`straysSoFar`, same noise rule as the judging). Half as
+  many extras as written notes is "a lot of that isn't in the tab", before any smaller problem,
+  unless notes buzz or die, which makes extra sounds. Careful playing on the owner's bass leaves
+  about 2 noises in 52 notes: that's what the allowance is for.
+- **Ghost notes in the tab** are kept apart from the graded notes (`Exercise.ghosts`), drawn
+  as an x, and take the plucks played on them. Playing or skipping one is never a mistake.
+- **Two clocks.** Notes have the input delay taken off; the sample ring doesn't. Always cut a
+  take's sound with `takeSound`, or every sound check listens that much too early: at 60 ms
+  it missed every dead note and called good ones dead.
+- **"Again", "stop", "show me" and "play that back" drop a reply still being written**
+  (`dropReply`), or its exercise replaces the notes in the middle of the click.
+- **Verdict order** (`localVerdict`): nothing played → clean (+5 BPM) → stopped → wrong
   notes → missed (−10 BPM if over 25% bad) → technique → rushing/dragging (bias
   and mean both ≥ 30 ms) → uneven → sound → posture.
+- **Stopping partway isn't missing notes** (`stoppedAt`): a take that ends in two or more
+  written notes nobody played, after at least two that were, is "stopped". The verdict says
+  where ("You stopped before fret 5 on the A string, 4 of 8 notes in"), names a wrong note
+  from the part that was played if there is one, and keeps the speed. It used to be "A few
+  notes didn't come through. Try it a little slower", 10 BPM down, for a first half played
+  right. Claude gets `stopped` in the bundle and one prompt line about it; that line has not
+  been checked with `scripts/coach-replies` (it needs a real key). The song plan still counts
+  the bars that weren't reached as not clean.
 - **Sound flags compare to your own clean notes** (setup step "Your clean
-  notes"), not fixed levels. Buzz needs that reference.
+  notes"), not fixed levels. Buzz needs that reference. On a real bass
+  it catches almost nothing; buzz is heard from the pitch instead, see "Buzz from the pitch".
 - **A sound flag has to be a pattern:** at least 3 notes and a quarter of the
   take (`isSoundPattern`). One odd note is never mentioned.
 - **Cut short is a sudden drop, not quietness.** Strings fade by themselves, so a note counts
   only if it falls 14 dB within 0.1 s before 60% of its written length, and stays down. On
-  real notes stopped on purpose: 84 of 84 found, 0 of 469 good ones flagged, and no habit
+  real notes cut short on the computer (not by a hand): 84 of 84 found, 0 of 469 good ones flagged, and no habit
   reported on 17 lines by a pro (`scripts/bass-model/cut_score.mjs`).
 - **What each flag looks for.** Dead: the level collapses 90–160 ms after the
   pluck (a short note played on purpose doesn't). Weak: against the take's own typical
   note. Clank: a bright click *and* little body under it. Ringing: see Muting.
-- **Hand checks need calibration:** tap the nut, then the 12th fret, on the
+- **Hand checks are off** (`HAND_CHECKS` in `posture.ts`) until the clips show the tracked
+  fingertip is on the right fret at least 80% of the time. The first version had the hand
+  upside down (the palm is *below* the neck in the picture), so "thumb over" fired on good
+  hands. While off: no fret marking, no finger or thumb claims, no hand guide. Claude still
+  gets stills and may mention only what is plain to see. When on, they need calibration: tap the nut, then the 12th fret, on the
   mirrored preview. Fret n is at L(1−2^(−n/12)) with L = 2 × nut-to-12th.
   Finger-on-fret says "unknown" unless confident. A habit needs 3+ notes.
 - **Half duplex voice** (`useVoice.ts`), unless "I'm on headphones" is on in
-  setup: then nothing is dropped and any words over the coach stop it. On laptop speakers the recognizer
+  setup: then nothing is dropped and "stop" or any two words over the coach stop it. On laptop speakers the recognizer
   hears the coach and finalizes that text a second or two after it stops; the
   first version passed it on as the player's words, so the coach answered
   itself in a loop. Now: speech that began while the coach was audible (or
-  0.7 s after) is dropped unless it has "hey coach", the recognizer is reset
+  0.7 s after) is dropped unless it's the player's (next point), the recognizer is reset
   when the coach goes quiet, and for 5 s after, text that's 60%+ the coach's
-  own words is dropped. Barge-in by voice needs "hey coach"; playing a note
-  always interrupts.
+  own words is dropped. Playing a note always interrupts.
+- **Cutting in** works on the first words heard, not at the end of the phrase, and drops the reply
+  and its count-in. It used to need "hey coach" or the headphones setting, so everything else said over the
+  coach was thrown away. The app knows what the coach is saying, so its echo is a run of those
+  words in order (`saidOver`); "stop", "wait" or about three other words are the player. In the
+  app: quiet 0.4 s after the first word, against never. Talking also stops an example or a count-in
+  about to start. "Stop talking" on screen does the same.
+  Tried with fed-in words only, not a real mic or a real echo.
+- **Anything said in the count-in counts** (`speechCounts` with `"countin"`), since nothing is being
+  played yet: the click stops and the question is answered. Only counting along ("one two three
+  four"), a filler word or "again" is let go. It used to be commands only, so "wait, which fret?"
+  was dropped without a trace and the take ran on. A sentence begun in the count-in still counts
+  when it is finished after the first beat, as long as no note has been played (`heardDuring`).
+- **A count-in a question cancelled comes back after the answer** (`OwedCountIn` in `turns.ts`):
+  whether the question cut off the coach, an example, the pause before the click or the count-in
+  itself. Without it the exercise sat on screen under "Listening" until they said "again". A
+  command ("stop", "wait") clears it, and so does an answer that sets something itself. Not
+  covered: "hang on, I need to tune" goes to Claude as a question, so the click follows its
+  answer; "stop" ends that.
 - **"Weak" only where it means something.** Legato and unnamed notes are never
   weak (no pluck of their own), plucking spread counts only real plucks that
   hit (over 9 dB), and free play gets no sound verdict at all: songs have soft
@@ -202,8 +309,8 @@ five tables at the end of `supabase/schema.sql`.
 
 The first version's note detector (loudness jumps) and sound flags were wrong
 too often to coach from. Both were rebuilt in Dec 2026 and scored on sampled
-basses with known notes: 6 instruments, 10 patterns, 4 kinds of signal, 7,896
-notes, plus notes with faults added on purpose.
+basses with known notes: 6 instruments, 10 patterns, about 1,900 different notes
+heard through 4 kinds of signal (7,896 in all), plus notes with faults added on purpose.
 
 | Per 100 notes | Before | After |
 | --- | --- | --- |
@@ -218,7 +325,8 @@ notes, plus notes with faults added on purpose.
 Finger and pick basses do best (99% found, about 1% wrong). Weak spots: one of
 the two slap basses (14% wrong), fretless (91% found, 8.5 false changes), and
 notes that overlap (38% exact). Of the added faults it catches 98% of dead
-notes, 98% of buzz and 79% of ringing (the check before `lingering.ts`).
+notes, 98% of buzz (47 of 48, all heavy) and 79% of ringing (the check before
+`lingering.ts`). Quiet buzz, by the same rule: 0 to 24%.
 
 **These are samples, and the faults are simulated. None of it is a real bass
 through a real interface.** Check the Measurements panel on real takes first.
@@ -233,6 +341,72 @@ scripts/bass-bench/run.sh /tmp/bass              # about 25 s
 
 `found` is right pitch at the right time; `+pluck` and `+chg` are notes nobody
 played; flags are false alarms unless marked `BAD:` (a fault that was added).
+
+### First real clips, 23 December 2026
+
+Three clips of the owner's bass, saved as video with Clean bass on, so the sound had been
+gated, compressed and limited. Run with `scripts/bass-clips`:
+
+| | |
+| --- | --- |
+| Clean notes named right, frets 0 to 12, one at a time | 51 of 51 |
+| Clean notes wrongly called buzz / dead / weak | 0 / 0 / 0 of 51 |
+| **Buzz caught** in the clip of buzzing notes | **4 of 56** |
+| Same, if clean *fretted* notes were the comparison | 16 of 56, but 3 of 51 clean ones flagged |
+| Sounds heard between the 51 notes that weren't notes | 61, all but 10 quieter than a pluck |
+
+- The 56 are the loud notes in the clip; nobody has marked which ones really buzz.
+
+### Raw clips, 23 December 2026
+
+The same three, Clean bass off, WAV. **The input was too loud:** the fretted notes on the E
+and A strings of the buzz clip are nearly all clipped, which adds harshness of its own. Good for
+note names and noise, not for judging buzz.
+
+| | |
+| --- | --- |
+| Clean notes named right, frets 0 to 12 | 52 of 52 |
+| Extra notes counted in that clip | 42 before, **1** now (video clip: 61, now 8) |
+| Groups of four notes spoiled by them | 11 of 13 before, **0** now (video clip: 13, now 3) |
+| False "weak" flags | 27 before, 0 now |
+
+- **Noise between notes** (`noiseBetween`): a finger landing or lifting is heard as a quiet
+  note. Unmatched sounds 10 dB under the take's right notes, and the pitch sagging as a finger
+  lets go, are dropped before anything is judged. There was a clear gap: notes stayed within 5 dB of
+  their typical level, and nearly all the noise was 10 or more under it. Only with written notes; free play still lists
+  the noise. A noise under a note that's still loud can slip through.
+- **Buzz by tone** (brightness against your clean notes) doesn't work on a real bass: 0 to 4 notes
+  caught per buzzing clip. Comparing with clean *fretted* notes instead makes it worse: 43 to 47% of
+  12-note stretches of the raw clean clip were called a buzz habit.
+- The scorer has no note lengths, so "you let go too soon" means nothing there.
+
+### Buzz from the pitch, 23 December 2026
+
+Three more takes, input turned down: nothing clipped. They showed what buzz does on a real
+bass (`fretBuzz.ts`). The string rattles on the next fret, so the note **starts about one fret too high,
+drops after 0.1 to 0.4 s to the fret being held, and stays there while it rings.** After the drop the
+buzz take runs up frets 1 to 11 on every string, in order; the first pitches have gaps
+and repeats. A finger letting go also makes the pitch fall, but the string is dying by then.
+
+| | Notes that buzz, from the pitch |
+| --- | --- |
+| **Buzz take, not clipped** | **23 of 44** (by tone: 0) |
+| Buzz take, clipped | 11 of about 47 |
+| Buzz clip, video with Clean bass on | 7 of about 50 |
+| Clean takes, all three | 2 of 155 |
+| Normal playing, all three | 1 of about 410 |
+| Sampled basses, six kinds, all clean | 7 of 1,908, all on one slap sound |
+
+- In the buzz take the coach now counts 43 of 44 notes as right, with "the notes buzz" as the problem.
+  Before, notes that started a fret high were called wrong.
+- The settings were picked on the unclipped buzz take, so expect a little less on the next one.
+- Nothing is recorded first: it needs no clean notes. Your clean notes still help with heavy, noisy buzz.
+- **It misses** buzz that rattles without moving the pitch, and notes shorter than about 0.3 s (most
+  of the normal takes). In fast lines a buzzing note can still be called wrong.
+- Left out on purpose: a drop to an open string (that's a finger lifting, unless the tab has that
+  pitch fretted), a drop to a note written there, and anything that gets louder again (a new
+  pluck; without this, playing down one fret at a time looked like buzz).
+- Above 9 kHz and a quicker fade also differ (0.84 and 0.82, 0.5 being chance). Not used.
 
 Tried and dropped: a fixed look-back for steady ripple (a long one hid fast
 repeats, a short one split a low B in two), so it follows the note's period;
@@ -289,11 +463,16 @@ Built 23 Dec 2026 to the owner's approved design.
 3. **Progress is measured per bar** (`barResults`), never judged by a model. *Learning*:
    tried. *Solid*, which counts as learned: three clean takes in a row at the goal's
    speed. *Mastered*: clean again on a later day. Two poor takes in a row drop it a step.
-   Clean means every note right, none off, half of them tight, at most one extra. Sound
+   Clean means every note right, none off, half of them tight, at most one extra (none, when the
+   take is full of them). Sound
    problems don't count against a bar, and bars that can't be judged are left out.
 4. **Each lesson** starts with one question ("Chorus 1 next, or something else?"). It is
    written locally, costs nothing, and is the only time the coach asks before deciding.
-   A yes or the part's name starts at once; anything else goes to Claude.
+   A yes, or the name of any part, starts at once without Claude. Anything else goes to
+   Claude, and the question stays up until something is set. **When the goal is one part
+   there is no question:** they've already said what they want, so it goes straight in.
+   In a song Claude is told to set the song's bars, never a warm-up. On the first live try
+   (23 Dec) it set open strings instead of the part the player had picked.
 5. **After a take** Claude gets `goalProgress` ("2 of 3 clean takes in a row at goal
    speed"). `plan` is in the stable context and only changes when the goal does.
 6. **After the lesson** the review adds notes per part. Notes on parts that weren't
@@ -327,6 +506,10 @@ One rule from the owner: simple, and one thing at a time.
 
 - `level`, in the stable context. When it's set, the coach starts the lesson itself.
 - `last`: how the last lesson on this device ended (`loadLastLesson`), used only to open the lesson.
+  It is written after every judged take (`lessonSoFar`: what was worked on and what the last
+  take still needed), and replaced by the review's recap when the lesson is ended on purpose.
+  It used to be written only then, and only if the review answered, so a closed tab left
+  nothing. Weak spots and the saved session still need "that's it for today" and the review.
 - `progress`: this take against the last one of the same exercise.
 - Stills from *during* the take, every 1.2 s, cropped to the hands (`handCrop`, up to
   8 kept and spread out). A hand question sends some of these plus one from now,
@@ -336,7 +519,10 @@ One rule from the owner: simple, and one thing at a time.
 ## When it gets messy (`turns.ts`)
 
 - **A touched string isn't playing.** While the coach talks or is about to count in,
-  it takes three notes within 1.5 s to interrupt it (`PlayGate`).
+  it takes three notes close together to interrupt it (`PlayGate`): within 1.5 s, or within two beats
+  of the exercise on screen plus 0.3 s when that is longer, up to 3 s (`gateWindowSec`). With a
+  plain 1.5 s, quarter notes under 80 bpm never got through, so a beginner playing slowly
+  couldn't interrupt and the click started on top of them. Not tried with a real hand on real strings.
 - **Playing over it silences the reply, it doesn't cancel it.** The exercise still
   arrives and is counted in once they stop (`lateArmRef`). Speaking does cancel it.
 - **Talking again before the answer:** if nothing was said yet it was one question
@@ -369,12 +555,24 @@ One rule from the owner: simple, and one thing at a time.
   standby may keep it from speaking after a take (audit item 5). The server logs
   OpenAI's reason if a session is refused. The four tables exist in the project;
   saving to them hasn't been checked.
+- **A line the live voice never says is said by the quiet voice** (`unsaid` in `liveVoice.ts`,
+  wired to `useVoice().speak`). `SpokenWait` gives up after 5 s without the line starting;
+  the line then goes out the other way, the live speaker is turned down in case it wakes up
+  late, and the count-in waits for the other voice. If the provider sends `session.paused`
+  (its docs say it can; not seen), the other voice is used at once until `session.resumed` or
+  anything heard or said. Before this the verdict was simply lost and the click came after 5 s
+  of silence. Tested against the stand-in only. Not known: whether the events arrive on the
+  data channel, and whether a late line really is muted. On speakers the live mic may hear the
+  quiet voice, since the browser's echo cancelling doesn't cover the system voice.
 - **Song goals, 23 Dec 2026:** a whole lesson in headless Chrome with a pretend player and
   a stand-in for Claude: parts, goal, a spoken answer, four takes, bars learned, notes,
   reload. Not tried with real Claude (the prompt changed: run `scripts/coach-replies`),
   a real bass, or the account table. That test found the bass input could be opened
   twice at once, with both copies feeding one detector and inventing notes; fixed in
   `bassInput.ts`.
+- `fairGrading.test.ts`: the bugs fixed on 23 Dec 2026 (audit items 46 to 51), with made-up
+  notes. The changes in `useCoachSession.ts` (dropping a reply, ignoring a knocked string)
+  have no test of their own and weren't tried by voice.
 - The hand thresholds (`HAND`, `TECH`) are still first guesses from synthetic data.
 
 ## Muting

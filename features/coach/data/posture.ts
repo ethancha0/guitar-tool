@@ -7,11 +7,19 @@
  * distance from the nut to fret n = L · (1 − 2^(−n/12)), with L twice the tap
  * distance. Positions are in pixels of the video frame (x right, y down).
  *
- * The camera sees the face of the neck with the fingers coming over its top
- * edge; the thumb should stay behind the neck. A reading only counts when the
- * hand is clearly in frame (`HAND.minScore`); otherwise the answer is
- * "unknown", never a guess.
+ * The camera sees the face of the neck. The palm and knuckles are below it, the
+ * fingertips come up over its lower edge, and the thumb is behind, near the top
+ * edge. The low string is the top one. A reading only counts when the hand is
+ * clearly in frame (`HAND.minScore`); otherwise the answer is "unknown", never a guess.
  */
+
+/**
+ * Off until proven on a real hand (docs/ai-coach-audit.md, items 22 and 45). The
+ * first version had the hand upside down, and the frets are two fixed points on
+ * the screen while the bass moves. While it's off nothing measured about fingers or
+ * the thumb is shown, said or sent; Claude still gets a few stills to look at.
+ */
+export const HAND_CHECKS: boolean = false;
 
 export interface Point {
   x: number;
@@ -74,6 +82,9 @@ export function neckFrame(cal: FretCalibration): NeckFrame | null {
   return { origin: cal.nut, along, across: { x: -along.y, y: along.x }, scale: 2 * d };
 }
 
+/** Which way across the neck (+1 or -1) is up in the picture: the low string's side, whichever way the neck points. */
+export const topSide = (frame: NeckFrame): 1 | -1 => (frame.across.y <= 0 ? 1 : -1);
+
 /** Distance from the nut to fret wire `n`, px. */
 export const fretDistance = (frame: NeckFrame, n: number) => frame.scale * (1 - 2 ** (-n / 12));
 
@@ -104,12 +115,12 @@ export function fretAt(frame: NeckFrame, s: number): { fret: number; gap: number
 }
 
 /** Where to fret a note: just behind the wire, on its string. Strings run 1 (low) to `count`. */
-export function noteTarget(frame: NeckFrame, string: number, fret: number, count = 4, topSign = -1): Point {
+export function noteTarget(frame: NeckFrame, string: number, fret: number, count = 4): Point {
   const s = fret <= 0 ? -frame.scale * 0.01 : fretDistance(frame, fret) - 0.3 * (fretDistance(frame, fret) - fretDistance(frame, fret - 1));
   const half = neckHalfWidth(frame, s) * 0.75;
   // The lowest string is the top one, nearest the player's head.
   const k = count > 1 ? (string - 1) / (count - 1) : 0.5;
-  const t = topSign * half * (1 - 2 * k);
+  const t = topSide(frame) * half * (1 - 2 * k);
   return {
     x: frame.origin.x + frame.along.x * s + frame.across.x * t,
     y: frame.origin.y + frame.along.y * s + frame.across.y * t,
@@ -157,7 +168,7 @@ export interface FingerReading {
   s: number;
   fret: number;
   gap: number;
-  /** Across the neck, signed, px; positive toward the knuckles' side. */
+  /** Across the neck, signed, px; positive toward the low string. */
   t: number;
   onNeck: boolean;
   /** Beyond the neck edge, share of scale length (0 when on it). */
@@ -169,7 +180,7 @@ export interface HandReading {
   ok: boolean;
   score: number;
   fingers: FingerReading[];
-  /** The side of the neck the knuckles are on: +1 or −1 (in `t`). */
+  /** The low string's side of the neck: +1 or −1 across it (see `topSide`). */
   topSign: number;
   thumbOver: boolean;
   /** Flags on free fingers (and the thumb) in this frame. */
@@ -178,11 +189,10 @@ export interface HandReading {
 
 export function readHand(frame: NeckFrame, hand: Hand | null): HandReading {
   if (!hand || hand.score < HAND.minScore) {
-    return { ok: false, score: hand?.score ?? 0, fingers: [], topSign: -1, thumbOver: false, flags: [] };
+    return { ok: false, score: hand?.score ?? 0, fingers: [], topSign: topSide(frame), thumbOver: false, flags: [] };
   }
   const p = hand.points;
-  const knuckles = project(frame, p[9]);
-  const topSign = knuckles.t >= 0 ? 1 : -1;
+  const topSign = topSide(frame);
   const fingers: FingerReading[] = FINGERS.map((finger) => {
     const [mcp, pip, dip, tip] = FINGER_JOINTS[finger];
     const pos = project(frame, p[tip]);
@@ -201,7 +211,7 @@ export function readHand(frame: NeckFrame, hand: Hand | null): HandReading {
     };
   });
   const thumb = project(frame, p[THUMB_TIP]);
-  // The thumb tip showing on the knuckles' side, above the neck's middle.
+  // The thumb tip over the low string's side, above the neck's middle.
   const thumbOver = thumb.t * topSign > neckHalfWidth(frame, thumb.s) * 0.5;
 
   const flags: HandReading["flags"] = [];
@@ -223,7 +233,7 @@ export function fingerOnNote(
   stringCount = 4,
 ): { finger: FingerName | "unknown"; gap: number | null } {
   if (!reading.ok || fret <= 0) return { finger: "unknown", gap: null };
-  const target = project(frame, noteTarget(frame, string, fret, stringCount, reading.topSign));
+  const target = project(frame, noteTarget(frame, string, fret, stringCount));
   const spacing = fretDistance(frame, fret) - fretDistance(frame, fret - 1);
   let best: FingerReading | null = null;
   let bestD = Infinity;
@@ -271,7 +281,7 @@ export function habitsOf(perNote: ReadonlyArray<{ noteId: number; flags: HandRea
 }
 
 /** Fingertip targets for a hand shape at a fret: one finger per fret, for the ghost guide. */
-export function ghostTargets(frame: NeckFrame, string: number, fret: number, stringCount = 4, topSign = -1): Array<{ finger: FingerName; at: Point }> {
+export function ghostTargets(frame: NeckFrame, string: number, fret: number, stringCount = 4): Array<{ finger: FingerName; at: Point }> {
   const base = Math.max(1, fret);
-  return FINGERS.map((finger, i) => ({ finger, at: noteTarget(frame, string, base + i, stringCount, topSign) }));
+  return FINGERS.map((finger, i) => ({ finger, at: noteTarget(frame, string, base + i, stringCount) }));
 }

@@ -27,7 +27,7 @@ export function DebugPanel({ take }: { take: TakeResult | null }) {
       <p className="text-ink-muted">
         Sound {m.sound.reliable ? "measured" : "not reliable"}
         {m.sound.hasReference ? "" : " (no clean notes recorded)"} · {Object.entries(m.sound.counts).map(([k, n]) => `${k} ${n}`).join(", ") || "no flags"} · attack spread {m.sound.attackSpreadDb ?? "–"} dB
-        {" "}· Camera {m.posture.cameraOn ? `hand seen on ${m.posture.handVisiblePct ?? 0}% of notes` : "off or not calibrated"}
+        {" "}· Camera {m.posture.cameraOn ? `hand seen on ${m.posture.handVisiblePct ?? 0}% of notes` : "pictures only, or off"}
         {m.posture.habits.length ? ` · habits: ${m.posture.habits.map((h) => `${h.flag} ${h.finger} ×${h.notes}`).join(", ")}` : ""}
       </p>
       {m.match ? (

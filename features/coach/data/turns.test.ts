@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isHandQuestion, parseIntent } from "./intents";
 import { MAX_TURNS, type Turn } from "./protocol";
-import { addTurns, cutOff, median, PlayGate, TurnTimer, type OpenTurn } from "./turns";
+import { addTurns, cutOff, gateWindowSec, median, OwedCountIn, PlayGate, TurnTimer, withoutTalk, type OpenTurn } from "./turns";
 
 describe("playing over the coach", () => {
   it("a hand landing on the strings isn't playing; three quick notes are", () => {
@@ -14,6 +14,58 @@ describe("playing over the coach", () => {
     expect(g.note(5)).toBe(4);
     // It starts over after letting playing through.
     expect(g.note(5.1)).toBeNull();
+  });
+
+  it("slow playing is playing too: the window follows the exercise's tempo", () => {
+    // Quarter notes at 60 bpm are a second apart. Three of them never fit in 1.5 s.
+    const slow = new PlayGate();
+    const w = gateWindowSec(60);
+    expect(slow.note(10, w)).toBeNull();
+    expect(slow.note(11, w)).toBeNull();
+    expect(slow.note(12, w)).toBe(10);
+    for (const bpm of [50, 60, 70, 80, 100, 120]) {
+      const g = new PlayGate();
+      const beat = 60 / bpm;
+      expect([0, 1, 2].map((i) => g.note(i * beat, gateWindowSec(bpm))).at(-1), `${bpm} bpm`).toBe(0);
+    }
+    // Never shorter than before, never so long that three knocks in passing count.
+    expect(gateWindowSec(160)).toBe(1.5);
+    expect(gateWindowSec(null)).toBe(1.5);
+    expect(gateWindowSec(30)).toBe(3);
+  });
+});
+
+describe("a count-in that a question cancelled", () => {
+  it("comes back after the answer, once", () => {
+    const owed = new OwedCountIn();
+    // Nothing was cancelled: an answer is just an answer.
+    expect(owed.due({ exercise: true, armed: false })).toBe(false);
+    owed.cancelled();
+    expect(owed.due({ exercise: true, armed: false })).toBe(true);
+    expect(owed.due({ exercise: true, armed: false })).toBe(false);
+  });
+
+  it("not when the answer set something itself, or there's nothing to play", () => {
+    const owed = new OwedCountIn();
+    owed.cancelled();
+    expect(owed.due({ exercise: true, armed: true })).toBe(false);
+    owed.cancelled();
+    expect(owed.due({ exercise: false, armed: false })).toBe(false);
+  });
+
+  it("not after they said stop", () => {
+    const owed = new OwedCountIn();
+    owed.cancelled();
+    owed.clear();
+    expect(owed.due({ exercise: true, armed: false })).toBe(false);
+  });
+});
+
+describe("their voice in the bass input", () => {
+  it("notes heard while they talked aren't playing, the ones before are", () => {
+    const at = (...t: number[]) => t.map((ctx) => ({ ctx }));
+    expect(withoutTalk(at(1, 2, 5, 6, 9), [{ from: 4, to: 7 }, { from: 8.5, to: Infinity }])).toEqual({ played: at(1, 2), voice: 3 });
+    expect(withoutTalk(at(1, 2), [])).toEqual({ played: at(1, 2), voice: 0 });
   });
 });
 

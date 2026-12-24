@@ -5,13 +5,15 @@
  * ends.
  */
 
-import { openMidi, type Exercise, type ExpectedNote } from "./exercise";
+import { expandGhosts, openMidi, type Exercise, type ExpectedNote } from "./exercise";
 import { pickKeyframes, type KeyframeCandidate } from "./keyframes";
-import { alignFree, matchTake, type AlignedTake, type MatchResult, type PlayedNote } from "./match";
+import { alignFree, matchTake, MATCH_WINDOW_MS, type AlignedTake, type MatchResult, type PlayedNote } from "./match";
 import { fingerOnNote, habitsOf, pickFrettingHand, readHand, type Hand, type HandReading, type NeckFrame } from "./posture";
 import {
+  attackDbAt,
   attackSpreadDb,
   measureNotes,
+  median,
   referenceFor,
   isSoundPattern,
   soundFlags,
@@ -21,6 +23,8 @@ import {
   type SoundReference,
 } from "./soundDescriptors";
 import { noteStyle, type NoteModel, type NoteStyle } from "./noteModel";
+import { findBuzz, type Buzzing } from "./fretBuzz";
+import { heldSounds, noteLevel, withoutHeld } from "./heldSound";
 import { CUT, cutShortOf, findCut } from "./cutShort";
 import { findLingering, mutingOf, type Lingering } from "./lingering";
 import { checkTechniques } from "./techniques";
@@ -124,10 +128,51 @@ function stringForMidi(midi: number | null): number | null {
   return 4;
 }
 
+/**
+ * A sound this far under the take's right notes is a finger landing or a string let
+ * go, not a note, dB. On real clean notes, plucks stay within 5 dB of the typical one and
+ * nearly all the noise between them is 10 or more below (docs/ai-coach.md, "Raw clips").
+ */
+const NOISE_DB = 10;
+/** With too few right notes to know the usual level: plucks stay this close to the loudest one's. */
+const PLUCK_RANGE_DB = 5;
+
+/**
+ * What was heard between the notes without being one: anything unmatched and very
+ * quiet, the pitch sagging as a finger lets go, and a buzzing note settling. Right notes and ghost notes are
+ * never noise, however quiet.
+ */
+export function noiseBetween(match: MatchResult, played: readonly PlayedNote[], level: ReadonlyMap<number, number>, buzzing: readonly Buzzing[] = []): Set<number> {
+  const hits = new Set(match.notes.flatMap((n) => (n.verdict === "hit" && n.played ? [n.played.id] : [])));
+  const ghosts = new Set(match.ghosts.map((n) => n.id));
+  const right = [...hits].flatMap((id) => level.get(id) ?? []);
+  const typical = right.length >= 4 ? median(right) : level.size ? Math.max(...level.values()) - PLUCK_RANGE_DB : null;
+  const noise = new Set<number>();
+  let before: number | null = null;
+  for (const n of played) {
+    const db = level.get(n.id);
+    const faint = typical !== null && db !== undefined && db < typical - NOISE_DB;
+    const letGo = n.kind === "change" && n.midi !== null && before !== null && n.midi < before;
+    const settling = buzzing.some((b) => b.id !== n.id && b.midi === n.midi && Math.abs(n.timeMs - b.atMs) < 200);
+    if (!hits.has(n.id) && !ghosts.has(n.id) && (faint || letGo || settling)) noise.add(n.id);
+    else if (n.midi !== null) before = n.midi;
+  }
+  return noise;
+}
+
+/**
+ * While they play: the notes that aren't in the tab, once it's certain they don't
+ * belong to one that is. The same rule for noise as when the take is judged.
+ */
+export function straysSoFar(match: MatchResult, played: readonly PlayedNote[], level: ReadonlyMap<number, number>, nowMs: number): PlayedNote[] {
+  const noise = noiseBetween(match, played, level);
+  return match.extras.filter((n) => n.timeMs + MATCH_WINDOW_MS < nowMs && !noise.has(n.id));
+}
+
 export function analyzeTake(input: TakeInput): TakeResult {
-  const sorted = [...input.notes].sort((a, b) => a.ctx - b.ctx);
+  let sorted = [...input.notes].sort((a, b) => a.ctx - b.ctx);
   const t0 = sorted[0]?.ctx ?? input.samplesStart;
-  const played: PlayedNote[] = sorted.map((n) => ({
+  let played: PlayedNote[] = sorted.map((n) => ({
     id: n.id,
     timeMs: n.timeMs ?? Math.round((n.ctx - t0) * 1000),
     midi: n.midi,
@@ -145,7 +190,46 @@ export function analyzeTake(input: TakeInput): TakeResult {
       matchPlayed = aligned.played;
     } else expectedNotes = null;
   }
-  const match = expectedNotes ? matchTake(expectedNotes, matchPlayed) : null;
+  const ghostNotes = expandGhosts(input.exercise);
+  const startSec = new Map(
+    sorted.flatMap((n) => {
+      const at = n.ctx - input.samplesStart;
+      return at >= 0 && at < input.samples.length / input.sampleRate ? [[n.id, at] as const] : [];
+    }),
+  );
+  if (expectedNotes) {
+    const held = heldSounds(matchPlayed, new Map([...startSec].map(([id, at]) => [id, noteLevel(input.samples, input.sampleRate, at)])), expectedNotes);
+    if (held.size) {
+      sorted = sorted.map((n) => (held.has(n.id) ? { ...n, midi: null } : n));
+      played = withoutHeld(played, held);
+      matchPlayed = withoutHeld(matchPlayed, held);
+    }
+  }
+  let match = expectedNotes ? matchTake(expectedNotes, matchPlayed, Infinity, ghostNotes) : null;
+  const slapped = new Set(match?.notes.flatMap((m) => (m.played && (m.expected.technique === "slap" || m.expected.technique === "pop") ? [m.played.id] : [])));
+  const buzzing = new Map(findBuzz(input.samples, input.sampleRate, matchPlayed, startSec, expectedNotes ?? []).flatMap((b) => (slapped.has(b.id) ? [] : [[b.id, b] as const])));
+
+  if (match && buzzing.size) {
+    // A buzzing note starts a fret too high. If that isn't what's written, go by the fret it settled on.
+    const right = new Set(match.notes.flatMap((n) => (n.verdict === "hit" && n.played ? [n.played.id] : [])));
+    const named = <T extends { id: number; midi: number | null }>(n: T): T => (buzzing.has(n.id) && !right.has(n.id) ? { ...n, midi: buzzing.get(n.id)!.midi } : n);
+    sorted = sorted.map(named);
+    played = played.map(named);
+    matchPlayed = matchPlayed.map(named);
+    match = matchTake(expectedNotes!, matchPlayed, Infinity, ghostNotes);
+  }
+
+  // Leave out what wasn't a note, before anything is judged or counted.
+  if (match && input.samples.length) {
+    const level = new Map([...startSec].map(([id, at]) => [id, attackDbAt(input.samples, input.sampleRate, at)]));
+    const noise = noiseBetween(match, matchPlayed, level, [...buzzing.values()]);
+    if (noise.size) {
+      sorted = sorted.filter((n) => !noise.has(n.id));
+      played = played.filter((n) => !noise.has(n.id));
+      match = matchTake(expectedNotes!, matchPlayed.filter((n) => !noise.has(n.id)), Infinity, ghostNotes);
+    }
+  }
+  const ghostIds = new Set(match?.ghosts.map((n) => n.id));
   const expectedByPlayed = new Map<number, ExpectedNote>();
   match?.notes.forEach((m) => m.played && expectedByPlayed.set(m.played.id, m.expected));
 
@@ -172,17 +256,22 @@ export function analyzeTake(input: TakeInput): TakeResult {
     const inp = usable.find((u) => u.id === s.id)!;
     const exp = expectedByPlayed.get(s.id);
     const raw = sorted.find((n) => n.id === s.id)!;
+    // A ghost note is meant to be a dead thump.
+    if (ghostIds.has(s.id)) continue;
     const flags = soundFlags(s, referenceFor(input.reference, inp.string), {
       typical,
       slap: exp?.technique === "slap" || exp?.technique === "pop",
-      // A legato note or an unnamed thump has no pluck of its own to be weak.
-      noAttack: raw.kind === "change" || raw.midi === null,
+      // A legato note has no pluck of its own to be weak or die.
+      noAttack: raw.kind === "change" || (raw.midi === null && !exp),
+      // A written note that came out as a thump with no pitch may well be a dead one.
+      unnamed: raw.midi === null,
+      buzz: buzzing.has(s.id),
     });
     soundFlagsByPlayed.set(s.id, flags);
     for (const f of flags) counts[f] = (counts[f] ?? 0) + 1;
   }
   // A flag here and there is measuring noise; only a pattern is passed on.
-  for (const f of Object.keys(counts) as SoundFlag[]) if (!isSoundPattern(counts[f], stats.length)) delete counts[f];
+  for (const f of Object.keys(counts) as SoundFlag[]) if (!isSoundPattern(counts[f], stats.length - ghostIds.size)) delete counts[f];
   for (const [id, flags] of soundFlagsByPlayed) soundFlagsByPlayed.set(id, flags.filter((f) => counts[f]));
   const hitIds = new Set(match?.notes.filter((n) => n.verdict === "hit" && n.played).map((n) => n.played!.id) ?? []);
   // Muting has its own rule for what's a habit, so it's added after the others are filtered.
@@ -196,7 +285,7 @@ export function analyzeTake(input: TakeInput): TakeResult {
           // A right note is often heard an octave low, above all with a low string ringing
           // under it. What's written says which one it really was.
           const hit = hitIds.has(u.id);
-          return { id: u.id, startSec: u.startSec, midi: hit && exp ? exp.midi : u.midi, string: u.string, lengthSec: exp ? (exp.lengthMs * scale) / 1000 : null };
+          return { id: u.id, startSec: u.startSec, midi: hit && exp ? exp.midi : ghostIds.has(u.id) ? null : u.midi, string: u.string, lengthSec: exp ? (exp.lengthMs * scale) / 1000 : null };
         }),
       )
     : [];

@@ -33,6 +33,20 @@ export interface Exercise {
   bpm: number;
   reps: number;
   beatsPerBar: number;
+  /** Ghost (dead) notes written in the tab: may be played, are never graded. */
+  ghosts?: GhostNote[];
+}
+
+export interface GhostNote {
+  string: number;
+  /** From the first beat of a repetition, in beats. */
+  beat: number;
+}
+
+export interface ExpectedGhost {
+  string: number;
+  /** Same clock as `ExpectedNote.timeMs`. */
+  timeMs: number;
 }
 
 export interface ExpectedNote {
@@ -152,6 +166,14 @@ export function expandExercise(ex: Exercise, stringCount = 4, barOffset = 0): Ex
     });
   }
   return out;
+}
+
+/** Every ghost note of every repetition. */
+export function expandGhosts(ex: Exercise | null): ExpectedGhost[] {
+  if (!ex?.ghosts?.length) return [];
+  const per = repBeats(ex);
+  const b = beatMs(ex.bpm);
+  return Array.from({ length: ex.reps }, (_, rep) => ex.ghosts!.map((g) => ({ string: g.string, timeMs: (rep * per + g.beat) * b }))).flat();
 }
 
 /** The same exercise at another speed. */

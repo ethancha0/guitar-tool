@@ -233,23 +233,29 @@ export function makeClickTrack(
   return { bytes: encodeWav(pcm, sr), firstBeatSec, countInSec, durationSec };
 }
 
-const CLICK = {
-  accent: { freq: 1600, amp: 0.8 },
-  beat: { freq: 1000, amp: 0.5 },
-  offbeat: { freq: 760, amp: 0.25 },
+/**
+ * A soft knock, for earphones: plain tones, high enough to stand clear of the bass
+ * and no higher. It was a square wave at 1000 and 1600 Hz, which was piercing.
+ */
+export const CLICK = {
+  accent: { freq: 880, amp: 0.36 },
+  beat: { freq: 660, amp: 0.26 },
+  offbeat: { freq: 550, amp: 0.14 },
 } as const;
+const CLICK_SEC = 0.045;
+/** Fades in this fast, so it doesn't snap; far too short to move the beat. */
+const CLICK_ATTACK_SEC = 0.0015;
 
 function renderClicks(clicks: Array<{ t: number; kind: ClickKind }>, durationSec: number, sr: number): Int16Array {
   const pcm = new Int16Array(Math.round(durationSec * sr));
-  const len = Math.round(0.03 * sr);
+  const len = Math.round(CLICK_SEC * sr);
+  const attack = CLICK_ATTACK_SEC * sr;
   for (const { t, kind } of clicks) {
     const { freq, amp } = CLICK[kind];
     const start = Math.round(t * sr);
     for (let i = 0; i < len && start + i < pcm.length; i++) {
-      const env = Math.exp((-6 * i) / len);
-      // A square-ish tone like the in-song metronome's, so they sound alike.
-      const s = Math.sign(Math.sin((2 * Math.PI * freq * i) / sr)) * 0.6 + Math.sin((2 * Math.PI * freq * i) / sr) * 0.4;
-      pcm[start + i] = Math.round(amp * 32767 * env * s);
+      const env = Math.min(1, i / attack) * Math.exp((-6 * i) / len);
+      pcm[start + i] = Math.round(amp * 32767 * env * Math.sin((2 * Math.PI * freq * i) / sr));
     }
   }
   return pcm;

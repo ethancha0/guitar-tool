@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { FretCalibration, HandReading, NeckFrame, Point } from "../data/posture";
-import { fretDistance, ghostTargets, neckHalfWidth } from "../data/posture";
+import { fretDistance, ghostTargets, HAND_CHECKS, neckHalfWidth } from "../data/posture";
 import { Button } from "@/components/ui/Button";
 
 /**
  * The camera, mirrored like a mirror, with what the coach sees drawn on top:
  * the neck line and frets from the calibration, the fretting fingertips, and
  * the ghost guide. In calibration mode, two taps set the nut and the 12th fret.
+ * With the hand checks off it is only the picture.
  */
 export function CameraView({
   stream,
@@ -56,7 +57,7 @@ export function CameraView({
       g.clearRect(0, 0, c.width, c.height);
       const lw = Math.max(2, c.width / 400);
       // The framing box: where the fretting hand should be.
-      if (!neck && !bare) {
+      if (HAND_CHECKS && !neck && !bare) {
         g.strokeStyle = "rgba(255,255,255,0.7)";
         g.setLineDash([10, 8]);
         g.lineWidth = lw;
@@ -92,7 +93,7 @@ export function CameraView({
           g.stroke();
         }
         if (guide) {
-          for (const { at: p } of ghostTargets(neck, guide.string, guide.fret, 4, hand?.ok ? hand.topSign : -1)) {
+          for (const { at: p } of ghostTargets(neck, guide.string, guide.fret)) {
             dot(g, p, lw * 5, "rgba(80,200,255,0.55)");
           }
         }
@@ -138,7 +139,8 @@ export function CameraView({
         )}
         {!stream && <p className="absolute inset-0 grid place-items-center text-sm text-white/80">Camera off</p>}
       </div>
-      {!bare && (
+      {!HAND_CHECKS && !bare && <p className="text-[13px] text-ink-muted">Get both hands and the whole neck in the picture.</p>}
+      {HAND_CHECKS && !bare && (
       <div className="flex items-center gap-2">
         <Button size="sm" variant="secondary" disabled={!stream} onClick={() => setCalibrating(!calibrating)}>
           {calibrating ? "Cancel" : neck ? "Mark the frets again" : "Mark the frets"}

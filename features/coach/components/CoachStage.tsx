@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Mic, MicOff, Play, Radio, Square } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Select } from "@/components/ui/Select";
 import { SwitchRow } from "@/components/ui/Switch";
-import { DrillInputCard } from "@/features/drills/components/DrillInputCard";
+import { CHANNELS, DrillInputCard } from "@/features/drills/components/DrillInputCard";
 import { useDrillInput } from "@/features/drills/data/useDrillInput";
 import { base64ToBytes } from "@/features/library/data/tabFile";
 import { addImportedSong, getPreferredTrackIndex, useAllSongs } from "@/features/library/data/songStore";
@@ -15,7 +15,7 @@ import { useCamera } from "@/features/player/data/playAlong/useCamera";
 import { extractTrackTab } from "@/features/player/data/trackSynth";
 import { pickBassTrackIndex } from "@/features/practice/data/buildChart";
 import { cn } from "@/lib/cn";
-import { stringName } from "../data/exercise";
+import { expandGhosts, stringName } from "../data/exercise";
 import { DEFAULT_SETUP, loadSetup, loadWeakSpots, saveSetup, type CoachSetup } from "../data/coachStore";
 import { pickVoiceMic, voiceMics } from "../data/liveRules";
 import { LEVEL_NAME, LEVELS, PERSONALITIES, PERSONALITY_NAME, type Personality } from "../data/protocol";
@@ -24,6 +24,7 @@ import { setGoal, setNote, setParts } from "../data/songPlan";
 import { todayHere } from "../data/songPlanStore";
 import { speechSupported, voiceSupported } from "../data/useVoice";
 import { spotsFor } from "../data/weakSpots";
+import { HAND_CHECKS } from "../data/posture";
 import { CameraView } from "./CameraView";
 import { DebugPanel } from "./DebugPanel";
 import { InputMonitor } from "./InputMonitor";
@@ -144,6 +145,7 @@ export function CoachStage() {
   // Only over the notes they were measured on, and not once the next take has begun.
   const tails =
     coach.lastTake && coach.lastTake.measurements.exercise === ex && coach.phase !== "countin" && coach.phase !== "playing" ? ringTails(coach.lastTake) : [];
+  const ghosts = useMemo(() => expandGhosts(ex), [ex]);
   const live = coach.voiceMode === "live";
   const mics = voiceMics(d.devices, d.settings.deviceId || d.input.deviceId);
   const voiceMic = pickVoiceMic(d.devices, d.settings.deviceId || d.input.deviceId, setup.voiceMicId);
@@ -183,6 +185,11 @@ export function CoachStage() {
           <p className="mr-auto text-[17px] font-semibold" role="status">
             {coach.showing ? SHOWING_WORDS[coach.showing] : PHASE_WORDS[coach.phase]}
           </p>
+          {coach.phase === "speaking" && !coach.showing && (
+            <Button size="sm" variant="secondary" onClick={coach.quiet}>
+              Stop talking
+            </Button>
+          )}
           <Button size="sm" variant="secondary" onClick={() => void coach.end()} disabled={coach.phase === "thinking"}>
             <Square className="h-4 w-4" /> End lesson
           </Button>
@@ -196,6 +203,20 @@ export function CoachStage() {
         {coach.voice.error && <p className="text-sm text-accent">{coach.voice.error}</p>}
         {coach.handError && <p className="text-sm text-accent">{coach.handError}</p>}
         {coach.liveNote && <p className="text-sm text-ink-muted">{coach.liveNote}</p>}
+        {coach.hearsVoice && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+            <p className="mr-auto">Your bass input is picking up your voice. Choose the input your bass is plugged into.</p>
+            <Select
+              aria-label="Channel"
+              value={d.settings.channel}
+              onChange={(c) => {
+                d.selectChannel(c);
+                coach.clearHearsVoice();
+              }}
+              options={CHANNELS}
+            />
+          </div>
+        )}
 
         {coach.opening && (
           <div className="flex flex-col items-center gap-5">
@@ -216,7 +237,7 @@ export function CoachStage() {
 
         {ex && first && (
           <div className="flex min-w-0 flex-col gap-3">
-            <MiniTab notes={coach.expected} marks={coach.live} beat={coach.beat} bpm={ex.bpm} beatsPerBar={ex.beatsPerBar} slips={coach.slips} rings={tails} />
+            <MiniTab notes={coach.expected} marks={coach.live} beat={coach.beat} bpm={ex.bpm} beatsPerBar={ex.beatsPerBar} slips={coach.slips} strays={coach.strays} rings={tails} ghosts={ghosts} />
             <div className="flex flex-wrap items-center gap-3">
               <p className="mr-auto text-[15px] text-ink-muted">
                 Start on the {stringName(first.string)} string ({STRING_PLACE[first.string - 1]}), {first.fret ? `fret ${first.fret}` : "open"}. {ex.bpm} bpm.
@@ -489,7 +510,7 @@ export function CoachStage() {
           </div>
           <SwitchRow
             label="I'm on headphones"
-            detail="Talk over the coach to stop it. Off, the mic can hear the coach, so start with “hey coach” to cut in."
+            detail="Two words over the coach are enough to stop it. On speakers it takes “stop”, “wait” or a few words more, so it doesn't mistake its own voice for yours."
             checked={setup.headphones}
             onChange={() => setSetup({ headphones: !setup.headphones })}
           />
@@ -520,7 +541,7 @@ export function CoachStage() {
           </section>
           {setup.cameraOn && (
             <section className="flex flex-col gap-3">
-              <h2 className="text-[15px] font-semibold">Mark your frets (helps it check fingers)</h2>
+              <h2 className="text-[15px] font-semibold">{HAND_CHECKS ? "Mark your frets (helps it check fingers)" : "Your camera"}</h2>
               {cameraView}
             </section>
           )}

@@ -9,6 +9,7 @@ different thing (`docs/coach.md`).
 | --- | --- |
 | How it works, every file, the rules and why | `docs/ai-coach.md` |
 | Known holes and what was measured | `docs/ai-coach-audit.md` |
+| Second audit: the lesson followed moment by moment, what to merge | `docs/ai-coach-audit-2.md` |
 | Where it's going, the research, the build order | `docs/ai-coach-plan.md` |
 
 Check the audit before auditing again or proposing an improvement. When you fix an
@@ -40,7 +41,8 @@ useCoachSession -> /api/coach/live (Claude, streamed) -> mouth() -> click -> nex
 - Never commit `public/local-models/` or any recording: the licence forbids sharing them.
 - Live mode never starts by itself, and refuses when the month's cost can't be read.
 - `PluckDetector` is shared with Play Along and drills: run `scripts/bass-bench`
-  before and after touching it.
+  before and after touching it. `scripts/bass-clips` does the same for real recordings.
+- Finger and thumb checks are off (`HAND_CHECKS`) until proven on real video. Don't turn them on to fix a test.
 
 ## Check your work
 
