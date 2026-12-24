@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { deafMic, PHRASE_PAUSE_MS, PhraseBuffer, pickVoiceMic, SecondsMeter, SpeechMeter, SpokenWait } from "./liveRules";
+import { deafMic, midLine, PHRASE_PAUSE_MS, TALK_PAUSE_MS, PhraseBuffer, pickVoiceMic, SecondsMeter, SpeechMeter, SpokenWait } from "./liveRules";
 import { PcmDecoder } from "./neuralVoice";
 
-const P = PHRASE_PAUSE_MS;
+const P = TALK_PAUSE_MS;
 
 describe("phrases from the live transcript", () => {
   it("passes a phrase on once the player pauses, not before", () => {
@@ -40,6 +40,43 @@ describe("phrases from the live transcript", () => {
     expect(b.tick(P + 1700)).toEqual({ text: "", delegation: "d4", repeat: false });
   });
 
+  it("a sentence with a pause in it is handed over whole", () => {
+    const b = new PhraseBuffer();
+    b.add("Can we do, um,", 0);
+    expect(b.tick(P)?.text).toBe("Can we do, um,");
+    b.add(" verse one slower", P + 600);
+    b.handOver("d6", P + 700);
+    expect(b.tick(P + 1200)).toEqual({ text: "Can we do, um, verse one slower", delegation: "d6", repeat: false });
+  });
+
+  it("a hand-over that comes late still brings both pieces, as something new", () => {
+    const b = new PhraseBuffer();
+    b.add("can we do", 0);
+    b.tick(P);
+    b.add("verse one", P + 500);
+    expect(b.tick(P * 2 + 500)?.text).toBe("verse one");
+    b.handOver("d7", P * 2 + 600);
+    expect(b.tick(P * 2 + 650)).toEqual({ text: "can we do verse one", delegation: "d7", repeat: false });
+  });
+
+  it("a command is passed on sooner, and never joined to what came before", () => {
+    const b = new PhraseBuffer((t) => t === "again");
+    b.add("that was hard", 0);
+    b.tick(P);
+    b.add("again", P + 100);
+    expect(b.tick(P + 100 + PHRASE_PAUSE_MS)).toEqual({ text: "again", delegation: null, repeat: false });
+  });
+
+  it("a full stop that arrives late isn't a phrase, and doesn't use up the hand-over", () => {
+    const b = new PhraseBuffer();
+    b.add("which fret", 0);
+    b.tick(P);
+    b.add(".", P + 50);
+    b.handOver("d8", P + 60);
+    expect(b.current).toBe("");
+    expect(b.tick(P + 70)).toEqual({ text: "which fret", delegation: "d8", repeat: true });
+  });
+
   it("waits for words that arrive after their hand-over", () => {
     const b = new PhraseBuffer();
     b.handOver("d5", 0);
@@ -57,6 +94,18 @@ describe("when the coach is talking", () => {
     expect(m.feed(0, 400)).toBeNull();
     expect(m.feed(0.05, 500)).toBeNull();
     expect(m.feed(0, 1200)).toBe("end");
+  });
+
+  it("a breath between two sentences isn't the end of the line", () => {
+    const line = "Verse one's first four bars at 75 percent. Pluck firmly and evenly.";
+    expect(midLine(line, "Verse one's first four bars at seventy-five percent.")).toBe(true);
+    expect(midLine(line, "Verse one's first four bars at seventy-five percent. Pluck firmly and evenly.")).toBe(false);
+    expect(midLine(line, "")).toBe(false);
+    const m = new SpeechMeter();
+    m.feed(0.05, 0);
+    expect(m.feed(0, 1000, true)).toBeNull();
+    expect(m.feed(0.05, 1100, true)).toBeNull();
+    expect(m.feed(0, 1900, false)).toBe("end");
   });
 
   it("a line is said once it started and ended after being sent", () => {

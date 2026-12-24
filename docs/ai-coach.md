@@ -91,6 +91,8 @@ take, then the next tempo. It used to be called quiet mode.
 | `keyframes.ts` | Picks the few stills worth sending |
 | `takeSummary.ts` | Local verdict and the bundle sent to Claude |
 | `takeEnd.ts` | When a take is over, with the click and without |
+| `passing.ts` | What they're working on and what passing takes, in one line for the screen and one for the voice |
+| `backing.ts` | The song's own recording under a take, steered to the click |
 | `practice.ts` | What comes after a take: other words, a loop of the hard notes, or Claude |
 | `analyzeTake.ts` | One pure function that runs all of the above on a finished take |
 | `demo.ts` | Showing and replaying: draws the example's sound, cuts their take at one note and makes the right version |
@@ -535,6 +537,52 @@ Limits: a click-along is at most 16 bars, so the last step, the whole song witho
 stopping, is checked in pieces. "Behind", "too soon" and "a lot of bars a day" are
 first guesses. If two devices change the same song offline, the newer copy wins whole.
 
+## Starting, music and what passing takes (24 Dec 2026)
+
+From the owner's first recorded lesson on the live site, in live mode. What it showed, and what changed:
+
+- **What's being worked on, and what passing is, are always on screen** (`goalNow`): the part's name, then
+  "Every clean take gets faster. Speed 105, goal 140.", or at goal speed "Play it clean 3 times in a row
+  to pass." with three dots. After a take, "14 of 19 notes right and on time." The coach says the rule
+  once a lesson. The rules are still `isClean` and `CLEAN_RUN`; `passing.ts` only words them.
+- **The start.** In two of five takes the owner came in about 2 s after beat 1. Now the count-in shows
+  its number, and a first note that was missed or well off brings the two-bar count-in back.
+- **"I start when I'm ready"** (`onCue`; under More, or "start on my cue"). `armAfterSpeech` stops short
+  of the click and waits. Playing starts the take, matched at their own tempo (`alignFree`), judged by the
+  browser, and never "late for the click". "Go" still gives the click.
+- **Music** (the button by the tab, or "bring in the music"). The click's track stays the clock; the recording is
+  steered to it with the player's sync map. The two bars before theirs are heard as the count-in, with the click
+  at 35% except in the bar that counts them in.
+  A recording that isn't lined up (no DTW map) is refused with a reason: they'd play to one beat and be
+  graded on another. No music under the looped hard notes, under exercises, or when playing on their own cue
+  without the click. Measured in headless Chrome at 60% speed: 6 ms off at beat 1, within 7 ms after.
+- **Sentences in pieces** (`PhraseBuffer`). A 0.7 s pause ended a phrase, so "Can we do, um, ... verse one" reached
+  Claude as its last piece. Ordinary talk now gets 1.4 s, commands 0.7 s, and 0.5 s once the voice has handed it over;
+  pieces within 3 s are joined at the hand-over. A late full stop is no longer a phrase.
+- **Talk that isn't handed over leaves the count-in alone.** "Okay, let me redo it" stopped the click, and the coach
+  answered "No rush". It is also "again" now, like "sorry, I wasn't ready".
+- **The click waits for the whole line** (`midLine`). It started in the breath between two sentences and cut the
+  coach off at "Pluck".
+- **Less waiting.** "Verse one at 75 percent" starts without Claude (`sectionAsked`); it took about 3 s before the
+  first word. Anything it doesn't fully understand still goes to Claude, at Claude's speed.
+
+- **The song from the top** (`startTop`, `setTop`; a button at the start and by the tab, or "start from the top of
+  the song", "with the intro", "a runway"). Second recorded lesson: the owner asked for this twice. Claude, who had
+  never been told about the recording, said "The bass is silent in the intro" and then "I can only play the bass line,
+  not the real song". Now the recording plays from bar 1, at goal speed unless they name one, and they join where the
+  bass comes in, for up to 8 bars. The screen says how many bars are left, then counts the last two. "From the top"
+  repeats all of it; other repeats get two bars. Runways stop at 90 s. Claude has `play_song` for other wordings.
+  With no lined-up recording it says so and doesn't count in silence.
+- **Without headphones**, only commands count while the song plays, or the singer would stop it.
+- **Whose move it is** is on screen (`countInComing`). A take begun just before the count-in used to end the
+  lesson's flow: the coach spoke, no count came, and the owner asked "is this on me, or are you gonna count me in?"
+  The count-in they were owed now follows (`late`).
+
+In headless Chrome a 38-bar intro was heard from 0.2 s in and never needed more than a 30 ms correction.
+
+Tested: `songTop.test.ts` (the song from the top, whose move it is), `liveLesson.test.ts` (live mode with a stand-in voice), `practiceControls.test.ts`, `useCoachSession.test.ts`.
+Not tried: Claude choosing `play_song` for real, a real GPT-Live session, a real bass, or a real song's sync map by ear.
+
 ## The screen
 
 One rule from the owner: simple, and one thing at a time.
@@ -544,7 +592,7 @@ One rule from the owner: simple, and one thing at a time.
   today's bars and Start; level, input and camera move to Options once they're set.
 - **During:** your video, what the coach just said, the one thing to play and where to
   start ("the A string (second thickest), fret 3"). Typing, the conversation,
-  measurements, cost and live mode are under More.
+  measurements, cost, live mode and starting on their own cue are under More.
 - The tab explains only the signs it uses. Don't add a panel here without taking one away.
 
 ## Showing and replaying (`demo.ts`)

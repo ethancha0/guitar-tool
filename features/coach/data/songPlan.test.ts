@@ -4,7 +4,7 @@ import { expandExercise } from "./exercise";
 import { matchTake } from "./match";
 import {
   barResults, barStatus, cleanInRow, cleanParts, draftSteps, emptyPlan, goalLine, guessParts, isDay, lessonResult, openingLine, pace, parsePlan,
-  partRanges, partAsked, partsFromTab, partsNamed, planContext, progress, recordTake, setGoal, setNote, setParts, songBars, songView, todays, tooMany,
+  partRanges, partAsked, sectionAsked, partsFromTab, partsNamed, planContext, progress, recordTake, setGoal, setNote, setParts, songBars, songView, todays, tooMany,
   type Part, type SongBars, type SongPlan,
 } from "./songPlan";
 
@@ -226,6 +226,15 @@ describe("words and storage", () => {
     for (const t of ["not the interlude", "the interlude but slower", "why is the interlude hard", "the chorus", "chorus 1 and the interlude", "can you hear me", "", "just the solo"]) expect(partAsked(v, t), t).toBeNull();
     const one = songView(S, { ...emptyPlan(), parts: [{ name: "Verse 1", from: 1 }, { name: "Chorus 1", from: 5 }, { name: "Last chorus (key up)", from: 13 }] });
     expect([partAsked(one, "just the chorus"), partAsked(one, "the last chorus")]).toEqual([5, 13]);
+  });
+  it("a part, a speed, or both can be started without Claude", () => {
+    const v = songView(S, made());
+    expect(sectionAsked(v, "Can we do, um, verse one at seventy-five percent speed")).toEqual({ from: 5, speed: 75 });
+    expect(sectionAsked(v, "chorus 1 at 60%")).toEqual({ from: 13, speed: 60 });
+    expect(sectionAsked(v, "verse 1 at half speed with the music")).toEqual({ from: 5, speed: 50 });
+    expect(sectionAsked(v, "just the interlude")).toEqual({ from: 21, speed: null });
+    expect(sectionAsked(v, "can we do it at 80 percent")).toEqual({ from: null, speed: 80 });
+    for (const t of ["verse one but only the second bar at 75 percent", "why is 75 percent so hard", "a bit slower", "the chorus at 50 percent"]) expect(sectionAsked(v, t), t).toBeNull();
   });
   it("one note a part, and an empty one removes it", () => {
     const p = setNote(setNote(made(), 13, "rushes"), 13, "steady now");

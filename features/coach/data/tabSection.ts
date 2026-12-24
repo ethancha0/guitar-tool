@@ -42,6 +42,8 @@ export interface SectionExercise {
   barOffset: number;
   /** The song's own tempo here, so a take's speed is a share of it. */
   writtenBpm: number;
+  /** Where its first bar starts on the score's clock, seconds: finds the same place in the recording. */
+  startSec: number;
 }
 
 export function sectionExercise(tab: TrackTab, s: Section, title: string): SectionExercise | null {
@@ -78,6 +80,7 @@ export function sectionExercise(tab: TrackTab, s: Section, title: string): Secti
     },
     barOffset: s.fromBar - 1,
     writtenBpm,
+    startSec: barStart,
   };
 }
 

@@ -10,6 +10,12 @@ export type Intent =
   | { type: "verdict"; on: boolean }
   /** The live voice: "go live" / "go quiet". */
   | { type: "live"; on: boolean }
+  /** On: no count-in, the coach waits until they play or say go. */
+  | { type: "cue"; on: boolean }
+  /** The song's recording under the take. */
+  | { type: "music"; on: boolean }
+  /** The song itself from its first bar: they listen, and join when the bass comes in. */
+  | { type: "top" }
   | { type: "again" }
   | { type: "stop" }
   /** "Show me": the coach plays the exercise. */
@@ -43,6 +49,27 @@ const FORM = /\b(my (form|technique|position|plucking|fretting|grip|angle)|(watc
 const FILLER_BEFORE = /^((ok|okay|yeah|yes|yep|alright|right|cool|um|uh|so|and|now|please|can you|could you|can we|let me|let's|i want to|i'll) )+/;
 const FILLER_AFTER = /( (please|thanks|thank you|coach|now|then|okay|ok))+$/;
 
+/** What people say before asking for another go. */
+const SORRY = "(sorry|oops|whoops|oh|ah|no|wait|hold on|my bad|i messed (it |that )?up|i missed (it|that)|i (wasn'?t|was not) ready)";
+const REDO = new RegExp(`^((${SORRY}|ok|okay|um|uh|so|and|but|yeah|please|can you|could you|can we|can i|could we|let me|let's|i want to|i'll) )*(redo( (it|that|this))?|(do|play|try|run) (it|that|this) (again|over|one more time|once more)|try again|start (over|again)|again|one more (go|try|time)|from the (top|start|beginning)|i (wasn'?t|was not) ready( yet)?)( (please|thanks|coach|sorry|now))*$`);
+
+const CUE_ON = /\b(on my (cue|own|mark|signal|count)|(start|play|go|begin|wait)( playing| until| it)* (when|whenever|till|until) i'?m ready|when(ever)? i'?m ready|wait for me( to (start|play))?|i'?ll start( it)?( myself)?$|let me start( it)?( myself)?$|(don'?t|stop) count(ing)? me in|(no|without( the| a)?|skip the) (count ?in|metronome|click))\b/;
+const CUE_OFF = /\b(count me in (every|each) time|always count me in|start counting me in|(count ?in|metronome|click) (back )?on|(bring back|turn on|use) the (count ?in|metronome|click)|with the (count ?in|metronome|click))\b/;
+
+const MUSIC = "(music|backing( track)?|recording|band)";
+const MUSIC_ON = new RegExp(`\\b((play|add|bring|put|turn|start|use|have|hear|want|get|try|do|give|practi[cs]e|with|along|over)\\b.*\\b${MUSIC}|(play )?(along )?(with|over|to) the (real |actual |original |full )?(song|track)|music on)\\b`);
+// Close together: "No, I want to hear the music" is the opposite.
+const MUSIC_OFF = new RegExp(`\\b(no( more)? ${MUSIC}|(stop|without|kill|mute|lose|remove|cut|turn off)( \\w+){0,2} ${MUSIC}|${MUSIC} off|just the (click|metronome))\\b`);
+/** About the music, but not for it to be switched on or off. */
+const NOT_MUSIC = /\b(read|reading|theory|sheet|louder|quieter|softer|volume|up|down|why|what|which|how)\b/;
+
+/** The start of the song, and the song itself or joining in. "From the top" alone is another go. */
+const TOP = /\b((from|at|with|to|through|play|hear) the (very |whole )?(top|start|beginning|intro)|runway|running start)\b/;
+const WITH_SONG = /\b(song|track|music|recording|band|intro|runway|running start|(hop|jump|join|come|coming) in)\b/;
+const NOT_TOP = /\b(why|what|which|how|when does|skip|without|not|don'?t|learn|teach)\b/;
+/** Longer than this it's a story, not a request. The owner's own took 25 words. */
+const TOP_WORDS = 40;
+
 export function isHandQuestion(text: string): boolean {
   const t = norm(text);
   return HAND.test(t) || FORM.test(t);
@@ -63,6 +90,17 @@ export function parseIntent(raw: string): Intent | null {
     if (/\b(go live|go life|live mode|quiet mode off|(stop|end|leave) quiet mode)\b/.test(t)) return { type: "live", on: true };
     if (/\bquiet mode\b/.test(t)) return { type: "live", on: false };
   }
+  const count = t.split(" ").length;
+  if (count <= TOP_WORDS && TOP.test(t) && WITH_SONG.test(t) && !NOT_TOP.test(t)) return { type: "top" };
+  if (count <= 24 && !NOT_MUSIC.test(t)) {
+    if (MUSIC_OFF.test(t)) return { type: "music", on: false };
+    if (MUSIC_ON.test(t)) return { type: "music", on: true };
+  }
+  if (count <= 12 && !/\b(why|what|how)\b/.test(t)) {
+    if (CUE_OFF.test(t)) return { type: "cue", on: false };
+    if (CUE_ON.test(t)) return { type: "cue", on: true };
+  }
+  if (REDO.test(t)) return { type: "again" };
   if (/\b(just tell me if it'?s right|just tell me if i'?m right|only tell me if)\b/.test(t)) return { type: "verdict", on: true };
   if (/\b(talk (to me )?(again|more)|normal mode|full answers)\b/.test(t)) return { type: "verdict", on: false };
   if (/^(again|one more( time)?|once more|go|go again|start|start (the )?click|(i'?m )?ready( when you are)?|let'?s go|count me in|(play|do|try|run) (it|that) again|same again)$/.test(bare)) return { type: "again" };
@@ -85,14 +123,14 @@ export function isYes(raw: string): boolean {
  * other word there is likelier an amp in the room.
  *
  * The count-in is different: nothing is being played yet, so anything said there is
- * meant for the coach, unless it's only counting along. "Again" is left out, since the
- * click is already counting.
+ * meant for the coach, unless it's only counting along. A bare "again" is left out, since
+ * the click is already counting; "from the top" and "let me redo it" are not.
  */
 export function speechCounts(text: string, bass: Hearing): boolean {
   if (bass === "quiet" || hasWake(text)) return true;
   if (bass === "take") return false;
   const intent = parseIntent(text);
-  if (bass === "countin") return intent !== null && intent.type !== "again" && !countsAlong(text);
+  if (bass === "countin") return intent !== null && (intent.type !== "again" || norm(text).split(" ").length >= 3) && !countsAlong(text);
   return intent !== null && (intent.type !== "ask" || norm(text).includes(" "));
 }
 

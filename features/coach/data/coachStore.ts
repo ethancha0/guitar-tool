@@ -35,13 +35,17 @@ export interface CoachSetup {
   voiceMicId: string;
   /** A soft thud on a wrong or missed note, while playing. */
   slipSound: boolean;
+  /** No automatic count-in: the coach waits until they play, or say go. */
+  onCue: boolean;
+  /** The song's recording plays under the take. */
+  music: boolean;
   cameraOn: boolean;
   level: Level | null;
   /** Setup was finished once; later sessions skip it. */
   done: boolean;
 }
 
-export const DEFAULT_SETUP: CoachSetup = { fret: null, reference: {}, personality: "friend", verdictOnly: false, headphones: false, voiceMicId: "", slipSound: false, cameraOn: true, level: null, done: false };
+export const DEFAULT_SETUP: CoachSetup = { fret: null, reference: {}, personality: "friend", verdictOnly: false, headphones: false, voiceMicId: "", slipSound: false, onCue: false, music: false, cameraOn: true, level: null, done: false };
 
 const isPoint = (p: unknown): p is { x: number; y: number } =>
   !!p && typeof p === "object" && typeof (p as { x: unknown }).x === "number" && typeof (p as { y: unknown }).y === "number";
@@ -71,6 +75,8 @@ export function loadSetup(): CoachSetup {
       headphones: raw.headphones === true,
       voiceMicId: typeof raw.voiceMicId === "string" ? raw.voiceMicId : "",
       slipSound: raw.slipSound === true,
+      onCue: raw.onCue === true,
+      music: raw.music === true,
       cameraOn: raw.cameraOn !== false,
       level: LEVELS.includes(raw.level) ? raw.level : null,
       done: raw.done === true,

@@ -15,7 +15,8 @@
 
 import { listInputDevices } from "@/features/player/data/playAlong/bassInput";
 import type { Personality } from "./protocol";
-import { pickVoiceMic, PhraseBuffer, SecondsMeter, SpeechMeter, SpokenWait, type HeardPhrase } from "./liveRules";
+import { isYes, parseIntent } from "./intents";
+import { midLine, pickVoiceMic, PhraseBuffer, SecondsMeter, SpeechMeter, SpokenWait, type HeardPhrase } from "./liveRules";
 
 /** Back to quiet mode after this long without the player saying anything. */
 export const LIVE_IDLE_DROP_MS = 3 * 60_000;
@@ -24,6 +25,9 @@ const REPORT_EVERY_MS = 60_000;
 const CAP_MARGIN_USD = 0.05;
 /** The API takes up to 500 tokens per message. */
 const MAX_CONTENT = 1500;
+
+/** Whole as it is, so there's no wait for the rest of the sentence. */
+const isCommand = (text: string) => isYes(text) || (parseIntent(text)?.type ?? "ask") !== "ask";
 
 export type LiveClosed = "asked" | "idle" | "cap" | "lost";
 
@@ -73,7 +77,7 @@ export class LiveVoice {
   private tap: { node: MediaStreamAudioSourceNode; analyser: AnalyserNode } | null = null;
   private id = "";
   private meter = new SecondsMeter(performance.now(), 0);
-  private phrases = new PhraseBuffer();
+  private phrases = new PhraseBuffer(isCommand);
   private speech = new SpeechMeter();
   private waits: Array<{ wait: SpokenWait; done: () => void; text?: string }> = [];
   /** The provider said it stopped listening (standby). Cleared by anything heard or said. */
@@ -345,7 +349,8 @@ export class LiveVoice {
       const buf = new Float32Array(this.tap.analyser.fftSize);
       this.tap.analyser.getFloatTimeDomainData(buf);
       const rms = Math.sqrt(buf.reduce((s, x) => s + x * x, 0) / buf.length);
-      const change = this.speech.feed(rms, now);
+      const line = this.saidOurs ? this.waits.findLast((w) => w.text)?.text : undefined;
+      const change = this.speech.feed(rms, now, line !== undefined && midLine(line, this.said));
       if (change === "start") {
         this.waits.forEach((w) => w.wait.start());
         if (!this.held && !this.hushed) this.setSpeaking(true);

@@ -22,6 +22,21 @@ vi.mock("./coachApi", async () => {
     },
   };
 });
+const run = vi.hoisted(() => ({ began: [] as Array<{ startSec: number; ratio: number }>, stopped: 0, heard: 0, why: null as string | null }));
+vi.mock("./backing", async (real) => ({
+  ...(await real<typeof import("./backing")>()),
+  CLICK_UNDER_MUSIC: 0.35,
+  SongBacking: {
+    load: async () =>
+      run.why ?? {
+        begin: (startSec: number, ratio: number) => {
+          run.began.push({ startSec, ratio });
+          return { tick: (t: number) => t >= 0 && !!++run.heard, stop: () => void run.stopped++ };
+        },
+        dispose() {},
+      },
+  },
+}));
 vi.mock("./noteModel", async (real) => ({ ...(await real<typeof import("./noteModel")>()), loadNoteModel: async () => null }));
 vi.mock("./handTracker", () => ({
   captureFrame: () => "data:x",
@@ -44,6 +59,7 @@ const said = () => world.said.join(" ");
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"] });
   openWorld();
+  Object.assign(run, { began: [], stopped: 0, heard: 0, why: null });
 });
 afterEach(() => vi.useRealTimers());
 
@@ -154,6 +170,45 @@ describe("without the click", () => {
   });
 });
 
+describe("starting on their own cue", () => {
+  it("never counts in by itself: playing is the start, and the lesson goes on from there", async () => {
+    const l = await lesson(line, { onCue: true });
+    await sleep(20_000);
+    expect(l.coach.phase).toBe("listening");
+    await playAlone(l, line);
+    await sleep(6000);
+    expect(said()).toMatch(/Clean\./);
+    // Judged here, at their own tempo: no wait for Claude, no new speed, and it waits again.
+    expect(world.asked).toHaveLength(1);
+    expect(l.coach.exercise?.bpm).toBe(80);
+    expect(await take(l, right, 10_000)).toBeNull();
+    await say("go");
+    expect(l.coach.phase).toBe("countin");
+  });
+  it("can be asked for out loud, and taken back", async () => {
+    const l = await lesson(line);
+    await say("let me start on my own");
+    await sleep(15_000);
+    expect(l.coach).toMatchObject({ phase: "listening", onCue: true });
+    await say("count me in every time");
+    expect((await take(l))?.label).toBe("Line");
+  });
+});
+
+describe("the count-in", () => {
+  const countInOf = async (l: Lesson) => {
+    while (l.coach.phase !== "countin") await sleep(10);
+    const from = performance.now();
+    while (l.coach.phase === "countin") await sleep(4);
+    return performance.now() - from;
+  };
+  it.each([["on time", 0, 1], ["missed", null, 2]])("after a first note that was %s", async (_, ms, bars) => {
+    const l = await lesson(line);
+    await take(l, (e) => (e.index === 0 && e.rep === 0 && ms === null ? null : {}));
+    expect(Math.round((await countInOf(l)) / ((4 * 60_000) / l.coach.exercise!.bpm))).toBe(bars);
+  });
+});
+
 describe("a song", () => {
   const song = {
     id: "s1",
@@ -193,5 +248,44 @@ describe("a song", () => {
     expect((await take(l))?.label).toBe(whole!.label);
     expect(l.coach.section).toEqual(bars);
     expect(Object.keys(l.coach.plan!.now().plan.bars).length).toBeGreaterThan(0);
+  });
+  it("a part and a speed start at once, without Claude", async () => {
+    const l = await songLesson();
+    await say("can we do the verse at seventy-five percent speed");
+    await sleep(200);
+    expect(l.coach.section).toMatchObject({ fromBar: 3, toBar: 4, speedPercent: 75 });
+    expect(world.asked).toHaveLength(0);
+    expect((await take(l))?.bpm).toBe(75);
+  });
+  it("says and shows what passing takes, once", async () => {
+    const l = await songLesson();
+    expect(l.coach.goal).toMatchObject({ what: "Intro", dots: null });
+    expect(l.coach.goal!.how).toMatch(/goal 100/);
+    await take(l);
+    await take(l);
+    expect(said().match(/Every clean take/g)).toHaveLength(1);
+  });
+  it("plays its recording from the section's first bar, at the click's speed", async () => {
+    const l = await songLesson();
+    await say("can we do the verse at 50 percent with the music");
+    await sleep(100);
+    expect(l.coach.music).toBe(true);
+    await take(l);
+    expect(run.began).toHaveLength(1);
+    expect(run.began[0].startSec).toBeCloseTo(4.8);
+    expect(run.began[0].ratio).toBeCloseTo(0.5);
+    expect([run.heard > 0, run.stopped]).toEqual([true, 1]);
+    await say("turn off the music");
+    await take(l);
+    expect(run.began).toHaveLength(1);
+  });
+  it("says why there's no music, and the lesson goes on with the click", async () => {
+    run.why = "This song has no recording here, so there's no music to play.";
+    const l = await songLesson();
+    await say("bring in the music");
+    await sleep(300);
+    expect(said()).toMatch(/no recording/);
+    expect(l.coach.musicNote).toBe(run.why);
+    expect(await take(l)).not.toBeNull();
   });
 });

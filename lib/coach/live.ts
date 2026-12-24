@@ -92,6 +92,20 @@ const ALL_TOOLS = [
     strict: true,
   },
   {
+    name: "play_song",
+    description:
+      "Tab mode only: play the song's real recording, with the whole band and vocals, while they play along. Call it whenever they ask for the music, the real song, the intro, or time to join in.",
+    input_schema: withSay({
+      type: "object" as const,
+      additionalProperties: false,
+      required: ["from"],
+      properties: {
+        from: { type: "string", enum: ["top", "here"], description: "top = from the song's first bar; they listen and join when the bass comes in, and the app picks the bars. here = under the bars already set." },
+      },
+    }),
+    strict: true,
+  },
+  {
     name: "show_hand_guide",
     description: "Draw target dots for the four fingertips on the camera view: one finger per fret, starting at this fret, on this string.",
     input_schema: withSay({
@@ -210,6 +224,7 @@ export function toolEvent(name: string | undefined, input: unknown): LiveEvent |
     if (fromBar === null || toBar === null || speed === null || fromBar < 1) return null;
     return { type: "section", section: { fromBar, toBar: Math.max(fromBar, toBar), speedPercent: Math.max(40, Math.min(120, speed)) } };
   }
+  if (name === "play_song") return o.from === "top" || o.from === "here" ? { type: "music", top: o.from === "top" } : null;
   if (name === "show_hand_guide") {
     const string = int(o.string);
     const fret = int(o.fret);

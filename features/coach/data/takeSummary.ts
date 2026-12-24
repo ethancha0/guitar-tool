@@ -225,7 +225,7 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
       return {
         fix: "rhythm",
         word: "Close",
-        say: slip ? rhythmWords(slip, bpm) : `Right notes, but ${s.late >= s.early ? "late" : "early"}. Listen for the click and play right on it.`,
+        say: slip ? rhythmWords(slip, bpm) : `Right notes, but ${m.ownTempoBpm ? "uneven. Tap your foot and keep the beat steady." : `${s.late >= s.early ? "late" : "early"}. Listen for the click and play right on it.`}`,
         nextBpm: bpm,
       };
     }

@@ -29,6 +29,7 @@ import { CameraView } from "./CameraView";
 import { DebugPanel } from "./DebugPanel";
 import { InputMonitor } from "./InputMonitor";
 import { ringTails } from "../data/analyzeTake";
+import { takeResult } from "../data/passing";
 import { MiniTab } from "./MiniTab";
 import { ReferenceNotes } from "./ReferenceNotes";
 import { AfterLesson, SongOverview } from "./SongProgress";
@@ -166,6 +167,17 @@ export function CoachStage() {
   useEffect(() => setSupport({ voice: voiceSupported(), speech: speechSupported() }), []);
 
   const first = coach.expected[0];
+  // The number to count along with: a click alone doesn't say which beat it is.
+  const count = coach.phase === "countin" && coach.beat !== null && ex && coach.beat < 0 ? ((Math.floor(coach.beat) % ex.beatsPerBar) + ex.beatsPerBar) % ex.beatsPerBar + 1 : null;
+  const barsLeft = count !== null && ex ? Math.ceil(-coach.beat! / ex.beatsPerBar) : 0;
+  const yourStart = coach.onCue && coach.phase === "listening" && ex !== null && !coach.opening;
+  // Whose move it is. Without it they start too soon, or sit waiting for a count that isn't coming.
+  const turnLine = coach.countInComing
+    ? "Wait for the count. I'll count you in."
+    : coach.phase === "listening" && ex && !coach.opening && !yourStart
+      ? "Your move: play, or say “again” and I'll count you in."
+      : null;
+  const result = coach.phase !== "countin" && coach.phase !== "playing" && coach.lastTake?.measurements.exercise === ex ? coach.lastTake?.measurements.match?.summary : undefined;
 
   const cameraView = setup.cameraOn && (
     <CameraView
@@ -193,7 +205,7 @@ export function CoachStage() {
         <div className="flex items-center gap-3">
           {coach.voice.listening || live ? <Mic className="h-4 w-4 text-accent" /> : <MicOff className="h-4 w-4 text-ink-muted" />}
           <p className="mr-auto text-[17px] font-semibold" role="status">
-            {coach.showing ? SHOWING_WORDS[coach.showing] : PHASE_WORDS[coach.phase]}
+            {coach.showing ? SHOWING_WORDS[coach.showing] : yourStart ? "Start when you're ready" : PHASE_WORDS[coach.phase]}
           </p>
           {coach.phase === "speaking" && !coach.showing && (
             <Button size="sm" variant="secondary" onClick={coach.quiet}>
@@ -207,7 +219,18 @@ export function CoachStage() {
 
         {cameraView}
         <div aria-live="polite">
-          <p className="min-h-[2.6em] text-balance text-center text-[24px] font-semibold leading-[1.3] tracking-[-0.01em]">{coach.caption || "…"}</p>
+          <p className="min-h-[2.6em] text-balance text-center text-[24px] font-semibold leading-[1.3] tracking-[-0.01em]">
+            {count !== null && barsLeft > 2 ? (
+              // The song's own bars before theirs: nothing to count yet, just how long there is.
+              <>Listen. You come in after {barsLeft} bars.</>
+            ) : count !== null ? (
+              <span aria-hidden="true" className="text-[56px] leading-none tabular-nums">
+                {count}
+              </span>
+            ) : (
+              coach.caption || "…"
+            )}
+          </p>
           {coach.interim && <p className="text-center text-sm italic text-ink-muted">“{coach.interim}”</p>}
         </div>
         {coach.voice.error && <p className="text-sm text-accent">{coach.voice.error}</p>}
@@ -238,16 +261,35 @@ export function CoachStage() {
                   {coach.opening.spot.label}
                 </Button>
               )}
+              {coach.mode === "tab" && (
+                <Button variant="secondary" onClick={coach.fromTop}>
+                  Play the song from the top
+                </Button>
+              )}
               <Button variant="secondary" onClick={() => coach.answerOpening("pick")}>
                 You pick
               </Button>
             </div>
-            <p className="text-center text-[15px] text-ink-muted">Or just say it: “just the intro”, “something easier”.</p>
+            <p className="text-center text-[15px] text-ink-muted">Or just say it: “play the song from the top”, “something easier”.</p>
           </div>
         )}
 
         {ex && first && (
           <div className="flex min-w-0 flex-col gap-3">
+            {coach.goal && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p className="text-[17px] font-semibold">{coach.goal.what}</p>
+                <p className="text-[15px] text-ink-muted">{coach.goal.how}</p>
+                {coach.goal.dots && (
+                  <span role="img" aria-label={`${coach.goal.dots.done} of ${coach.goal.dots.of} clean`} className="flex gap-1.5">
+                    {Array.from({ length: coach.goal.dots.of }, (_, i) => (
+                      <span key={i} className={cn("h-3 w-3 rounded-full border border-accent", i < coach.goal!.dots!.done && "bg-accent")} />
+                    ))}
+                  </span>
+                )}
+                {result && <p className="ml-auto text-[15px] font-semibold">{takeResult({ clean: result.clean, hits: result.hits, expected: result.expected })}</p>}
+              </div>
+            )}
             <MiniTab notes={coach.expected} marks={coach.live} beat={coach.beat} bpm={ex.bpm} beatsPerBar={ex.beatsPerBar} slips={coach.slips} strays={coach.strays} rings={tails} ghosts={ghosts} />
             <div className="flex flex-wrap items-center gap-3">
               <p className="mr-auto text-[15px] text-ink-muted">
@@ -259,6 +301,24 @@ export function CoachStage() {
                 </Button>
               ) : (
                 <>
+                  {coach.mode === "tab" && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-pressed={coach.music}
+                      onClick={() => {
+                        coach.setMusic(!coach.music);
+                        setSetup({ music: !coach.music });
+                      }}
+                    >
+                      Music {coach.music ? "on" : "off"}
+                    </Button>
+                  )}
+                  {coach.mode === "tab" && (
+                    <Button size="sm" variant="secondary" onClick={coach.fromTop}>
+                      Song from the top
+                    </Button>
+                  )}
                   <Button size="sm" variant="secondary" onClick={() => coach.type("show me")}>
                     Show me
                   </Button>
@@ -268,6 +328,8 @@ export function CoachStage() {
                 </>
               )}
             </div>
+            {turnLine && <p className="text-[15px] font-semibold">{turnLine}</p>}
+            {coach.music && coach.musicNote && <p className="text-sm text-accent">{coach.musicNote}</p>}
           </div>
         )}
 
@@ -294,6 +356,15 @@ export function CoachStage() {
                 Ask
               </Button>
             </form>
+            <SwitchRow
+              label="I start when I'm ready"
+              detail="No automatic count-in. Just play, at your own speed, or say “go” to be counted in."
+              checked={coach.onCue}
+              onChange={() => {
+                coach.setOnCue(!coach.onCue);
+                setSetup({ onCue: !coach.onCue });
+              }}
+            />
             <SwitchRow
               label="Just tell me if it's right"
               detail="One word after each take, then straight into the next."

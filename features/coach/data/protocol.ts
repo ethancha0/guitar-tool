@@ -90,6 +90,8 @@ export type LiveEvent =
   | { type: "text_end" }
   | { type: "exercise"; exercise: Exercise }
   | { type: "section"; section: { fromBar: number; toBar: number; speedPercent: number } }
+  /** The song's own recording under their playing; `top`: from its first bar, so they join in. */
+  | { type: "music"; top: boolean }
   | { type: "guide"; guide: { string: number; fret: number } }
   /** Play the exercise for them. */
   | { type: "example" }

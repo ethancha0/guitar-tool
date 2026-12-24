@@ -4,8 +4,14 @@
  * how many seconds to charge, and which microphone is the player's. Pure.
  */
 
-/** No new words for this long means the player finished a phrase. */
+/** No new words for this long after a command ("again", "stop") means it's finished. */
 export const PHRASE_PAUSE_MS = 700;
+/** Anything else gets longer: people stop to think in the middle of a sentence. */
+export const TALK_PAUSE_MS = 1400;
+/** The voice handed it over, so it already heard them finish. Only late words are waited for. */
+export const HANDED_PAUSE_MS = 500;
+/** Words this soon after a phrase that nobody answered are the rest of that sentence. */
+const SAME_SENTENCE_MS = 3000;
 /** A hand-over this soon after a phrase is about that phrase. */
 const HANDOVER_REACH_MS = 6000;
 /** Words can arrive after the hand-over they caused; wait this long for them. */
@@ -21,19 +27,29 @@ export interface HeardPhrase {
 
 /**
  * Turns the live transcript into phrases. A hand-over carries no words, so it
- * is matched to the phrase being spoken, or to the one just finished.
+ * is matched to the phrase being spoken, or to the one just finished. A sentence
+ * said with a pause in it comes back whole when it is handed over: Claude used to
+ * get only the last piece.
  */
 export class PhraseBuffer {
   private words = "";
+  private firstWordAt = 0;
   private lastWordAt = 0;
-  private last: { text: string; at: number } | null = null;
+  /** What was passed on but not handed over yet. `joined`: from more than one piece. */
+  private last: { text: string; at: number; joined: boolean } | null = null;
   private waiting: { id: string; at: number } | null = null;
 
+  /** `isCommand`: complete as it is, so it's passed on sooner and never joined to anything. */
+  constructor(private readonly isCommand: (text: string) => boolean = () => false) {}
+
   get current(): string {
-    return this.words.trim();
+    // The full stop of the phrase before often arrives after it was passed on.
+    const text = this.words.replace(/^[\s.,!?;:…-]+/, "").trim();
+    return /[\p{L}\p{N}]/u.test(text) ? text : "";
   }
 
   add(delta: string, now: number): void {
+    if (!this.current) this.firstWordAt = now;
     this.words += delta;
     this.lastWordAt = now;
   }
@@ -46,20 +62,24 @@ export class PhraseBuffer {
   tick(now: number): HeardPhrase | null {
     const text = this.current;
     if (text) {
-      if (now - this.lastWordAt < PHRASE_PAUSE_MS) return null;
+      const command = this.isCommand(text);
+      if (now - this.lastWordAt < (this.waiting ? HANDED_PAUSE_MS : command ? PHRASE_PAUSE_MS : TALK_PAUSE_MS)) return null;
       this.words = "";
       const delegation = this.waiting?.id ?? null;
       this.waiting = null;
-      this.last = delegation ? null : { text, at: now };
-      return { text, delegation, repeat: false };
+      const before = !command && this.last && !this.isCommand(this.last.text) && this.firstWordAt - this.last.at < SAME_SENTENCE_MS ? this.last.text : null;
+      const whole = before ? `${before} ${text}` : text;
+      this.last = delegation ? null : { text: whole, at: now, joined: before !== null };
+      return { text: delegation ? whole : text, delegation, repeat: false };
     }
     const w = this.waiting;
     if (!w) return null;
     if (this.last && now - this.last.at < HANDOVER_REACH_MS) {
-      const said = this.last.text;
+      const { text: said, joined } = this.last;
       this.last = null;
       this.waiting = null;
-      return { text: said, delegation: w.id, repeat: true };
+      // Joined, it's a sentence nobody has acted on yet.
+      return { text: said, delegation: w.id, repeat: !joined };
     }
     if (now - w.at < LATE_WORDS_MS) return null;
     this.waiting = null;
@@ -71,20 +91,35 @@ export class PhraseBuffer {
 const VOICE_RMS = 0.006;
 /** A gap this long ends its speech: longer than the pause between sentences. */
 const VOICE_GAP_MS = 650;
+/** The same while words of our line are still to come: it takes a breath between sentences. */
+const VOICE_BREATH_MS = 1800;
+
+const bareWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(" ").filter(Boolean);
+
+/**
+ * Has it only said part of the line? The click used to start in the gap between two sentences and
+ * cut the second one off. Nothing in the transcript yet means there's no telling: not unfinished.
+ */
+export function midLine(line: string, said: string): boolean {
+  const want = bareWords(line);
+  const got = bareWords(said);
+  if (!want.length || !got.length) return false;
+  return !got.slice(-3).includes(want[want.length - 1]);
+}
 
 /** The API doesn't say when the voice starts or stops, so its sound is measured. */
 export class SpeechMeter {
   speaking = false;
   private loudAt = -Infinity;
 
-  feed(rms: number, now: number): "start" | "end" | null {
+  feed(rms: number, now: number, unfinished = false): "start" | "end" | null {
     if (rms > VOICE_RMS) {
       this.loudAt = now;
       if (this.speaking) return null;
       this.speaking = true;
       return "start";
     }
-    if (this.speaking && now - this.loudAt > VOICE_GAP_MS) {
+    if (this.speaking && now - this.loudAt > (unfinished ? VOICE_BREATH_MS : VOICE_GAP_MS)) {
       this.speaking = false;
       return "end";
     }

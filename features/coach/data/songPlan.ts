@@ -420,6 +420,40 @@ export function partAsked(v: SongView, raw: string): number | null {
   return !rest || rest.split(" ").every((w) => AROUND.has(w)) ? hit.from : null;
 }
 
+const TENS: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+
+/**
+ * A part, a speed or both, said plainly enough to start without asking Claude: "can we do verse one
+ * at seventy-five percent". `from` is null when only a speed was said. Null for anything more.
+ */
+export function sectionAsked(v: SongView, raw: string): { from: number | null; speed: number | null } | null {
+  const { text, speed } = splitSpeed(raw);
+  const from = partAsked(v, text);
+  if (from !== null) return { from, speed };
+  if (speed === null) return null;
+  const rest = text.split(" ").filter((w) => w && w !== "it");
+  return rest.every((w) => AROUND.has(w)) ? { from: null, speed } : null;
+}
+
+export const speedAsked = (raw: string): number | null => splitSpeed(raw).speed;
+
+/** The speed they named, as a percent, and what's left of the sentence. */
+function splitSpeed(raw: string): { text: string; speed: number | null } {
+  let text = spoken(raw.replace(/%/g, " percent ")).replace(/\b(with|and|to) (the )?(music|backing track|recording)( on)?\b/g, " ");
+  let speed: number | null = null;
+  const take = (re: RegExp, to: (m: RegExpMatchArray) => number) => {
+    const m = speed === null ? text.match(re) : null;
+    if (!m) return;
+    speed = to(m);
+    text = text.replace(m[0], " ");
+  };
+  take(/\b(\d{2,3}) percent( speed| tempo)?\b/, (m) => Number(m[1]));
+  take(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)( \d)? percent( speed| tempo)?\b/, (m) => TENS[m[1]] + Number(m[2] ?? 0));
+  take(/\bhalf (the )?(speed|tempo)\b/, () => 50);
+  take(/\b(full|normal|goal) (speed|tempo)\b/, () => 100);
+  return { text: text.replace(/ +/g, " ").trim(), speed };
+}
+
 // --- the way there ------------------------------------------------------------------------------
 
 export interface Step {
