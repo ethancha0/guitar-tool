@@ -32,8 +32,8 @@ export function clampSection(s: Section, barCount: number): Section {
  * the same bars in twice).
  */
 function sectionNotes(tab: TrackTab, s: Section): SynthNote[] {
-  const firstPass = tab.notes.filter((n) => n.meta.occurrence === 1 && n.string !== undefined && n.fret !== undefined);
-  return firstPass.filter((n) => barOf(n) >= s.fromBar && barOf(n) <= s.toBar && !n.dead);
+  const firstPass = tab.notes.filter((n) => n.meta.occurrence === 1 && n.string !== undefined && (n.dead || n.fret !== undefined));
+  return firstPass.filter((n) => barOf(n) >= s.fromBar && barOf(n) <= s.toBar);
 }
 
 export interface SectionExercise {
@@ -45,7 +45,8 @@ export interface SectionExercise {
 }
 
 export function sectionExercise(tab: TrackTab, s: Section, title: string): SectionExercise | null {
-  const notes = sectionNotes(tab, s);
+  const all = sectionNotes(tab, s);
+  const notes = all.filter((n) => !n.dead);
   if (!notes.length) return null;
   const first = notes[0];
   const writtenBpm = first.meta.bpm || 120;
@@ -55,10 +56,13 @@ export function sectionExercise(tab: TrackTab, s: Section, title: string): Secti
   const firstBar = barOf(first);
   const barStart = first.scoreTime - (first.meta.beatInBar * 60) / writtenBpm - (firstBar - s.fromBar) * beatsPerBar * (60 / writtenBpm);
   const secPerBeat = 60 / writtenBpm;
+  const beatOf = (n: SynthNote) => Math.max(0, Math.round(((n.scoreTime - barStart) / secPerBeat) * 48) / 48);
+  // Ghost notes have no pitch to grade, but a player who plays them must not be marked down.
+  const ghosts = all.filter((n) => n.dead).map((n) => ({ string: n.string!, beat: beatOf(n) }));
   const out: ExerciseNote[] = notes.map((n) => ({
     string: n.string!,
     fret: n.fret!,
-    beat: Math.max(0, Math.round(((n.scoreTime - barStart) / secPerBeat) * 48) / 48),
+    beat: beatOf(n),
     beats: Math.max(1 / 16, n.scoreDuration / secPerBeat),
     technique: (n.technique ?? "pluck") as Technique,
   }));
@@ -70,6 +74,7 @@ export function sectionExercise(tab: TrackTab, s: Section, title: string): Secti
       bpm,
       reps: 1,
       beatsPerBar,
+      ...(ghosts.length ? { ghosts } : null),
     },
     barOffset: s.fromBar - 1,
     writtenBpm,
@@ -87,7 +92,7 @@ export function tabContext(tab: TrackTab, title: string, section: Section | null
   const bars: TabContext["bars"] = [];
   for (let b = 1; b <= Math.min(tab.barCount, 96); b++) {
     const ns = byBar.get(b) ?? [];
-    const frets = [...new Set(ns.filter((n) => n.fret !== undefined).map((n) => `${n.string}:${n.fret}`))].slice(0, 10).join(" ");
+    const frets = [...new Set(ns.filter((n) => n.fret !== undefined && !n.dead).map((n) => `${n.string}:${n.fret}`))].slice(0, 10).join(" ");
     const tech = [...new Set(ns.map((n) => n.technique).filter(Boolean))].join(",");
     bars.push({ bar: b, notes: ns.length, frets, ...(tech ? { techniques: tech } : null) });
   }

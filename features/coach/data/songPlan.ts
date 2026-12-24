@@ -12,7 +12,7 @@
  */
 
 import type { TrackTab } from "@/features/player/data/trackSynth";
-import type { MatchResult } from "./match";
+import { extrasAllowed, isUnnamed, tooManyUnnamed, type MatchResult } from "./match";
 
 export const CLEAN_RUN = 3;
 /** This many poor takes in a row, at a speed it was good at, and it drops a step. */
@@ -280,9 +280,10 @@ export interface BarResult {
 /**
  * Each bar of a take, clean or not, by the same rule as a whole take: every note
  * right, none off, at least half tight, at most one extra. Bars that can't be
- * judged are left out: not reached, or with a note a ringing string may have hidden.
+ * judged are left out: not reached, with a note a ringing string may have hidden, or
+ * with several notes that had no clear pitch. A dead note is never clean.
  */
-export function barResults(m: MatchResult, o: { bpm: number; beatsPerBar: number; barOffset: number; complete: boolean; unsure: ReadonlySet<number> }): BarResult[] {
+export function barResults(m: MatchResult, o: { bpm: number; beatsPerBar: number; barOffset: number; complete: boolean; unsure: ReadonlySet<number>; dead?: ReadonlySet<number> }): BarResult[] {
   const by = new Map<number, MatchResult["notes"]>();
   for (const n of m.notes) by.set(n.expected.bar, [...(by.get(n.expected.bar) ?? []), n]);
   const barMs = (60000 / o.bpm) * o.beatsPerBar;
@@ -291,14 +292,17 @@ export function barResults(m: MatchResult, o: { bpm: number; beatsPerBar: number
     const bar = o.barOffset + Math.floor(e.timeMs / barMs) + 1;
     extras.set(bar, (extras.get(bar) ?? 0) + 1);
   }
+  // One in a bar is let go, unless the take is full of them.
+  const strayLimit = m.extras.length <= extrasAllowed(m.notes.length) ? 1 : 0;
   const reached = Math.max(0, ...m.notes.filter((n) => n.played).map((n) => n.expected.bar));
   const out: BarResult[] = [];
   for (const [bar, notes] of by) {
     if (!o.complete && bar >= reached) continue;
     if (notes.some((n) => n.verdict !== "hit" && o.unsure.has(n.expected.id))) continue;
-    const right = notes.every((n) => n.verdict === "hit" && n.band !== "off");
+    const right = notes.every((n) => n.verdict === "hit" && n.band !== "off" && !(isUnnamed(n) && o.dead?.has(n.expected.id)));
+    if (right && tooManyUnnamed(notes.filter(isUnnamed).length, notes.length)) continue;
     const tight = notes.filter((n) => n.band === "tight").length;
-    out.push({ bar, clean: right && tight * 2 >= notes.length && (extras.get(bar) ?? 0) <= 1 });
+    out.push({ bar, clean: right && tight * 2 >= notes.length && (extras.get(bar) ?? 0) <= strayLimit });
   }
   return out;
 }
@@ -390,6 +394,35 @@ export function partsNamed(v: SongView, names: readonly string[]): number[] | nu
   return hit.length ? hit : null;
 }
 
+/** Words around a part's name that don't change what's asked: "hello, is it okay if we just learn the ...". */
+const AROUND = new Set(
+  ("hello hi hey coach ok okay yeah yes yep sure alright right cool um uh so and well actually maybe please thanks thank you is it if we i i'd i'll i'm me us my lets let's let " +
+    "just only want wanna like love would could can to gonna going go get into straight jump take learn practice practise play do try work on start begin with at from focus " +
+    "the a this that 1 part section bit song now first today instead then for of").split(" "),
+);
+const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const spoken = (s: string) =>
+  s.toLowerCase().replace(/\(.*?\)/g, " ").replace(/[^a-z0-9']+/g, " ").trim().split(" ").map((w) => (NUMBERS.includes(w) ? String(NUMBERS.indexOf(w)) : w)).join(" ");
+
+/**
+ * The part they asked to play, by its first bar, or null when they named none, more
+ * than one, or said anything else with it ("slower", "not", "why"): that's for Claude.
+ * "Chorus" is enough for "Chorus 1" when there's only one.
+ */
+export function partAsked(v: SongView, raw: string): number | null {
+  const text = ` ${spoken(raw).replace(/\b(how|what) about\b/g, " ")} `.replace(/ +/g, " ");
+  const bare = (n: string) => n.replace(/ \d+$/, "");
+  const names = v.parts.map((p) => spoken(p.name));
+  const called = v.parts.flatMap((p, i) => {
+    const short = bare(names[i]);
+    return [names[i], ...(names.filter((n) => bare(n) === short).length === 1 ? [short] : [])].map((name) => ({ name, from: p.from }));
+  });
+  const hit = called.filter((c) => c.name && text.includes(` ${c.name} `)).sort((a, b) => b.name.length - a.name.length)[0];
+  if (!hit) return null;
+  const rest = text.replace(` ${hit.name} `, " ").trim();
+  return !rest || rest.split(" ").every((w) => AROUND.has(w)) ? hit.from : null;
+}
+
 // --- the way there ------------------------------------------------------------------------------
 
 export interface Step {
@@ -463,8 +496,9 @@ export interface Focus {
   why: "learn" | "check" | "run";
 }
 
-/** Today's bars, and a learned part to look back at first. */
-export function todays(v: SongView, today: string): { focus: Focus; check: string | null } {
+/** Today's bars, and a learned part to look back at first. `only`: the part they asked for, by its first bar. */
+export function todays(all: SongView, today: string, only?: number): { focus: Focus; check: string | null } {
+  const v = only === undefined ? all : { ...all, goalParts: all.parts.filter((p) => p.from === only) };
   const stale = (b: number) => {
     const s = barStatus(v, b);
     const r = record(v, b);

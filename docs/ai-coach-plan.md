@@ -12,20 +12,23 @@ Until a row is measured, don't claim it.
 | --- | --- | --- |
 | Last note to the coach's voice | under 1 s | 1.2 to 2.7 s to the first words with real Claude, plus the voice |
 | Question to the coach's voice | under 1.2 s | words in 1.2 to 1.6 s with real Claude, plus the voice |
-| Right notes named, real bass | 98% | only measured on samples |
+| Right notes named, real bass | 98% | 52 of 52 single notes, frets 0 to 12, one raw clip (23 Dec). Not measured in fast lines or slaps |
 | Biggest problem picked the same as a bass teacher | 85% of takes | not measured |
-| Finger and fret read from the camera | 90%, and silent when unsure | not measured |
+| Finger and fret read from the camera | 90%, and silent when unsure | not measured; switched off since 23 Dec |
 | Players better at the same exercise a week later | clearly more than with a plain metronome | not measured |
 
 Yardstick for the camera: a 2025 bass research system with a fixed front camera got
-81% of notes and 77% of finger positions right. It had to guess what was played. We
+81% of notes right **from the sound**, and 77% of finger positions on seven videos where
+the bass was held still. So it says little about a moving bass. It had to guess what was played. We
 set the exercise, so we know what to look for, and that is our biggest advantage.
 
 ## The main decision: we measure, Claude teaches
 
 Don't hand the sound to a general AI model and ask how it was. On MuSP-Bench (August
-2026, classical music), the best score on questions about a performance was 66% when
-the model read the notes as text and 14% when it listened to the audio. The same
+2026, classical music) models did poorly when they listened to a performance: 14% on the
+questions about it. (This file used to set that against 66% for reading the notes as text.
+That was a different model; the same one is reported at 16%, so reading alone doesn't help
+much either. The paper couldn't be re-read to check on 23 Dec.) What does hold: our
 measurements can also be tested, and don't change from one day to the next.
 
 So: small models of our own on the player's machine turn sound and video into facts.

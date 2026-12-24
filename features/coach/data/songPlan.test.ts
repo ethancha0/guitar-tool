@@ -4,7 +4,7 @@ import { expandExercise } from "./exercise";
 import { matchTake } from "./match";
 import {
   barResults, barStatus, cleanInRow, cleanParts, draftSteps, emptyPlan, goalLine, guessParts, isDay, lessonResult, openingLine, pace, parsePlan,
-  partRanges, partsFromTab, partsNamed, planContext, progress, recordTake, setGoal, setNote, setParts, songBars, songView, todays, tooMany,
+  partRanges, partAsked, partsFromTab, partsNamed, planContext, progress, recordTake, setGoal, setNote, setParts, songBars, songView, todays, tooMany,
   type Part, type SongBars, type SongPlan,
 } from "./songPlan";
 
@@ -125,6 +125,8 @@ describe("bars of a take", () => {
     const x = (id: number) => ({ id, timeMs: 2250 + id, midi: 40, kind: "pluck" as const });
     expect(barResults({ ...m, extras: [x(1)] }, opts)[1].clean).toBe(true);
     expect(barResults({ ...m, extras: [x(1), x(2)] }, opts)).toMatchObject([{ clean: true }, { clean: false }, { clean: true }]);
+    // One in every bar is something being played, not a slip.
+    expect(barResults({ ...m, extras: [500, 2500, 4500].map((timeMs, id) => ({ ...x(id), timeMs })) }, opts).some((r) => r.clean)).toBe(false);
   });
 });
 
@@ -178,6 +180,9 @@ describe("today", () => {
     const five = song("abcde");
     expect(todays(songView(five, { ...emptyPlan(), parts: [{ name: "A", from: 1 }] }), D1).focus).toMatchObject({ from: 1, to: 5 });
   });
+  it("goes to the part they ask for, in the goal or not", () => {
+    expect(todays(songView(S, goal()), D1, 21).focus).toMatchObject({ from: 21, to: 24, speed: 60, name: "Interlude", why: "learn" });
+  });
   it("opens with what got better and one question", () => {
     const v = songView(S, { ...play(goal(), 1, 12, D1, true, 100, 3), lastGain: "Verse 1" });
     expect(openingLine(v, D1)).toBe("Last time Verse 1 got steady. First half of Chorus 1 next, or something else?");
@@ -201,6 +206,14 @@ describe("words and storage", () => {
   it("matches part names however they're said", () => {
     expect(partsNamed(songView(S, made()), ["chorus1", "VERSE 2"])).toEqual([13, 25]);
     expect(partsNamed(songView(S, made()), ["solo"])).toBeNull();
+  });
+  it("hears which part they ask for in a whole sentence", () => {
+    const v = songView(S, made());
+    for (const t of ["Hello is it okay if we just learn the interlude", "I just want to go into the interlude", "just the interlude", "Hey coach, can we start with the interlude part please?", "what about the interlude"]) expect(partAsked(v, t), t).toBe(21);
+    expect(partAsked(v, "let's do verse two")).toBe(25);
+    for (const t of ["not the interlude", "the interlude but slower", "why is the interlude hard", "the chorus", "chorus 1 and the interlude", "can you hear me", "", "just the solo"]) expect(partAsked(v, t), t).toBeNull();
+    const one = songView(S, { ...emptyPlan(), parts: [{ name: "Verse 1", from: 1 }, { name: "Chorus 1", from: 5 }, { name: "Last chorus (key up)", from: 13 }] });
+    expect([partAsked(one, "just the chorus"), partAsked(one, "the last chorus")]).toEqual([5, 13]);
   });
   it("one note a part, and an empty one removes it", () => {
     const p = setNote(setNote(made(), 13, "rushes"), 13, "steady now");

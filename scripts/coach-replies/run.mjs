@@ -15,11 +15,11 @@ const only = process.argv.slice(3);
 const spots = [[1, 0], [1, 3], [2, 0], [2, 2]];
 const ex = { label: "E and A walk", bpm: 60, reps: 2, beatsPerBar: 4, notes: spots.map(([string, fret], i) => ({ string, fret, beat: i, beats: 1, technique: "pluck" })) };
 
-function take({ off = () => 0, wrong = [], missed = [], muting = null, cutShort = null } = {}) {
+function take({ off = () => 0, wrong = [], missed = [], strummed = false, muting = null, cutShort = null } = {}) {
   const expected = expandExercise(ex);
   const notes = expected
     .filter((e) => !missed.includes(e.id))
-    .map((e) => ({ id: e.id, ctx: 10 + (e.timeMs + off(e.id)) / 1000, timeMs: e.timeMs + off(e.id), midi: e.midi + (wrong.includes(e.id) ? 1 : 0), cents: 0, kind: "pluck" }));
+    .map((e) => ({ id: e.id, ctx: 10 + (e.timeMs + off(e.id)) / 1000, timeMs: e.timeMs + off(e.id), midi: strummed ? null : e.midi + (wrong.includes(e.id) ? 1 : 0), cents: 0, kind: "pluck" }));
   const m = analyzeTake({
     mode: "coach", exercise: ex, expected, section: null, notes, samples: new Float32Array(0), sampleRate: 48000, samplesStart: 9.8,
     durationSec: 9, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true,
@@ -51,11 +51,21 @@ const START = "[app] The lesson is starting. Set the first exercise yourself: so
 const NEXT = ["exercise", "replay", "example"];
 const openE = { underNotes: 4, intoRests: 0, worst: { string: 1, times: 4, open: true } };
 
+const song = {
+  ...base, kind: "question", mode: "tab", exercise: null, history: [{ role: "user", text: "(opened the song)" }, { role: "assistant", text: "Let's learn this one. Interlude next, or something else?" }],
+  tab: { title: "Test song", barCount: 12, section: null, bars: Array.from({ length: 12 }, (_, i) => ({ bar: i + 1, notes: 8, frets: "1:3 2:2 2:5" })) },
+  plan: { today: "2026-12-23", goal: "Interlude, full speed, by January 20", pace: "On track", parts: [{ name: "Verse", bars: "1-8", learned: "0/8", notInGoal: true }, { name: "Interlude", bars: "9-12", learned: "0/4" }], next: { bars: "9-12", name: "Interlude", speedPercent: 60 } },
+};
+
 const scenarios = {
+  song: { req: { ...song, words: "can you hear me?" }, want: ["section"], never: ["exercise"] },
+  songpart: { req: { ...song, words: "I just want to go into the interlude" }, want: ["section"], never: ["exercise"] },
   start: { req: { ...base, kind: "question", exercise: null, words: START }, want: ["exercise"], easy: true },
   clean: { req: ofTake(take({ off: steady })), want: ["exercise"], not: /wrong|late|behind|ring/i },
   wrong: { req: ofTake(take({ off: steady, wrong: [1, 5] })), want: NEXT, say: /\bG\b|fret|third|\bE\b/i },
   late: { req: ofTake(take({ off: late })), want: NEXT, say: /late|behind|drag|click|beat|ahead|sooner|earl/i },
+  rhythm: { req: ofTake(take({ off: (id) => (id >= 3 ? 450 : 5) })), want: NEXT, say: /wait|late|soon|beat|count|hold|long|behind|rush/i, not: /miss|firm|harder|didn't (come|hear)/i },
+  strummed: { req: ofTake(take({ off: steady, strummed: true })), want: NEXT, say: /one string|single|one at a time|one note|quiet|mute|strum/i, not: /clean|nice|good|great/i },
   muting: { req: ofTake(take({ off: steady, muting: openE })), want: NEXT, say: /ring|touch|rest|mute|quiet|stop/i },
   better: { req: ofTake(take({ off: steady, missed: [6] }), take({ off: late, missed: [2, 5, 6] })), want: NEXT, say: /better|closer|steadi|nice|good|clean|more|improv|tight|on time/i },
   stuck: { req: ofTake(take({ off: late, wrong: [1, 5] }), take({ off: late, wrong: [1, 5] })), want: NEXT },
@@ -89,6 +99,7 @@ async function run([name, s]) {
   if (/\b(app|data|flag|measur|JSON|camera|millisecond|percent)/i.test(heard)) bad.push("talks about the app or numbers");
   if (/\?|want to|shall we|ready/i.test(heard)) bad.push("asks permission");
   if (s.want && !tools.some((t) => s.want.includes(t.type))) bad.push(`no ${s.want.join("/")}`);
+  if (s.never && tools.some((t) => s.never.includes(t.type))) bad.push(`set an ${s.never.join("/")}`);
   if (s.say && !s.say.test(heard)) bad.push("doesn't name the problem or the fix");
   if (s.not?.test(heard)) bad.push("names a problem that isn't there");
   const set = tools.find((t) => t.type === "exercise")?.exercise;

@@ -65,6 +65,17 @@ export class SampleRing {
   }
 }
 
+/**
+ * A take's own sound, on the player's clock. Notes are stored with the input
+ * delay (`latencySec`) taken off, but the ring keeps the time each sample
+ * arrived. Without moving one onto the other, every sound check starts that
+ * much too early and hears the end of the note before.
+ */
+export function takeSound(ring: SampleRing, fromSec: number, latencySec: number, nowSec: number): { samples: Float32Array; startTime: number } {
+  const { samples, startTime } = ring.slice(fromSec + latencySec, nowSec);
+  return { samples, startTime: startTime - latencySec };
+}
+
 export type SegmentEvent = { type: "start"; time: number } | { type: "end"; time: number; reason: "silence" };
 
 /**

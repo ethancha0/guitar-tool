@@ -15,15 +15,16 @@
  *    that began while the coach was talking (or just after) is dropped unless it
  *    has the wake phrase, and the recognizer is reset when the coach goes quiet
  *    so none of its voice carries into the player's next phrase.
- *  - Barge-in: "hey coach" over the coach, or starting to play, stops it
- *    mid-sentence. Plain talk over it doesn't: that's usually its own echo.
- *  - With headphones there is no echo, so none of that applies: any words over
- *    the coach stop it and count.
+ *  - Barge-in: talking over the coach, or starting to play, stops it mid-sentence,
+ *    on the first words the recognizer hears and not when the phrase is done. The
+ *    app knows what the coach is saying, so its echo can be told from the player
+ *    (`saidOver`). On speakers that takes "stop", "wait" or about three words of their own.
+ *  - With headphones there is no echo: "stop", or any two words, are enough.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAudioContext } from "@/features/player/data/audioEngine";
-import { hasWake, isEcho, takeSentences, wakeOnward } from "./intents";
+import { cutsIn, isEcho, saidOver, takeSentences } from "./intents";
 import { NeuralVoice } from "./neuralVoice";
 
 /* Minimal typings: the Web Speech API is not in TypeScript's DOM lib everywhere. */
@@ -70,7 +71,7 @@ function pickVoice(): SpeechSynthesisVoice | null {
 export interface VoiceOptions {
   /** A final phrase the player said (already filtered for echo). */
   onPhrase: (text: string) => void;
-  /** "Hey coach" (or, with headphones, anything) heard while the coach was talking. */
+  /** The player's words heard while the coach was talking. */
   onBargeIn?: () => void;
   /** A sentence has just become audible. */
   onSound?: () => void;
@@ -107,7 +108,7 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
   const endedRef = useRef<(() => void) | null>(null);
   /** When the coach last went quiet (performance.now()). */
   const quietAtRef = useRef(0);
-  /** Per recognizer result: did it begin while the coach could be heard? */
+  /** Per recognizer result: did it begin while the coach could be heard, and is it only the coach? */
   const overlapRef = useRef(new Map<number, boolean>());
   const keepRecRef = useRef(false);
 
@@ -240,25 +241,29 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
         if (r.isFinal) finalText += r[0].transcript;
         else interimText += r[0].transcript;
       }
-      const heard = (finalText || interimText).trim();
-      const woke = hasWake(heard);
-      if (speakingRef.current && (woke || (headphones && heard.includes(" ")))) {
+      const heard = `${finalText}${interimText}`.trim();
+      // Theirs, without whatever the mic caught of the coach before it.
+      const mine = overlapped ? saidOver(heard, spokenRef.current) : heard;
+      if (speakingRef.current && mine && cutsIn(mine)) {
         // Keep the recognizer running: the rest of this phrase is the question.
         keepRecRef.current = true;
         cbRef.current.onBargeIn?.();
         keepRecRef.current = false;
+        // The coach is quiet because of them, so what comes next isn't its echo.
+        if (!speakingRef.current) quietAtRef.current = -Infinity;
       }
       // Only show what will count: never the coach's own voice.
-      setInterim(overlapped && !woke ? "" : interimText);
+      const late = (t: string) => !headphones && now - quietAtRef.current < ECHO_LATE_MS && isEcho(t, spokenRef.current) && !cbRef.current.expects?.(t);
+      setInterim(!interimText || (!overlapped && late(interimText)) ? "" : overlapped ? (mine ?? "") : interimText);
       const text = finalText.trim();
       if (!text) return;
       if (overlapped) {
-        // Began while the coach could be heard: only "hey coach ..." gets through.
-        if (hasWake(text)) cbRef.current.onPhrase(wakeOnward(text));
+        const said = saidOver(text, spokenRef.current);
+        if (said) cbRef.current.onPhrase(said);
         return;
       }
       // Shortly after the coach stops, its words can still arrive late.
-      if (!headphones && now - quietAtRef.current < ECHO_LATE_MS && isEcho(text, spokenRef.current) && !cbRef.current.expects?.(text)) return;
+      if (late(text)) return;
       cbRef.current.onPhrase(text);
     };
     rec.onerror = (e) => {

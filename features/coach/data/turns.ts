@@ -10,13 +10,26 @@ import { MAX_TURNS, type Turn } from "./protocol";
 export const GATE_NOTES = 3;
 export const GATE_WINDOW_SEC = 1.5;
 
+/** The window never grows past this: three knocks spread over longer aren't playing. */
+const GATE_WINDOW_MAX_SEC = 3;
+
+/**
+ * How close three notes must be to count as playing. Three notes a beat apart span two
+ * beats, which at a beginner's tempo is longer than the plain window: quarter notes
+ * under 80 bpm never got through it. So the window follows the exercise on screen.
+ */
+export function gateWindowSec(bpm: number | null): number {
+  if (!bpm) return GATE_WINDOW_SEC;
+  return Math.min(GATE_WINDOW_MAX_SEC, Math.max(GATE_WINDOW_SEC, (2 * 60) / bpm + 0.3));
+}
+
 /** While the coach talks or is about to count in, only real playing gets through. */
 export class PlayGate {
   private times: number[] = [];
 
   /** Returns when the playing began, once it is clearly playing; else null. */
-  note(time: number): number | null {
-    this.times = [...this.times.filter((t) => time - t <= GATE_WINDOW_SEC), time];
+  note(time: number, windowSec = GATE_WINDOW_SEC): number | null {
+    this.times = [...this.times.filter((t) => time - t <= windowSec), time];
     if (this.times.length < GATE_NOTES) return null;
     const first = this.times[0];
     this.times = [];
@@ -26,6 +39,51 @@ export class PlayGate {
   reset(): void {
     this.times = [];
   }
+}
+
+/**
+ * A count-in that talking cancelled. They asked something; once it's answered the
+ * count-in is still owed, or the exercise sits there until they think of saying "again".
+ */
+export class OwedCountIn {
+  private owed = false;
+
+  /** Talking stopped a count-in that was coming, or one that was running. */
+  cancelled(): void {
+    this.owed = true;
+  }
+
+  /** They said stop or asked for something else, or a count-in began. */
+  clear(): void {
+    this.owed = false;
+  }
+
+  /** After an answer: true, once, when the count-in should come now. */
+  due(o: { exercise: boolean; armed: boolean }): boolean {
+    const due = this.owed && o.exercise && !o.armed;
+    this.owed = false;
+    return due;
+  }
+}
+
+/** Fewer notes than this, on their own, is a string knocked while reaching for something. */
+export const TAKE_NOTES = 3;
+
+/** Not a take at all: no click, nothing it lines up with, and only a note or two. */
+export function isBump(o: { notes: number; clicked: boolean; matched: boolean }): boolean {
+  return !o.clicked && !o.matched && o.notes < TAKE_NOTES;
+}
+
+/** When the player was talking, on the same clock as the notes. Open-ended while they still are. */
+export interface Talk {
+  from: number;
+  to: number;
+}
+
+/** Splits off the notes heard while they talked: that was their voice in the bass input, not playing. */
+export function withoutTalk<T extends { ctx: number }>(notes: readonly T[], talk: readonly Talk[]): { played: T[]; voice: number } {
+  const played = notes.filter((n) => !talk.some((s) => n.ctx >= s.from && n.ctx <= s.to));
+  return { played, voice: notes.length - played.length };
 }
 
 /**

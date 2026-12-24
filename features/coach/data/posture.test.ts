@@ -18,27 +18,27 @@ const frame = neckFrame({ nut: { x: 100, y: 300 }, twelfth: { x: 500, y: 300 }, 
 const along = (s: number, t = 0): Point => ({ x: 100 + s, y: 300 + t });
 
 /**
- * A hand over the neck, knuckles above it (smaller y: `t` negative, since
- * `across` points down). Each fingertip is placed by (s, t); joints are laid
- * back toward the knuckles, straight or curled.
+ * A real grip, as the camera sees it: palm and knuckles below the neck (bigger y:
+ * `t` positive, since `across` points down here), fingertips up on the strings, thumb
+ * behind. Each fingertip is placed by (s, t); joints run back to the knuckles.
  */
-function hand(tips: Array<{ s: number; t: number; curled?: boolean }>, thumb: Point = along(200, 20), score = 0.95): Hand {
-  const pts: Point[] = Array.from({ length: 21 }, () => along(200, -60));
-  pts[0] = along(260, -90);
+function hand(tips: Array<{ s: number; t: number; curled?: boolean }>, thumb: Point = along(200, 5), score = 0.95): Hand {
+  const pts: Point[] = Array.from({ length: 21 }, () => along(200, 60));
+  pts[0] = along(260, 90);
   pts[4] = thumb;
   [5, 9, 13, 17].forEach((mcp, i) => {
     const tip = tips[i];
-    const base = along(tip.s, -55);
+    const base = along(tip.s, 55);
     pts[mcp] = base;
     if (tip.curled) {
       // Folded back into the palm: each joint turns sharply.
-      pts[mcp + 1] = along(tip.s + 12, -40);
-      pts[mcp + 2] = along(tip.s + 2, -30);
-      pts[mcp + 3] = along(tip.s - 8, -42);
+      pts[mcp + 1] = along(tip.s + 12, 40);
+      pts[mcp + 2] = along(tip.s + 2, 30);
+      pts[mcp + 3] = along(tip.s - 8, 42);
     } else {
       // Straight: joints evenly between the knuckle and the tip.
-      pts[mcp + 1] = along(tip.s, -55 + (tip.t + 55) / 3);
-      pts[mcp + 2] = along(tip.s, -55 + (2 * (tip.t + 55)) / 3);
+      pts[mcp + 1] = along(tip.s, 55 + (tip.t - 55) / 3);
+      pts[mcp + 2] = along(tip.s, 55 + (2 * (tip.t - 55)) / 3);
       pts[mcp + 3] = along(tip.s, tip.t);
     }
   });
@@ -65,9 +65,16 @@ describe("fret calibration", () => {
   });
 });
 
+describe("which way up", () => {
+  it("draws the low string on top, whichever way the neck points in the picture", () => {
+    const left = neckFrame({ nut: { x: 500, y: 300 }, twelfth: { x: 100, y: 340 }, width: 1280, height: 720 }) as NeckFrame;
+    for (const f of [frame, left]) expect(noteTarget(f, 1, 5).y).toBeLessThan(noteTarget(f, 4, 5).y);
+  });
+});
+
 describe("hand readings", () => {
   const tgt = (string: number, fret: number) => {
-    const p = noteTarget(frame, string, fret, 4, -1);
+    const p = noteTarget(frame, string, fret, 4);
     return { s: p.x - 100, t: p.y - 300 };
   };
 
@@ -81,18 +88,20 @@ describe("hand readings", () => {
   });
 
   it("says unknown when the hand isn't clear, never guesses", () => {
-    const r = readHand(frame, hand([tgt(2, 5), tgt(2, 6), tgt(2, 7), tgt(2, 8)], along(200, 20), 0.3));
+    const r = readHand(frame, hand([tgt(2, 5), tgt(2, 6), tgt(2, 7), tgt(2, 8)], along(200, 5), 0.3));
     expect(r.ok).toBe(false);
     expect(fingerOnNote(frame, r, 2, 5)).toEqual({ finger: "unknown", gap: null });
   });
 
   it("flags a flying pinky, a curled pinky, and the thumb over the neck", () => {
-    const flying = readHand(frame, hand([tgt(2, 5), tgt(2, 6), tgt(2, 7), { s: tgt(2, 8).s, t: -110 }]));
+    const flying = readHand(frame, hand([tgt(2, 5), tgt(2, 6), tgt(2, 7), { s: tgt(2, 8).s, t: 110 }]));
     expect(flying.flags).toEqual([{ flag: "flying", finger: "pinky" }]);
-    const curled = readHand(frame, hand([tgt(2, 5), tgt(2, 6), tgt(2, 7), { s: tgt(2, 8).s, t: -42, curled: true }]));
+    const curled = readHand(frame, hand([tgt(2, 5), tgt(2, 6), tgt(2, 7), { s: tgt(2, 8).s, t: 42, curled: true }]));
     expect(curled.flags).toEqual([{ flag: "curled", finger: "pinky" }]);
+    // Over the top edge is the low string's side, away from the palm.
     const thumb = readHand(frame, hand([tgt(2, 5), tgt(2, 6), tgt(2, 7), tgt(2, 8)], along(180, -40)));
     expect(thumb.thumbOver).toBe(true);
+    expect(readHand(frame, hand([tgt(2, 5), tgt(2, 6), tgt(2, 7), tgt(2, 8)], along(180, 40))).thumbOver).toBe(false);
     expect(thumb.flags).toContainEqual({ flag: "thumb_over", finger: "thumb" });
   });
 

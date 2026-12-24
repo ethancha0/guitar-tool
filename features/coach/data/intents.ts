@@ -78,17 +78,41 @@ export function isYes(raw: string): boolean {
   return /^((yes|yeah|yep|yup|sure|ok|okay|alright|right|cool|perfect|great)( |$))*(sounds good|good|that one|that|do that|do it|let's (go|do it|do that|do that one)|go|go ahead|go for it|next|ready|i'm ready|start)?$/.test(t) && t !== "";
 }
 
-/** "just the chorus 1 please" -> "chorus 1", to match against part names. */
-export function namedThing(raw: string): string {
-  return norm(stripWake(raw)).replace(FILLER_BEFORE, "").replace(FILLER_AFTER, "").replace(/^((just|do|play|work on|start with|the) )+/, "").trim();
+/**
+ * Does speech count while the bass is sounding? During a take only with the wake
+ * phrase, so nothing said in passing ends it. Playing around with no click, a command
+ * or two words are enough: the "bass" may be their own voice in the input. A single
+ * other word there is likelier an amp in the room.
+ *
+ * The count-in is different: nothing is being played yet, so anything said there is
+ * meant for the coach, unless it's only counting along. "Again" is left out, since the
+ * click is already counting.
+ */
+export function speechCounts(text: string, bass: Hearing): boolean {
+  if (bass === "quiet" || hasWake(text)) return true;
+  if (bass === "take") return false;
+  const intent = parseIntent(text);
+  if (bass === "countin") return intent !== null && intent.type !== "again" && !countsAlong(text);
+  return intent !== null && (intent.type !== "ask" || norm(text).includes(" "));
 }
 
+/** What the bass is doing while something is said. */
+export type Hearing = "quiet" | "countin" | "take" | "around";
+
 /**
- * Speech while the bass is sounding is ignored unless it starts with the wake
- * phrase, so the amp in the room can't trigger the coach.
+ * `countIn`: the click is counting in, or they began talking while it was (a phrase is
+ * only complete a second later, often past the first beat). `notes`: played since the click began.
  */
-export function speechCounts(text: string, bassActive: boolean): boolean {
-  return !bassActive || hasWake(text);
+export function heardDuring(o: { click: boolean; countIn: boolean; notes: number; around: boolean }): Hearing {
+  if (o.click) return o.countIn && o.notes === 0 ? "countin" : "take";
+  return o.around ? "around" : "quiet";
+}
+
+const COUNT_WORDS = new Set("one two three four five six seven eight 1 2 3 4 5 6 7 8 and a e uh um er ok okay yeah yep yes right alright ready go here we cool so".split(" "));
+
+/** Counting along with the click, or a filler word: not something to answer. */
+export function countsAlong(text: string): boolean {
+  return norm(text).split(" ").every((w) => COUNT_WORDS.has(w));
 }
 
 /**
@@ -102,6 +126,44 @@ export function isEcho(heard: string, spoken: string): boolean {
   const said = new Set(norm(spoken).split(" "));
   const inside = h.filter((w) => said.has(w)).length;
   return inside / h.length >= 0.6;
+}
+
+/** Said over the coach, one of these is enough: nobody says "wait" to be polite. */
+const CUT_IN = /^(stop|wait|hold on|pause|okay stop|ok stop|no|nope|quiet|shush|enough|hang on|skip)\b/;
+
+/** Enough words to be talk, not a cough: a word that stops, a command, or two words. */
+export function cutsIn(text: string): boolean {
+  const t = norm(stripWake(text));
+  const intent = parseIntent(text);
+  return hasWake(text) || CUT_IN.test(t) || t.includes(" ") || (intent !== null && intent.type !== "ask");
+}
+
+/**
+ * What the player said over the coach, or null when it's only the coach's own voice from
+ * the speakers. The app knows every word the coach is saying, so an echo is a run of
+ * those words in that order, give or take a word misheard. Somebody else's sentence isn't,
+ * even when it is about the same frets.
+ */
+export function saidOver(heard: string, spoken: string): string | null {
+  if (hasWake(heard)) return wakeOnward(heard);
+  const words = heard.trim().split(/\s+/).filter((w) => norm(w));
+  const h = words.map(norm);
+  const s = norm(spoken).split(" ").filter(Boolean);
+  const known = new Set(s);
+  const pairs = new Set(s.slice(1).map((w, i) => `${s[i]} ${w}`));
+  const triples = new Set(s.slice(2).map((w, i) => `${s[i]} ${s[i + 1]} ${w}`));
+  // The mic often has the coach first and the player after: start past the last run of the coach's.
+  let from = 0;
+  for (let i = 0; i + 2 < h.length; i++) if (triples.has(`${h[i]} ${h[i + 1]} ${h[i + 2]}`)) from = i + 3;
+  while (from > 0 && from < h.length && pairs.has(`${h[from - 1]} ${h[from]}`)) from++;
+  const mine = h.slice(from);
+  const text = words.slice(from).join(" ");
+  if (!mine.length) return null;
+  // Half-heard words of the coach's come through as "no" (note) or "stop" (stops).
+  if (CUT_IN.test(mine.join(" ")) && !s.some((w) => w.startsWith(mine[0]))) return text;
+  const own = mine.filter((w, i) => !(i > 0 && pairs.has(`${mine[i - 1]} ${w}`)) && !(i + 1 < mine.length && pairs.has(`${w} ${mine[i + 1]}`)));
+  const fresh = mine.filter((w) => !known.has(w));
+  return own.length >= 3 && own.length / mine.length >= 0.6 && fresh.length >= 2 ? text : null;
 }
 
 /** Splits streamed text into whole sentences to speak, keeping the unfinished rest. */

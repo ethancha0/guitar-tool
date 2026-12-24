@@ -37,6 +37,11 @@ export interface LiveVoiceHandlers {
   onCaption: (text: string) => void;
   onSpent: () => void;
   onClosed: (why: LiveClosed) => void;
+  /**
+   * Another voice for a line this one never says. After 20 s without talk the session is in
+   * standby, and a line sent then may not be spoken at all; the take's verdict was lost that way.
+   */
+  unsaid?: { say: (text: string) => Promise<void>; stop: () => void };
 }
 
 export interface LiveVoiceOptions extends LiveVoiceHandlers {
@@ -70,7 +75,11 @@ export class LiveVoice {
   private meter = new SecondsMeter(performance.now(), 0);
   private phrases = new PhraseBuffer();
   private speech = new SpeechMeter();
-  private waits: Array<{ wait: SpokenWait; done: () => void }> = [];
+  private waits: Array<{ wait: SpokenWait; done: () => void; text?: string }> = [];
+  /** The provider said it stopped listening (standby). Cleared by anything heard or said. */
+  private paused = false;
+  /** The other voice is saying a line for us. */
+  private fallback = false;
   private buffer = "";
   private answering: string | null = null;
   private said = "";
@@ -211,9 +220,28 @@ export class LiveVoice {
     this.applyVolume();
     const to = this.answering;
     this.answering = null;
+    if (this.paused && this.o.unsaid) {
+      // Asleep: it is told what was said, and the words go out the other way at once.
+      this.send("session.thinking.append", `The app said this to the player itself: ${text}`, to);
+      return this.sayOtherWay(text);
+    }
     this.saidOurs = true;
     if (!this.send("session.commentary.append", text, to)) return Promise.resolve();
-    return new Promise((done) => this.waits.push({ wait: new SpokenWait(performance.now(), this.speech.speaking), done }));
+    return new Promise((done) => this.waits.push({ wait: new SpokenWait(performance.now(), this.speech.speaking), done, text }));
+  }
+
+  private sayOtherWay(text: string): Promise<void> {
+    // If it wakes up and says the line late, that mustn't land on top of the other voice.
+    this.hushed = true;
+    this.applyVolume();
+    this.fallback = true;
+    this.setSpeaking(true);
+    const end = () => {
+      if (!this.fallback) return;
+      this.fallback = false;
+      this.setSpeaking(false);
+    };
+    return this.o.unsaid!.say(text).then(end, end);
   }
 
   speak(text: string): Promise<void> {
@@ -226,6 +254,10 @@ export class LiveVoice {
     this.buffer = "";
     if (this.answering) this.settle(this.answering);
     if (this.speech.speaking || this.waits.length) this.hushed = true;
+    if (this.fallback) {
+      this.fallback = false;
+      this.o.unsaid?.stop();
+    }
     this.applyVolume();
     this.setSpeaking(false);
     this.release();
@@ -274,12 +306,20 @@ export class LiveVoice {
       case "session.started":
         this.onStarted?.();
         return;
+      case "session.paused":
+        this.paused = true;
+        return;
+      case "session.resumed":
+        this.paused = false;
+        return;
       case "session.input_transcript.delta":
+        this.paused = false;
         this.phrases.add(e.delta ?? "", now);
         this.talkedAt = now;
         this.o.onInterim(this.phrases.current);
         return;
       case "session.output_transcript.delta":
+        this.paused = false;
         this.said += e.delta ?? "";
         if (!this.held && !this.hushed) this.o.onCaption(this.said.trim());
         return;
@@ -312,9 +352,12 @@ export class LiveVoice {
       } else if (change === "end") {
         this.waits.forEach((w) => w.wait.end(now));
         const heard = !this.held && !this.hushed;
-        this.hushed = false;
-        this.applyVolume();
-        this.setSpeaking(false);
+        // While the other voice has the line, this one stays turned down.
+        if (!this.fallback) {
+          this.hushed = false;
+          this.applyVolume();
+          this.setSpeaking(false);
+        }
         const said = this.said.trim();
         if (said && heard) this.o.onSaid(said, !this.saidOurs);
         this.said = "";
@@ -324,7 +367,11 @@ export class LiveVoice {
     const over = this.waits.filter((w) => w.wait.done(now));
     if (over.length) {
       this.waits = this.waits.filter((w) => !over.includes(w));
-      over.forEach((w) => w.done());
+      const lost = over.find((w) => w.text && !w.wait.heard);
+      const done = () => over.forEach((w) => w.done());
+      // Never said, and no click running to talk over: the words still have to be heard.
+      if (lost && this.o.unsaid && !this.held) void this.sayOtherWay(lost.text!).then(done);
+      else done();
     }
     const phrase = this.phrases.tick(now);
     if (phrase) {

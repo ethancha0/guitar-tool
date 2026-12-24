@@ -117,6 +117,11 @@ export class SpokenWait {
     this.quietSince = now;
   }
 
+  /** It began saying something after the line was sent. False once `done`: the line was never said. */
+  get heard(): boolean {
+    return this.started;
+  }
+
   done(now: number): boolean {
     if (now - this.sentAt > 25_000) return true;
     if (this.speaking) return false;

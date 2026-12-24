@@ -7,7 +7,8 @@
  * docs/ai-coach.md). Every threshold lives in `SOUND` so it can be tuned
  * against real takes; a trained classifier can replace this after v1.
  *
- *  - buzz: extra high, noisy energy in the first 200 ms that clean notes lack
+ *  - buzz: the pitch gives most of it away (`fretBuzz.ts`); here, extra high, noisy
+ *    energy in the first 200 ms that clean notes lack, which only catches heavy buzz
  *  - dead: the note collapses within ~150 ms of the pluck. Not "short": a note
  *    stopped early on purpose holds its level until it is stopped
  *  - ringing: an older note still sounding; measured in `lingering.ts`
@@ -151,14 +152,21 @@ export function pitchAt(
   return yinPitch(seg, sr / factor, minHz, 450, 0.35);
 }
 
+/** How loud a note starts, dB: its peak just after the onset. */
+export function attackDbAt(samples: Float32Array, sr: number, startSec: number): number {
+  const s0 = Math.round(startSec * sr);
+  let peak = 0;
+  for (let i = Math.max(0, s0); i < Math.min(samples.length, s0 + SOUND.attackWindow * sr); i++) peak = Math.max(peak, Math.abs(samples[i]));
+  return toDb(peak);
+}
+
 export function measureNote(samples: Float32Array, sr: number, note: NoteSoundInput, hp?: Float32Array): NoteSoundStats {
   const high = hp ?? highPass(samples, sr, SOUND.hpHz);
   const s0 = Math.round(note.startSec * sr);
   const endSec = Math.min(note.nextSec ?? Infinity, note.startSec + SOUND.maxSustain, samples.length / sr);
   const s1 = Math.round(endSec * sr);
 
-  let peak = 0;
-  for (let i = s0; i < Math.min(samples.length, s0 + SOUND.attackWindow * sr); i++) peak = Math.max(peak, Math.abs(samples[i]));
+  const attackDb = attackDbAt(samples, sr, note.startSec);
 
   const b0 = s0 + Math.round(SOUND.buzzFrom * sr);
   const b1 = Math.min(s1, s0 + Math.round(SOUND.buzzTo * sr));
@@ -200,13 +208,13 @@ export function measureNote(samples: Float32Array, sr: number, note: NoteSoundIn
 
   return {
     id: note.id,
-    attackDb: Math.round(toDb(peak) * 10) / 10,
+    attackDb: Math.round(attackDb * 10) / 10,
     hfRatio: Math.round(hfRatio * 1000) / 1000,
     brightness: Math.round(brightness * 1000) / 1000,
     sustainSec: Math.round(sustainSec * 100) / 100,
     cutByNext: !decayed && note.nextSec !== null && note.nextSec < note.startSec + SOUND.maxSustain,
     clarity: clarityPitch ? Math.round(clarityPitch.clarity * 100) / 100 : null,
-    bodyDb: Math.round((toDb(bodyRms) - toDb(peak)) * 10) / 10,
+    bodyDb: Math.round((toDb(bodyRms) - attackDb) * 10) / 10,
     collapseDb,
   };
 }
@@ -229,27 +237,28 @@ export function typicalOf(stats: readonly NoteSoundStats[]): TakeTypical | null 
 }
 
 /**
- * The flags for one note. Buzz needs the player's clean notes for that string;
+ * The flags for one note. Buzz comes from its pitch (`opts.buzz`) or, with the player's
+ * clean notes for that string, from its tone;
  * loudness is judged against the take, since the gain may have changed since
  * setup; a dead note is judged against whichever clean example there is.
  */
 export function soundFlags(
   stats: NoteSoundStats,
   ref: StringReference | undefined,
-  opts: { slap?: boolean; noAttack?: boolean; typical?: TakeTypical | null } = {},
+  opts: { slap?: boolean; noAttack?: boolean; unnamed?: boolean; buzz?: boolean; typical?: TakeTypical | null } = {},
 ): SoundFlag[] {
   const flags: SoundFlag[] = [];
   if (opts.slap) {
     const thin = stats.bodyDb < SOUND.clankBodyDb || ((stats.clarity ?? 0) < SOUND.clankClarity && stats.bodyDb < SOUND.clankUnpitchedDb);
     if (thin && stats.brightness >= SOUND.clankBrightness) flags.push("clank");
-  } else if (ref && stats.hfRatio >= SOUND.buzzMin && stats.hfRatio >= ref.hfRatio * SOUND.buzzFactor) {
+  } else if (opts.buzz || (ref && stats.hfRatio >= SOUND.buzzMin && stats.hfRatio >= ref.hfRatio * SOUND.buzzFactor)) {
     flags.push("buzz");
   }
   const cleanFall = ref?.collapseDb ?? opts.typical?.collapseDb ?? null;
   if (!opts.slap && !opts.noAttack && cleanFall !== null && stats.collapseDb !== null) {
     if (stats.collapseDb >= SOUND.deadMinDb && stats.collapseDb >= cleanFall + SOUND.deadDb) flags.push("dead");
   }
-  if (!opts.noAttack && opts.typical && stats.attackDb < opts.typical.attackDb - SOUND.weakDb) flags.push("weak");
+  if (!opts.noAttack && !opts.unnamed && opts.typical && stats.attackDb < opts.typical.attackDb - SOUND.weakDb) flags.push("weak");
   return flags;
 }
 
@@ -261,7 +270,7 @@ export function isSoundPattern(count: number | undefined, notes: number): boolea
   return (count ?? 0) >= PATTERN_NOTES && (count ?? 0) >= notes * PATTERN_SHARE;
 }
 
-const median = (xs: number[]) => {
+export const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
