@@ -238,9 +238,17 @@ five tables at the end of `supabase/schema.sql`.
   it missed every dead note and called good ones dead.
 - **"Again", "stop", "show me" and "play that back" drop a reply still being written**
   (`dropReply`), or its exercise replaces the notes in the middle of the click.
-- **Verdict order** (`localVerdict`): nothing played → clean (+5 BPM) → wrong
+- **Verdict order** (`localVerdict`): nothing played → clean (+5 BPM) → stopped → wrong
   notes → missed (−10 BPM if over 25% bad) → technique → rushing/dragging (bias
   and mean both ≥ 30 ms) → uneven → sound → posture.
+- **Stopping partway isn't missing notes** (`stoppedAt`): a take that ends in two or more
+  written notes nobody played, after at least two that were, is "stopped". The verdict says
+  where ("You stopped before fret 5 on the A string, 4 of 8 notes in"), names a wrong note
+  from the part that was played if there is one, and keeps the speed. It used to be "A few
+  notes didn't come through. Try it a little slower", 10 BPM down, for a first half played
+  right. Claude gets `stopped` in the bundle and one prompt line about it; that line has not
+  been checked with `scripts/coach-replies` (it needs a real key). The song plan still counts
+  the bars that weren't reached as not clean.
 - **Sound flags compare to your own clean notes** (setup step "Your clean
   notes"), not fixed levels. Buzz needs that reference. On a real bass
   it catches almost nothing; buzz is heard from the pitch instead, see "Buzz from the pitch".

@@ -47,6 +47,8 @@ export type FixKind =
   | "nothing"
   | "wrong_notes"
   | "missed"
+  /** They stopped partway. The notes after that weren't missed, they weren't tried. */
+  | "stopped"
   | "rhythm"
   | "technique"
   | "rushing"
@@ -120,6 +122,24 @@ export function rhythmWords(s: RhythmSlip, bpm: number | null): string {
   return s.playedMs > s.writtenMs ? `Right notes, but you waited too long before ${where}${after}.` : `Right notes, but you rushed into ${where}${after}.`;
 }
 
+/** A take that ends in this many notes nobody played was stopped, not played to the end. */
+const STOPPED_TAIL = 2;
+
+/**
+ * Where they stopped, when the take ends in written notes that nobody played. Those are not
+ * misses to slow down for: they weren't tried. Null when they played to the end (one last
+ * note gone is a missed note), or never got going.
+ */
+export function stoppedAt(notes: readonly NoteMatch[]): { played: number; of: number; before: ExpectedNote } | null {
+  const inOrder = [...notes].sort((a, b) => a.expected.timeMs - b.expected.timeMs);
+  let played = inOrder.length;
+  while (played > 0 && inOrder[played - 1].verdict === "missed") played--;
+  if (inOrder.length - played < STOPPED_TAIL || inOrder.slice(0, played).filter((n) => n.verdict !== "missed").length < 2) return null;
+  return { played, of: inOrder.length, before: inOrder[played].expected };
+}
+
+const whereWords = (e: ExpectedNote) => `${e.fret ? `fret ${e.fret}` : "the open note"} on the ${stringName(e.string)} string`;
+
 /** The one biggest problem, or clean. */
 export function localVerdict(m: TakeMeasurements): LocalVerdict {
   const bpm = m.exercise?.bpm ?? null;
@@ -137,6 +157,14 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
     const wrongShare = (s.wrong + s.missed) / s.expected;
     if (s.clean && !problemTechnique(m) && !soundProblem(m)) {
       return { fix: "clean", word: "Clean", say: bpm ? `Clean. Again at ${bpm + 5}.` : "Clean.", nextBpm: bpm ? bpm + 5 : null };
+    }
+    // Before anything about missed notes: they stopped. Same speed, and only what was played is judged.
+    const stop = stoppedAt(m.match!.notes);
+    if (stop) {
+      const first = [...m.match!.notes].sort((a, b) => a.expected.timeMs - b.expected.timeMs).slice(0, stop.played).find((n) => n.verdict === "wrong" || n.verdict === "missed");
+      const where = `ou stopped before ${whereWords(stop.before)}, ${stop.played} of ${stop.of} notes in.`;
+      const say = first ? `Y${where} Before that, watch the ${noteName(first.expected.midi)}, ${whereWords(first.expected)}.` : `Good as far as you went. Y${where} Again, right to the end.`;
+      return { fix: "stopped", word: "Again", say, nextBpm: bpm };
     }
     const bad = s.wrong + s.missed;
     if (bad > 0 && wrongShare <= UNSURE_SHARE && m.sound.reliable && m.sound.muting && unsureNotes(m).size === bad) {
@@ -305,6 +333,7 @@ export function takeBundle(m: TakeMeasurements) {
   const verdict = localVerdict(m);
   const s = m.match?.summary ?? null;
   const slip = m.match ? rhythmSlip(m.match.notes) : null;
+  const stop = m.match && verdict.fix === "stopped" ? stoppedAt(m.match.notes) : null;
   const inBeats = (ms: number) => (m.exercise ? Math.round((ms * m.exercise.bpm) / 6000) / 10 : null);
   let notes: ReturnType<typeof noteRow>[] = [];
   if (m.match) {
@@ -351,6 +380,7 @@ export function takeBundle(m: TakeMeasurements) {
     rhythmSlip: slip
       ? { id: slip.at.expected.id, string: stringName(slip.at.expected.string), fret: slip.at.expected.fret, beatsAfterLastNote: { written: inBeats(slip.writtenMs), played: inBeats(slip.playedMs) } }
       : undefined,
+    stopped: stop ? { played: stop.played, of: stop.of, before: { id: stop.before.id, string: stringName(stop.before.string), fret: stop.before.fret } } : undefined,
     notes,
     freePlay: m.match
       ? null

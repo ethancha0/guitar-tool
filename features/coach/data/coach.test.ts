@@ -4,7 +4,7 @@ import { expandExercise, type Exercise } from "./exercise";
 import { capSentences, cutsIn, hasWake, heardDuring, isEcho, isHandQuestion, isYes, parseIntent, saidOver, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
 import { addCandidate, addStill, handCrop, pickKeyframes, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
 import { isLiveRequest, isReviewReply, isReviewRequest, type LiveRequest } from "./protocol";
-import { localVerdict, nextGo, progressOf, takeBundle, takeLine } from "./takeSummary";
+import { localVerdict, nextGo, progressOf, stoppedAt, takeBundle, takeLine } from "./takeSummary";
 import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 
 const ex: Exercise = {
@@ -64,6 +64,36 @@ describe("local verdict (quiet mode and the offline fallback)", () => {
     const v = localVerdict(take([0, 0, 0, 0], { drop: [1, 2] }).measurements);
     expect(v.fix).toBe("missed");
     expect(v.nextBpm).toBe(60);
+  });
+});
+
+describe("stopping partway through a take", () => {
+  it("isn't missed notes, and isn't a reason to slow down", () => {
+    const m = take([0, 0, 0, 0], { drop: [2, 3] }).measurements;
+    expect(stoppedAt(m.match!.notes)).toMatchObject({ played: 2, of: 4 });
+    const v = localVerdict(m);
+    expect(v.fix).toBe("stopped");
+    expect(v.say).toBe("Good as far as you went. You stopped before fret 2 on the G string, 2 of 4 notes in. Again, right to the end.");
+    expect(v.nextBpm).toBe(70);
+    expect(takeBundle(m)).toMatchObject({ local: { biggestFix: "stopped" }, stopped: { played: 2, of: 4, before: { string: "G", fret: 2 } } });
+  });
+
+  it("a mistake before the stop is still named", () => {
+    const t = take([0, 0, 0, 0], { drop: [3] });
+    expect(stoppedAt(t.measurements.match!.notes)).toBeNull();
+    const eight = { ...ex, reps: 4 };
+    const exp8 = expandExercise(eight);
+    const notes: RawNote[] = exp8.slice(0, 5).map((e, i) => ({ id: i, ctx: 10 + e.timeMs / 1000, timeMs: e.timeMs, midi: i === 2 ? e.midi + 2 : e.midi, cents: 0, kind: e.technique === "hammer" ? ("change" as const) : ("pluck" as const) }));
+    const m = analyzeTake({ mode: "coach", exercise: eight, expected: exp8, section: null, notes, samples: new Float32Array(0), sampleRate: 48000, samplesStart: 9.8, durationSec: 5, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true }).measurements;
+    const v = localVerdict(m);
+    expect(v.fix).toBe("stopped");
+    expect(v.say).toMatch(/^You stopped before fret 5 on the G string, 5 of 8 notes in\. Before that, watch the /);
+    expect(v.nextBpm).toBe(70);
+  });
+
+  it("notes missed in the middle are still missed notes", () => {
+    expect(localVerdict(take([0, 0, 0, 0], { drop: [1, 2] }).measurements).fix).toBe("missed");
+    expect(stoppedAt(take([0, 0, 0, 0], { drop: [0, 1, 2] }).measurements.match!.notes)).toBeNull();
   });
 });
 
