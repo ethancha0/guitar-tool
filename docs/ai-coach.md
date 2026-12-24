@@ -111,6 +111,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `lib/coach/access.ts`, `pricing.ts` | Who may use it, the cap, the usage rows, the prices |
 | `scripts/bass-bench/` | Scores the note detector and sound flags on sampled basses |
 | `scripts/bass-clips/` | The same for recordings of a real bass: what was heard, flagged, and what the coach would say |
+| `scripts/coach-lab/` | Made-up students with one known mistake each: how often the verdict is fair, repeated sentences, waiting per take. Free |
 | `scripts/coach-replies/` | `run.mjs`: real Claude replies to 12 made-up situations, checked against the rules (about 5 to 20 cents). `robot.js`: a pretend beginner for the browser |
 | `features/coach/components/` | `CoachStage`, `SongSetup` (parts, goal), `SongProgress` (the bar map, before and after a lesson), `InputMonitor` (live level, last note heard, notes in the last 5 s), `MiniTab`, `CameraView`, `ReferenceNotes`, `DebugPanel` |
 
