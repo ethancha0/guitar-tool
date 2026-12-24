@@ -151,6 +151,7 @@ real bass; **low** = depends on something not seen.
 
 Record the screen with sound (Clean bass off), earphones on, input not clipping. Say each step's
 number out loud first. Afterwards run `scripts/bass-clips` on the audio and read the log under More.
+Steps 4, 5 and 8 now check fixes made in this branch; the rest look for what is still open.
 
 1. **Echo (1 min).** "I'm on headphones" off. While the coach talks say "which fret?", then "again".
    Turn it on and repeat. Settles A7.
@@ -172,6 +173,11 @@ number out loud first. Afterwards run `scripts/bass-clips` on the audio and read
 
 - The player is on earphones, so echo rules were judged as a cost, not a protection.
 - Fixes stayed out of every listening limit, `PluckDetector`, the default voice and the file split.
-- `LIVE_SYSTEM` gained two short rules in this branch: run `scripts/coach-replies/run.mjs` (real
-  Claude, 5 to 20 cents) before trusting them. The live fallback (D1) needs one real GPT-Live
-  session. Neither was run.
+- `LIVE_SYSTEM` gained one line in this branch (what "stopped" means, C2): run
+  `scripts/coach-replies/run.mjs` (real Claude, 5 to 20 cents) before trusting it. The live
+  fallback (D1) needs one real GPT-Live session. Neither was run.
+- A count-in that a question cancelled now comes back after the answer (A2). If that turns out
+  to be pushy ("hang on, I need to tune" is answered and then counted in), "stop" ends it; the
+  better fix is to let Claude say whether to count in, which is a prompt change.
+- Every fix was checked with stand-ins: a pretend player, fed-in words, a stand-in for Claude
+  and for OpenAI. None was tried with a real bass, microphone or voice.
