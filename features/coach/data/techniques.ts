@@ -5,9 +5,9 @@
  *    detector reports these as `kind: "change"`). Up = hammer, down = pull.
  *    Also the second note's level against the first: too quiet = a weak hammer.
  *  - Slide: the pitch passes through the frets in between, rather than jumping.
- *  - Slap / pop: the trained model (`noteModel.ts`) when this copy has it, else a
- *    sharp, bright attack, which misses most real slaps. Timing and evenness
- *    between hits.
+ *  - Slap / pop: the trained model (`noteModel.ts`) when this copy has it. Without
+ *    it a sharp, bright attack still counts as one, but that misses 96% of real
+ *    slaps, so anything else is left unjudged. Timing and evenness between hits.
  */
 
 import { isRightNote, type NoteMatch } from "./match";
@@ -80,7 +80,7 @@ export interface TechniqueInput {
   matches: readonly NoteMatch[];
   /** Sound of each played note, by played note id. */
   sound: ReadonlyMap<number, NoteSoundStats>;
-  /** What the trained model heard, by played note id. Missing: the brightness rule decides. */
+  /** What the trained model heard, by played note id. Missing: a slap can be recognised, never faulted. */
   style?: ReadonlyMap<number, NoteStyle>;
   /** For slides: the take's samples, with played times as seconds from its start. */
   samples?: Float32Array;
@@ -132,6 +132,8 @@ export function checkTechniques(input: TechniqueInput): TechniqueSummary {
       if (m.offsetMs !== null && m.verdict === "hit") slapOffsets.push(m.offsetMs);
     }
     if (want === "pluck") return;
+    // Without the model nobody can say it wasn't a slap: most good ones look like plucks here.
+    if ((want === "slap" || want === "pop") && heard === "pluck" && !input.style?.has(m.played!.id)) return;
 
     const c = (counts[want] ??= { asked: 0, ok: 0, plucked: 0, weak: 0 });
     c.asked++;

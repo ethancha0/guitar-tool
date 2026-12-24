@@ -74,6 +74,9 @@ export interface LocalVerdict {
   nextBpm: number | null;
 }
 
+/** No click is set slower than this. */
+export const MIN_TAKE_BPM = 40;
+
 const FINGER_WORD: Record<string, string> = { index: "first finger", middle: "second finger", ring: "third finger", pinky: "pinky", thumb: "thumb" };
 
 /**
@@ -141,28 +144,41 @@ export function lessonSoFar(takes: number, last: TakeMeasurements): { recap: str
   const on = last.section ? `bars ${last.section.fromBar}-${last.section.toBar} of ${last.section.song}` : ex ? `${ex.label} at ${ex.bpm} bpm` : "playing freely";
   const need = v.fix === "clean" ? "The last take was clean." : `The last take still needed this: ${v.say}`;
   return {
-    recap: `${takes} take${takes === 1 ? "" : "s"}, and the lesson ended without a goodbye. Last worked on ${on}. ${need}`.slice(0, 390),
+    recap: `${takes} take${takes === 1 ? "" : "s"}, and the lesson ended without a review. Last worked on ${on}. ${need}`.slice(0, 390),
     exercise: ex ? `${ex.label} @ ${ex.bpm} bpm` : null,
   };
 }
 
-/** A take that ends in this many notes nobody played was stopped, not played to the end. */
-const STOPPED_TAIL = 2;
+/**
+ * A take that ends in this many notes nobody heard was stopped. Fewer still count when they
+ * are a third of the take. One or two at the end of a longer take may only have been too quiet.
+ */
+const STOPPED_TAIL = 4;
+
+/** How many written notes at the end were never heard. */
+function silentTail(inOrder: readonly NoteMatch[]): number {
+  let n = 0;
+  while (n < inOrder.length && inOrder[inOrder.length - 1 - n].verdict === "missed") n++;
+  return n;
+}
 
 /**
  * Where they stopped, when the take ends in written notes that nobody played. Those are not
- * misses to slow down for: they weren't tried. Null when they played to the end (one last
- * note gone is a missed note), or never got going.
+ * misses to slow down for: they weren't tried. Null when they may have played to the end
+ * (a last note or two gone are missed notes), or never got going.
  */
 export function stoppedAt(notes: readonly NoteMatch[]): { played: number; of: number; before: ExpectedNote } | null {
   const inOrder = [...notes].sort((a, b) => a.expected.timeMs - b.expected.timeMs);
-  let played = inOrder.length;
-  while (played > 0 && inOrder[played - 1].verdict === "missed") played--;
-  if (inOrder.length - played < STOPPED_TAIL || inOrder.slice(0, played).filter((n) => n.verdict !== "missed").length < 2) return null;
+  const tail = silentTail(inOrder);
+  const played = inOrder.length - tail;
+  if (tail < 2 || (tail < STOPPED_TAIL && tail * 3 < inOrder.length) || inOrder.slice(0, played).filter((n) => n.verdict !== "missed").length < 2) return null;
   return { played, of: inOrder.length, before: inOrder[played].expected };
 }
 
-const whereWords = (e: ExpectedNote) => `${e.fret ? `fret ${e.fret}` : "the open note"} on the ${stringName(e.string)} string`;
+/** "fret 3 on the A string". */
+export const whereWords = (e: ExpectedNote) => `${e.fret ? `fret ${e.fret}` : "the open note"} on the ${stringName(e.string)} string`;
+
+const uneven = (bpm: number | null): LocalVerdict => ({ fix: "uneven_timing", word: "Close", say: "The timing wobbles a bit. Lock onto the click and keep it steady.", nextBpm: bpm });
 
 /** The one biggest problem, or clean. */
 export function localVerdict(m: TakeMeasurements): LocalVerdict {
@@ -185,12 +201,17 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
     // Before anything about missed notes: they stopped. Same speed, and only what was played is judged.
     const stop = stoppedAt(m.match!.notes);
     if (stop) {
-      const first = [...m.match!.notes].sort((a, b) => a.expected.timeMs - b.expected.timeMs).slice(0, stop.played).find((n) => n.verdict === "wrong" || n.verdict === "missed");
+      const before = [...m.match!.notes].sort((a, b) => a.expected.timeMs - b.expected.timeMs).slice(0, stop.played);
+      const first = before.find((n) => n.verdict === "wrong" || n.verdict === "missed");
+      // Praise only what was right and in time.
+      const good = before.every((n) => n.verdict === "hit" && n.band !== "off" && !isUnnamed(n));
       const where = `ou stopped before ${whereWords(stop.before)}, ${stop.played} of ${stop.of} notes in.`;
-      const say = first ? `Y${where} Before that, watch the ${noteName(first.expected.midi)}, ${whereWords(first.expected)}.` : `Good as far as you went. Y${where} Again, right to the end.`;
+      const say = first ? `Y${where} Before that, watch the ${noteName(first.expected.midi)}, ${whereWords(first.expected)}.` : `${good ? "Good so far, but y" : "Y"}${where} Again, right to the end.`;
       return { fix: "stopped", word: "Again", say, nextBpm: bpm };
     }
     const bad = s.wrong + s.missed;
+    // Enough went wrong to slow down for. The words must say so, and only then.
+    const messy = wrongShare > 0.25 && (bpm === null || bpm > MIN_TAKE_BPM);
     if (bad > 0 && wrongShare <= UNSURE_SHARE && m.sound.reliable && m.sound.muting && unsureNotes(m).size === bad) {
       return { fix: "ringing", word: "Close", say: mutingWords(m.sound.muting), nextBpm: bpm };
     }
@@ -213,16 +234,18 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
       return {
         fix: "wrong_notes",
         word: "Again",
-        say: `Watch the ${noteName(w.expected.midi)} on the ${stringName(w.expected.string)} string, fret ${w.expected.fret}. Play it again slowly.`,
-        nextBpm: bpm && wrongShare > 0.25 ? Math.max(40, bpm - 10) : bpm,
+        say: `Watch the ${noteName(w.expected.midi)}, ${whereWords(w.expected)}. ${messy ? "Again, slower." : "Play it again."}`,
+        nextBpm: bpm && messy ? Math.max(MIN_TAKE_BPM, bpm - 10) : bpm,
       };
     }
     if (s.missed > 0) {
+      const tail = silentTail([...m.match!.notes].sort((a, b) => a.expected.timeMs - b.expected.timeMs));
+      const atEnd = tail >= 2 && tail < STOPPED_TAIL && tail === s.missed ? tail : 0;
       return {
         fix: "missed",
         word: "Again",
-        say: s.missed === 1 ? "One note didn't come through. Try it again." : "A few notes didn't come through. Try it a little slower.",
-        nextBpm: bpm && wrongShare > 0.25 ? Math.max(40, bpm - 10) : bpm,
+        say: atEnd ? `The last ${atEnd === 2 ? "two" : "three"} notes didn't come through. Same speed, and play right to the end.` : s.missed === 1 ? "One note didn't come through. Try it again." : `A few notes didn't come through. Try it ${messy ? "a little slower" : "again"}.`,
+        nextBpm: bpm && !atEnd && messy ? Math.max(MIN_TAKE_BPM, bpm - 10) : bpm,
       };
     }
     const tech = problemTechnique(m);
@@ -234,7 +257,7 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
         : { fix: "dragging", word: "Close", say: "You're a little behind the click. Play right on it.", nextBpm: bpm };
     }
     if (s.off > 0 || (s.spreadMs ?? 0) > 35) {
-      return { fix: "uneven_timing", word: "Close", say: "The timing wobbles a bit. Lock onto the click and keep it steady.", nextBpm: bpm };
+      return uneven(bpm);
     }
   }
   const sound = soundProblem(m);
@@ -258,6 +281,8 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
           : `Your ${who} flies away from the strings. Keep it close, ready for the next note.`;
     return { fix: "posture", word: "Close", say, nextBpm: bpm };
   }
+  // Every other reason has been ruled out: a bar of it wasn't clean, so the take isn't either.
+  if (s && s.expected > 0 && !s.clean) return uneven(bpm);
   if (!m.match) return { fix: "clean", word: "Clean", say: "Sounds good.", nextBpm: null };
   return { fix: "clean", word: "Clean", say: bpm ? `Clean. Again at ${bpm + 5}.` : "Clean.", nextBpm: bpm ? bpm + 5 : null };
 }
@@ -421,7 +446,11 @@ export function takeBundle(m: TakeMeasurements) {
   };
 }
 
-export type TakeBundle = ReturnType<typeof takeBundle> & { progress?: Progress | null };
+export type TakeBundle = ReturnType<typeof takeBundle> & {
+  progress?: Progress | null;
+  /** The browser has tried other words, a slower click and looping the hard notes (`practice.ts`). */
+  stuck?: { takes: number; looped: boolean };
+};
 
 export interface Progress {
   /** Against their last take of the same notes. */

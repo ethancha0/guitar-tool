@@ -22,7 +22,8 @@ the speech recognition, and Chrome sends that microphone to its own speech servi
 | Start | always on | say "go live" or press the button; never by itself |
 | Hears you | browser speech recognition | GPT-Live over WebRTC, its own mic |
 | Speaks | natural OpenAI voice, else the browser's | GPT-Live |
-| Judges a take | Claude, after you pause | the local verdict, at once; Claude after 3 clean takes in a row |
+| Judges a take | the local verdict, at once, when it's plain (`isObvious`); else Claude | the local verdict, at once |
+| Asks Claude about a take | sound, hands, unclear notes, a glance every 4th take with the camera on, and → | 3 clean in a row, bars learned, or a mistake that won't go away |
 | Answers questions | Claude | small talk by itself; the rest is handed to Claude |
 | Costs | cents a session | $0.05 a minute more |
 
@@ -43,14 +44,18 @@ take, then the next tempo. It used to be called quiet mode.
    (`spokenIn` reads it as soon as that string is complete, then sends `text_end`).
    Don't wait for `done` to speak.
 3. A replay comes first, if there is one, then an exercise they haven't met yet is
-   played for them ("Listen first"). Then 1.5 s, two bars of count-in
+   played for them ("Listen first"). Then 1.5 s, two bars of count-in, or one
+   for notes they've already been counted into (`countInBars`)
    (`makeClickTrack` from drills), and the take starts. All in `armAfterSpeech`.
 4. Plucks come from the existing `BassInput` / `PluckDetector`, minus the
    saved latency. `match.ts` colours notes live.
-5. The take ends when the click track ends, after 3 s of silence with 3+
-   notes skipped, or when you speak. `takeBuffer.ts` keeps the last 75 s of
+5. The take ends when it's over (`takeIsOver` in `takeEnd.ts`): every note is settled and the last
+   one has had its length. Someone running late gets that much longer, a last note that hasn't come
+   gets a beat and a half, and a long last note may ring as long as it's written. Also after 3 s of
+   silence with 3+ notes skipped, or when you speak. `takeBuffer.ts` keeps the last 75 s of
    samples for the sound checks.
-   Playing with no click (after 1.5 s of silence ends it) is still checked
+   Playing with no click (1.5 s of silence ends it, longer while an exercise with long notes isn't
+   finished and no count-in is waiting: `silenceSec`) is still checked
    against the set exercise or section: `alignFree` in `match.ts` lines the
    notes up by pitch and fits your own tempo. If under half the notes line up,
    it's free play: logged, **not commented on**, and attached to your next
@@ -85,6 +90,8 @@ take, then the next tempo. It used to be called quiet mode.
 | `posture.ts` | **Off** (`HAND_CHECKS`). Fret math from the two-tap calibration, finger-on-fret, curled/flying/thumb-over, habits |
 | `keyframes.ts` | Picks the few stills worth sending |
 | `takeSummary.ts` | Local verdict and the bundle sent to Claude |
+| `takeEnd.ts` | When a take is over, with the click and without |
+| `practice.ts` | What comes after a take: other words, a loop of the hard notes, or Claude |
 | `analyzeTake.ts` | One pure function that runs all of the above on a finished take |
 | `demo.ts` | Showing and replaying: draws the example's sound, cuts their take at one note and makes the right version |
 | `protocol.ts` | Request/response types and their guards (shared by client and routes) |
@@ -96,7 +103,8 @@ take, then the next tempo. It used to be called quiet mode.
 | `handTracker.ts` | MediaPipe Hand Landmarker at ~15 fps, frame capture |
 | `heldSound.ts` | One long sound (a growl, a buzz) heard as many plucks: those have no note |
 | `fretBuzz.ts` | Buzz from the pitch: a note that starts a fret high, then settles |
-| `noteModel.ts` | Trained model: was that note slapped, popped, muted...? Asked only for slap and pop notes. Needs the git-ignored `public/local-models/bass-technique.json`; without it, a weak brightness rule. Training: `scripts/bass-model/` |
+| `noteModel.ts` | Trained model: was that note slapped, popped, muted...? Asked only for slap and pop notes. Needs the git-ignored `public/local-models/bass-technique.json`; without it a slap can be recognised but never faulted (`techniques.ts`). See [note-model.md](note-model.md). Training: `scripts/bass-model/` |
+| `ears.ts` | Whose words were those: the player over the coach, or the coach coming back through the mic |
 | `useVoice.ts` | Quiet mode: speech recognition, spoken replies, barge-in, chime, wrong-note thud |
 | `neuralVoice.ts` | Quiet mode's natural voice: fetches and plays sentences in order |
 | `liveVoice.ts` | Live mode: the browser's end of a GPT-Live session |
@@ -111,6 +119,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `lib/coach/access.ts`, `pricing.ts` | Who may use it, the cap, the usage rows, the prices |
 | `scripts/bass-bench/` | Scores the note detector and sound flags on sampled basses |
 | `scripts/bass-clips/` | The same for recordings of a real bass: what was heard, flagged, and what the coach would say |
+| `scripts/coach-lab/` | Made-up students with one known mistake each: how often the verdict is fair, repeated sentences, waiting per take. Free. The same students to play with by hand: `/coach/lab` (`CoachLab.tsx`, `LabTimeline.tsx`, `labStudents.ts`), hidden on the live site |
 | `scripts/coach-replies/` | `run.mjs`: real Claude replies to 12 made-up situations, checked against the rules (about 5 to 20 cents). `robot.js`: a pretend beginner for the browser |
 | `features/coach/components/` | `CoachStage`, `SongSetup` (parts, goal), `SongProgress` (the bar map, before and after a lesson), `InputMonitor` (live level, last note heard, notes in the last 5 s), `MiniTab`, `CameraView`, `ReferenceNotes`, `DebugPanel` |
 
@@ -196,17 +205,28 @@ five tables at the end of `supabase/schema.sql`.
 - **Tools are `strict` with `tool_choice: auto`.** Forced tool choice returns
   400 on these models. Tool calls are read from the final message, so
   `eager_input_streaming` is off.
-- **Matching:** a played note counts for an expected one within ±150 ms and the
-  same pitch class (octave errors forgiven). Bands: tight < 25 ms, loose 25–60,
-  off > 60. A take is "clean" only if every note hit, none off, next to no
-  extras (one, or one in 25 notes), at least half tight, and nearly every note named.
+- **Matching** (`matchTake`, `lineUp`): the played notes are lined up with the written ones in
+  order, the cheapest way that explains the whole take. Same pitch class counts (octave errors
+  forgiven). Within ±150 ms is a hit; further out is `late` or `early`, never a hit and never clean.
+  A slip in time costs once, where it happens, and staying that late afterwards costs almost nothing.
+  Bands: tight < 25 ms, loose 25–60, off > 60.
+- **Clean has one rule** (`isClean` in `match.ts`), judged per bar: every note right, within 40 ms of the
+  beat on average, and not leaning early or late by more than 40. In a bar of four or more, one
+  note (or one in eight) may be 60 to 80 ms off. A take is clean when every bar in it is, there's next to no
+  extras (one, or one in 25 notes) and nearly every note was named. It used to be two rules
+  that disagreed, and no note could be over 60 ms off: hands that wobble by 30 ms, ordinary for a
+  beginner, were clean 67% of the time and now 8 in 10 or more (`scripts/coach-lab`). The numbers are a choice, not measured on the owner.
 - **Late isn't missed.** On the owner's own bass, holding one note a whole beat instead of
   half put the next five 200 to 550 ms behind. Each was a pink "missed" plus a pink +, and the coach said
-  to pluck more firmly, though every note was right. Now what's left after the ±150 ms pass is
-  lined up in order (`movedPairs`): the right pitch, no further off than the next note along and
-  600 ms at most, is `late` or `early`. It is never a hit and never clean. The coach names the one wait that
-  slipped (`rhythmSlip`, fix `rhythm`), not the notes it dragged along. Live, a note isn't
-  called missed until it can't come any more or a later one is played.
+  to pluck more firmly, though every note was right. The coach names the one wait that slipped
+  (`rhythmSlip`, fix `rhythm`), not the notes it dragged along. Until 24 Dec notes were paired
+  closest-first and only what was left over was put in order. A note held a whole beat too long
+  then landed every later note on its neighbour's place: "wrong notes" or "missed" nine times in ten.
+  `scripts/coach-lab`, before and after: held a beat too long 10% to 88% fair, held half a beat
+  57% to 84%, a beat late from the start 6% to 100%, all students 75% to 92%, none worse by more than a point.
+- **Live:** a note isn't called missed until they've played past it, or it can't come any more: the wait next to
+  it, 1.2 s at most, plus however late they are already. Right after a slip one mark may still be corrected,
+  "missed" to "late". It runs on every frame, so it only looks a few notes back (`LOOK_BACK`): 5 ms for 256 notes.
 - **Tab colours:** green tight; yellow the right note early or late, with the word under the first
   of a run when it's over 60 ms; pink only wrong or missed. The green limit (25 ms) wasn't touched:
   in that recording the timely notes were 121 ms early to 145 ms late with no steady lean, so no wrong delay
@@ -245,8 +265,28 @@ five tables at the end of `supabase/schema.sql`.
 - **Verdict order** (`localVerdict`): nothing played → clean (+5 BPM) → stopped → wrong
   notes → missed (−10 BPM if over 25% bad) → technique → rushing/dragging (bias
   and mean both ≥ 30 ms) → uneven → sound → posture.
-- **Stopping partway isn't missing notes** (`stoppedAt`): a take that ends in two or more
-  written notes nobody played, after at least two that were, is "stopped". The verdict says
+- **The same mistake twice changes the exercise** (`Practice` in `practice.ts`), for verdicts the
+  browser says itself. The second time the same written note goes wrong, that note and its
+  neighbours are looped four times, 10 bpm slower; one clean loop gives the whole thing back at
+  the old speed. A mistake with no place (behind the click, wobbling) gets a click 10 bpm slower.
+  Four takes with the same mistake, three missed loops or a third loop of the same line go to
+  Claude with `take.stuck`. Bars of a song aren't counted while
+  their hard notes are looped. Takes without the click, and takes they talked over, don't count.
+  Where Claude isn't there to decide (one-word mode, or it can't be reached), three missed loops
+  lead back to the whole thing, slower (`Practice.alone`): without that it looped for ever. Going into
+  a loop or out of it is never handed to Claude for a look at their hands, which lost the way back.
+  A slip at the turn into the next round isn't looped, because the loop wouldn't contain it.
+- **What the coach just said it will play is already set** (`setUp`): the new speed or loop goes on the
+  stand before the sentence is spoken, so "again" or a question that cuts it off still leads to it.
+  The screen follows when the talking ends. Playing the old line over that sentence, without the
+  click, counts as playing around: they haven't seen the new notes.
+- **No line is said twice running.** Each problem has two or three wordings, all in
+  `practice.ts`; "slower" is said exactly when the click will be slower (tested).
+- **Stopping partway isn't missing notes** (`stoppedAt`): a take that ends in four or more
+  written notes nobody played (or two or three, if that's a third of the take), after at least
+  two that were, is "stopped". Fewer at the end may only have been too quiet, so the coach says
+  "The last two notes didn't come through" and keeps the speed. The part before the stop is
+  praised only if it was right and in time. The verdict says
   where ("You stopped before fret 5 on the A string, 4 of 8 notes in"), names a wrong note
   from the part that was played if there is one, and keeps the speed. It used to be "A few
   notes didn't come through. Try it a little slower", 10 BPM down, for a first half played
@@ -272,21 +312,34 @@ five tables at the end of `supabase/schema.sql`.
   gets stills and may mention only what is plain to see. When on, they need calibration: tap the nut, then the 12th fret, on the
   mirrored preview. Fret n is at L(1−2^(−n/12)) with L = 2 × nut-to-12th.
   Finger-on-fret says "unknown" unless confident. A habit needs 3+ notes.
-- **Half duplex voice** (`useVoice.ts`), unless "I'm on headphones" is on in
+- **Half duplex voice** (`ears.ts`, used by `useVoice.ts`), unless "I'm on headphones" is on in
   setup: then nothing is dropped and "stop" or any two words over the coach stop it. On laptop speakers the recognizer
   hears the coach and finalizes that text a second or two after it stops; the
   first version passed it on as the player's words, so the coach answered
   itself in a loop. Now: speech that began while the coach was audible (or
   0.7 s after) is dropped unless it's the player's (next point), the recognizer is reset
-  when the coach goes quiet, and for 5 s after, text that's 60%+ the coach's
-  own words is dropped. Playing a note always interrupts.
+  when the coach goes quiet, and for 2 s after, text that's 60%+ the coach's *last four*
+  words is dropped (it was 5 s and anything it had said, which ate "the D string").
+  Playing a note always interrupts.
+- **No echo is noticed by itself.** After three talks in a row where the mic picked up nothing of
+  the coach, there is no echo to fear (earphones, or a computer that removes it), and nearly
+  anything said over it counts. The first trace of the coach's voice ends that.
 - **Cutting in** works on the first words heard, not at the end of the phrase, and drops the reply
   and its count-in. It used to need "hey coach" or the headphones setting, so everything else said over the
   coach was thrown away. The app knows what the coach is saying, so its echo is a run of those
-  words in order (`saidOver`); "stop", "wait" or about three other words are the player. In the
+  words in order (`saidOver`). The player is "stop", "wait", a short request nothing the coach is
+  saying sounds like ("slower please", "which fret", "again": `isShortTalk`), or about three other
+  words. Once they've cut in, the rest of the sentence is theirs, even in the coach's words. A word
+  the coach is saying right now stays ambiguous and is dropped: "again" over "Clean. Again at 85."
+  In a made-up test with misheard words, the coach passes for the player on 0.5% of tries, as
+  before. The coach's own lines avoid "spot", which comes back as "stop". In the
   app: quiet 0.4 s after the first word, against never. Talking also stops an example or a count-in
   about to start. "Stop talking" on screen does the same.
   Tried with fed-in words only, not a real mic or a real echo.
+- **A deaf microphone is said out loud** (`deafMic`): the browser's speech recognition always uses
+  the computer's default input. When that is the interface the bass is on, a box says so, before
+  the lesson and in it, until the browser has understood something. Only Chrome names the default,
+  so other browsers are only warned when the bass input is the only one.
 - **Anything said in the count-in counts** (`speechCounts` with `"countin"`), since nothing is being
   played yet: the click stops and the question is answered. Only counting along ("one two three
   four"), a filler word or "again" is let go. It used to be commands only, so "wait, which fret?"
@@ -463,8 +516,8 @@ Built 23 Dec 2026 to the owner's approved design.
 3. **Progress is measured per bar** (`barResults`), never judged by a model. *Learning*:
    tried. *Solid*, which counts as learned: three clean takes in a row at the goal's
    speed. *Mastered*: clean again on a later day. Two poor takes in a row drop it a step.
-   Clean means every note right, none off, half of them tight, at most one extra (none, when the
-   take is full of them). Sound
+   A bar is clean by the same rule as a take (`isClean`, below), with at most one extra (none, when
+   the take is full of them). Sound
    problems don't count against a bar, and bars that can't be judged are left out.
 4. **Each lesson** starts with one question ("Chorus 1 next, or something else?"). It is
    written locally, costs nothing, and is the only time the coach asks before deciding.
@@ -509,7 +562,8 @@ One rule from the owner: simple, and one thing at a time.
   It is written after every judged take (`lessonSoFar`: what was worked on and what the last
   take still needed), and replaced by the review's recap when the lesson is ended on purpose.
   It used to be written only then, and only if the review answered, so a closed tab left
-  nothing. Weak spots and the saved session still need "that's it for today" and the review.
+  nothing. One or two takes don't replace a reviewed recap (`saveLessonSoFar`), or opening the
+  coach for a minute would wipe it. Weak spots and the saved session still need "that's it for today" and the review.
 - `progress`: this take against the last one of the same exercise.
 - Stills from *during* the take, every 1.2 s, cropped to the hands (`handCrop`, up to
   8 kept and spread out). A hand question sends some of these plus one from now,

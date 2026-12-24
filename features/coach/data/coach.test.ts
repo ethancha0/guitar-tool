@@ -73,7 +73,7 @@ describe("stopping partway through a take", () => {
     expect(stoppedAt(m.match!.notes)).toMatchObject({ played: 2, of: 4 });
     const v = localVerdict(m);
     expect(v.fix).toBe("stopped");
-    expect(v.say).toBe("Good as far as you went. You stopped before fret 2 on the G string, 2 of 4 notes in. Again, right to the end.");
+    expect(v.say).toBe("Good so far, but you stopped before fret 2 on the G string, 2 of 4 notes in. Again, right to the end.");
     expect(v.nextBpm).toBe(70);
     expect(takeBundle(m)).toMatchObject({ local: { biggestFix: "stopped" }, stopped: { played: 2, of: 4, before: { string: "G", fret: 2 } } });
   });
@@ -89,6 +89,19 @@ describe("stopping partway through a take", () => {
     expect(v.fix).toBe("stopped");
     expect(v.say).toMatch(/^You stopped before fret 5 on the G string, 5 of 8 notes in\. Before that, watch the /);
     expect(v.nextBpm).toBe(70);
+  });
+
+  it("two quiet notes at the end of a longer take aren't called stopping, or a reason to slow down", () => {
+    const long = expandExercise({ ...ex, reps: 4 });
+    const m = analyzeTake({ mode: "coach", exercise: { ...ex, reps: 4 }, expected: long, section: null, notes: long.slice(0, 6).map((e, i) => ({ id: i, ctx: 10 + e.timeMs / 1000, timeMs: e.timeMs, midi: e.midi, cents: 0, kind: e.technique === "hammer" ? ("change" as const) : ("pluck" as const) })), samples: new Float32Array(0), sampleRate: 48000, samplesStart: 9.8, durationSec: 8, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true }).measurements;
+    expect(stoppedAt(m.match!.notes)).toBeNull();
+    expect(localVerdict(m)).toMatchObject({ fix: "missed", say: "The last two notes didn't come through. Same speed, and play right to the end.", nextBpm: 70 });
+  });
+
+  it("only praises the part before the stop when it was in time", () => {
+    const v = localVerdict(take([110, 110, 0, 0], { drop: [2, 3] }).measurements);
+    expect(v.fix).toBe("stopped");
+    expect(v.say).toMatch(/^You stopped before/);
   });
 
   it("notes missed in the middle are still missed notes", () => {
@@ -110,9 +123,9 @@ describe("the lesson so far, for one that ends without a goodbye", () => {
   it("says what was worked on and what the last take needed", () => {
     const missed = lessonSoFar(3, take([0, 0, 0, 0], { drop: [1, 2] }).measurements);
     expect(missed.exercise).toBe("A to C @ 70 bpm");
-    expect(missed.recap).toBe("3 takes, and the lesson ended without a goodbye. Last worked on A to C at 70 bpm. The last take still needed this: A few notes didn't come through. Try it a little slower.");
+    expect(missed.recap).toBe("3 takes, and the lesson ended without a review. Last worked on A to C at 70 bpm. The last take still needed this: A few notes didn't come through. Try it a little slower.");
     const clean = lessonSoFar(1, take([3, -8, 10, 0]).measurements);
-    expect(clean.recap).toBe("1 take, and the lesson ended without a goodbye. Last worked on A to C at 70 bpm. The last take was clean.");
+    expect(clean.recap).toBe("1 take, and the lesson ended without a review. Last worked on A to C at 70 bpm. The last take was clean.");
     // Short enough to be read back whole (`loadLastLesson` cuts at 400).
     expect(missed.recap.length).toBeLessThan(400);
   });

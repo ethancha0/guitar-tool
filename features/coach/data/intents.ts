@@ -121,11 +121,39 @@ export function countsAlong(text: string): boolean {
  * interrupting itself.
  */
 export function isEcho(heard: string, spoken: string): boolean {
-  const h = norm(heard).split(" ").filter(Boolean);
+  const h = norm(heard).split(" ").filter(Boolean).map(asDigits);
   if (!h.length) return true;
-  const said = new Set(norm(spoken).split(" "));
+  const said = new Set(norm(spoken).split(" ").map(asDigits));
   const inside = h.filter((w) => said.has(w)).length;
   return inside / h.length >= 0.6;
+}
+
+/**
+ * The short things a player says to a teacher mid-sentence, whole phrases only. Everything else
+ * that short is as likely a half-heard word of the coach's.
+ */
+const SHORT_TALK = [
+  /^(again|once more|one more( time)?|from the (top|start|beginning))$/,
+  /^((a|just a) (bit|little|touch) |much |way |even )?(slower|faster|louder|quieter|easier|harder|simpler)( this time)?$/,
+  /^(slow|speed) (it )?(down|up)( a (bit|little))?$/,
+  /^((that'?s|it'?s|this is|that was|you'?re) )?(way |a bit |a little )?too (fast|slow|quick|hard|difficult|easy|loud|quiet|much|long|high|low)( for me)?$/,
+  /^(which|what) (fret|string|finger|note|one|bar|hand|beat|tempo|speed)( (is|was) (it|that|this))?$/,
+  /^(where (is|was) (it|that|this)|how (do|would) i( (do|play) (it|that|this))?)$/,
+  /^(say (that|it|what)( (again|once more))?|repeat( (that|it))?|come again|what (was that|did you say))$/,
+  /^(next( one)?|skip( (it|this|that|this one|that one))?|go back|something else|another one|help( me)?)$/,
+  /^(i )?(don'?t|didn'?t) (get|understand|hear|know)( (it|that|this|you))?$/,
+];
+export function isShortTalk(text: string): boolean {
+  const t = norm(stripWake(text));
+  const bare = t.replace(FILLER_BEFORE, "").replace(FILLER_AFTER, "").trim() || t;
+  return SHORT_TALK.some((re) => re.test(bare) || re.test(t));
+}
+/** The same, or a spoken command. One that ends the lesson has to be said in full. */
+function isRequest(text: string): boolean {
+  if (isShortTalk(text)) return true;
+  const intent = parseIntent(text);
+  const words = norm(text).split(" ").length;
+  return intent !== null && intent.type !== "ask" && words >= (intent.type === "end" ? 4 : 2);
 }
 
 /** Said over the coach, one of these is enough: nobody says "wait" to be polite. */
@@ -135,8 +163,15 @@ const CUT_IN = /^(stop|wait|hold on|pause|okay stop|ok stop|no|nope|quiet|shush|
 export function cutsIn(text: string): boolean {
   const t = norm(stripWake(text));
   const intent = parseIntent(text);
-  return hasWake(text) || CUT_IN.test(t) || t.includes(" ") || (intent !== null && intent.type !== "ask");
+  return hasWake(text) || CUT_IN.test(t) || isShortTalk(text) || t.includes(" ") || (intent !== null && intent.type !== "ask");
 }
+
+const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+/** The coach's "4 of 8" can come back as "four of eight". */
+export const asDigits = (word: string) => (NUMBERS.includes(word) ? String(NUMBERS.indexOf(word)) : word);
+
+/** Half a word, or a word with an ending: "again" and "against", "slow" and "slower". */
+export const soundsLike = (said: string, heard: string) => said.startsWith(heard) || (said.length >= 4 && heard.startsWith(said));
 
 /**
  * What the player said over the coach, or null when it's only the coach's own voice from
@@ -147,20 +182,38 @@ export function cutsIn(text: string): boolean {
 export function saidOver(heard: string, spoken: string): string | null {
   if (hasWake(heard)) return wakeOnward(heard);
   const words = heard.trim().split(/\s+/).filter((w) => norm(w));
-  const h = words.map(norm);
-  const s = norm(spoken).split(" ").filter(Boolean);
+  const h = words.map((w) => asDigits(norm(w)));
+  const s = norm(spoken).split(" ").filter(Boolean).map(asDigits);
   const known = new Set(s);
   const pairs = new Set(s.slice(1).map((w, i) => `${s[i]} ${w}`));
   const triples = new Set(s.slice(2).map((w, i) => `${s[i]} ${s[i + 1]} ${w}`));
   // The mic often has the coach first and the player after: start past the last run of the coach's.
   let from = 0;
-  for (let i = 0; i + 2 < h.length; i++) if (triples.has(`${h[i]} ${h[i + 1]} ${h[i + 2]}`)) from = i + 3;
+  let run = -1;
+  for (let i = 0; i + 2 < h.length; i++) {
+    if (!triples.has(`${h[i]} ${h[i + 1]} ${h[i + 2]}`)) continue;
+    if (run < 0) run = i;
+    from = i + 3;
+  }
+  // "Wait, is that fret 3 on the A string?" quotes the coach, but the words before that are theirs.
+  const head = h.slice(0, Math.max(0, run));
+  if (head.length >= 2 && (CUT_IN.test(head.join(" ")) || head.length >= 3) && head.every((w) => !s.some((x) => soundsLike(x, w)))) return heard.trim();
   while (from > 0 && from < h.length && pairs.has(`${h[from - 1]} ${h[from]}`)) from++;
   const mine = h.slice(from);
   const text = words.slice(from).join(" ");
   if (!mine.length) return null;
   // Half-heard words of the coach's come through as "no" (note) or "stop" (stops).
   if (CUT_IN.test(mine.join(" ")) && !s.some((w) => w.startsWith(mine[0]))) return text;
+  // "Slower please", "which fret": short, but nothing the coach is saying sounds like it. A word
+  // of the coach's counts as theirs when it was heard more often than it was said.
+  const count = (ws: string[], w: string) => ws.filter((x) => soundsLike(x, w)).length;
+  const theirs = (ws: string[]) => ws.some((w) => count(h, w) > count(s, w));
+  for (let k = 0; k < mine.length; k++) {
+    // One word is only enough when it's all there is after the coach's.
+    if (k > 0 && k === mine.length - 1) break;
+    const rest = words.slice(from + k).join(" ");
+    if (isRequest(rest) && theirs(mine.slice(k))) return rest;
+  }
   const own = mine.filter((w, i) => !(i > 0 && pairs.has(`${mine[i - 1]} ${w}`)) && !(i + 1 < mine.length && pairs.has(`${w} ${mine[i + 1]}`)));
   const fresh = mine.filter((w) => !known.has(w));
   return own.length >= 3 && own.length / mine.length >= 0.6 && fresh.length >= 2 ? text : null;

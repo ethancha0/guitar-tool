@@ -2,6 +2,8 @@
 
 Trains `public/local-models/bass-technique.json`, read by `features/coach/data/noteModel.ts`.
 
+What it learned from, its weak spots and what to record next, in plain words: `docs/note-model.md`.
+
 **Never commit the recordings or a trained file.** IDMT-SMT-Bass is CC BY-NC-ND 4.0 on
 its website: fine to use privately, not to share, nor anything made from it. (The PDF
 inside says BY-SA. Follow the stricter one.) This repo is public.

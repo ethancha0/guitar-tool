@@ -17,7 +17,7 @@ import { pickBassTrackIndex } from "@/features/practice/data/buildChart";
 import { cn } from "@/lib/cn";
 import { expandGhosts, stringName } from "../data/exercise";
 import { DEFAULT_SETUP, loadSetup, loadWeakSpots, saveSetup, type CoachSetup } from "../data/coachStore";
-import { pickVoiceMic, voiceMics } from "../data/liveRules";
+import { deafMic, pickVoiceMic, voiceMics } from "../data/liveRules";
 import { LEVEL_NAME, LEVELS, PERSONALITIES, PERSONALITY_NAME, type Personality } from "../data/protocol";
 import { useCoachSession, type CoachPhase, type Showing } from "../data/useCoachSession";
 import { setGoal, setNote, setParts } from "../data/songPlan";
@@ -149,6 +149,16 @@ export function CoachStage() {
   const live = coach.voiceMode === "live";
   const mics = voiceMics(d.devices, d.settings.deviceId || d.input.deviceId);
   const voiceMic = pickVoiceMic(d.devices, d.settings.deviceId || d.input.deviceId, setup.voiceMicId);
+  // Live mode picks its own microphone; the browser's speech recognition can't.
+  const deaf = !live && !coach.heardYou && d.status === "live" ? deafMic(d.devices, d.settings.deviceId || d.input.deviceId) : null;
+  const deafWarning = deaf && (
+    <div role="alert" className="flex flex-col gap-1 rounded-xl border border-accent p-4 text-[15px]">
+      <p className="font-semibold">I probably can&apos;t hear you talk.</p>
+      <p>
+        Your computer&apos;s microphone is set to {deaf}, where your bass is plugged in. In your computer&apos;s sound settings, set the input to its own microphone. Your bass stays on {deaf} here.
+      </p>
+    </div>
+  );
   const usage = coach.usage;
   const overCap = usage?.monthUsd != null && usage.monthUsd >= usage.capUsd;
   // Browser-only checks: read after mount so the server HTML matches.
@@ -203,6 +213,7 @@ export function CoachStage() {
         {coach.voice.error && <p className="text-sm text-accent">{coach.voice.error}</p>}
         {coach.handError && <p className="text-sm text-accent">{coach.handError}</p>}
         {coach.liveNote && <p className="text-sm text-ink-muted">{coach.liveNote}</p>}
+        {deafWarning}
         {coach.hearsVoice && (
           <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
             <p className="mr-auto">Your bass input is picking up your voice. Choose the input your bass is plugged into.</p>
@@ -475,6 +486,7 @@ export function CoachStage() {
           {cameraSwitch}
         </>
       )}
+      {deafWarning}
       {camera.error && <p className="text-sm text-accent">{camera.error.replace("Record video", "Let the coach see me")}</p>}
 
       {!h && startRow}
@@ -510,7 +522,7 @@ export function CoachStage() {
           </div>
           <SwitchRow
             label="I'm on headphones"
-            detail="Two words over the coach are enough to stop it. On speakers it takes “stop”, “wait” or a few words more, so it doesn't mistake its own voice for yours."
+            detail="Anything you say over the coach counts. Without this, short requests like “slower” or “which fret” still do, but it's careful not to mistake its own voice for yours."
             checked={setup.headphones}
             onChange={() => setSetup({ headphones: !setup.headphones })}
           />

@@ -3,19 +3,16 @@
  * coach: Claude never decides whether a note was right, it only explains the
  * numbers made here.
  *
- * Rules (from the spec):
- *  - Each played note matches the nearest expected note within ±150 ms whose
- *    pitch class is right. Pitch class, not exact pitch, because low strings
- *    are often heard an octave off.
- *  - Pairs are taken closest first, across the whole take, so one slip never
- *    shifts the rest: a stray note can only take a note it is closer to than
- *    the note's real pluck is.
- *  - What's left is lined up in order: the right pitch further out than that, but nearer
- *    than the next note along, is "late" or "early". Holding one note too long puts
- *    everything after it behind, and calling those missed plus extra sends the player
- *    looking for a mistake their fingers didn't make.
- *  - An expected note left over with a wrong-pitch note close by is "wrong";
- *    with nothing near it is "missed". Played notes left over are extras.
+ * Rules:
+ *  - The played notes are lined up with the written ones in order, the cheapest way that
+ *    explains the whole take (`lineUp`). A note is right when its pitch class is: low
+ *    strings are often heard an octave off.
+ *  - Being on time is cheap, and so is staying as late as the note before. Falling behind
+ *    or getting ahead costs once, where it happens. So holding one note too long makes the
+ *    rest "late", not wrong, missed and extra: the fingers made no mistake.
+ *  - Within ±150 ms of its place a right note is a "hit", further out "late" or "early".
+ *  - A wrong pitch where a note was due (or would be, for someone running late) is "wrong".
+ *    Nothing there is "missed". Played notes left over are extras.
  *  - A played note with no pitch (heard but not named) matches on timing alone,
  *    but a named one is preferred, and it is counted as `unnamed`, never as a hit: it
  *    was in time, and nobody knows whether it was right. Strumming across the strings
@@ -33,10 +30,35 @@ import type { ExpectedGhost, ExpectedNote, Technique } from "./exercise";
 export const MATCH_WINDOW_MS = 150;
 export const TIGHT_MS = 25;
 export const LOOSE_MS = 60;
-/** A right note further out than this isn't that note played late any more, ms. */
-export const MOVED_MAX_MS = 600;
+/** While they play, a note that hasn't come is waited for this long at most, ms. */
+const WAIT_MAX_MS = 1200;
+/** How far from its place a note is looked for: this many of the notes around it, within limits, ms. */
+const REACH_NOTES = 4;
+const REACH_MIN_MS = 600;
+const REACH_MAX_MS = 2500;
+/** How many written notes back it's remembered how late they were. This runs on every frame. */
+const LOOK_BACK = 8;
 /** An unnamed pluck has to be this much closer than a named one to be taken for the note. */
 const UNNAMED_COST_MS = 75;
+
+/**
+ * What each thing costs when lining a take up; only how they compare matters. One wrong note
+ * is likelier than a missed one plus an extra, and one slip in time likelier than several mistakes.
+ */
+const COST = {
+  missed: 1,
+  extra: 1,
+  /** Finger noise often has no pitch. */
+  noise: 0.3,
+  wrong: 1.4,
+  /** At the very edge of the window; less when closer. */
+  late150: 0.25,
+  /** Falling behind or getting ahead: this, and more for each note's length it was off by. */
+  slip: 0.5,
+  slipPerNote: 1.2,
+  /** For every note still off the beat, so being on time wins when both fit. */
+  behind: 0.1,
+};
 
 export type Band = "tight" | "loose" | "off";
 /** "late" and "early": the right note, in order, but further than the window from its place. */
@@ -87,7 +109,7 @@ export interface MatchSummary {
   spreadMs: number | null;
   /** Share of expected notes in the tight band, 0..100. */
   tightPct: number;
-  /** Every note a hit, none off, next to no extras, at least half tight, and nearly all of them named. */
+  /** Every bar is clean (`isClean`), next to no extras, and nearly all the notes named. */
   clean: boolean;
 }
 
@@ -107,58 +129,100 @@ export function bandOf(offsetMs: number | null, verdict: NoteVerdict): Band {
   return a < TIGHT_MS ? "tight" : a <= LOOSE_MS ? "loose" : "off";
 }
 
-/** How far from its place each note may be and still be that note: up to the note next to it. */
-function movedWindow(expected: readonly ExpectedNote[], e: number): number {
+/** The longest wait next to this note: a slip is measured against it. */
+function gapAt(expected: readonly ExpectedNote[], e: number): number {
   const before = e > 0 ? expected[e].timeMs - expected[e - 1].timeMs : 0;
   const after = e + 1 < expected.length ? expected[e + 1].timeMs - expected[e].timeMs : 0;
-  return Math.max(MATCH_WINDOW_MS, Math.min(MOVED_MAX_MS, Math.max(before, after)));
+  return Math.max(MATCH_WINDOW_MS, before, after);
+}
+
+interface Pair {
+  e: number;
+  p: number;
+  dt: number;
+  /** The pitch is right, or couldn't be heard. */
+  right: boolean;
 }
 
 /**
- * Right notes at the wrong time: what the first pass left over, lined up in order between
- * the notes that were in time. As many as fit, then the least shift.
+ * The cheapest way to read the whole take so far, in order. A note they went past counts as
+ * left out at once. One after the last they played only once it's due, and for someone
+ * running late it's due that much later. `nearGhost`: a ghost note is closer to this pluck.
+ * Both lists are in time order.
  */
-function movedPairs(expected: readonly ExpectedNote[], played: readonly PlayedNote[], hits: ReadonlyMap<number, { p: number }>, pTaken: ReadonlySet<number>): Array<{ e: number; p: number; dt: number }> {
-  const free = played.map((_, p) => p).filter((p) => !pTaken.has(p) && played[p].midi !== null).sort((a, b) => played[a].timeMs - played[b].timeMs);
-  const out: Array<{ e: number; p: number; dt: number }> = [];
-  let from = -Infinity;
-  for (let e = 0; e < expected.length; ) {
-    if (hits.has(e)) {
-      from = played[hits.get(e)!.p].timeMs;
-      e++;
-      continue;
-    }
-    let end = e;
-    while (end < expected.length && !hits.has(end)) end++;
-    const to = end < expected.length ? played[hits.get(end)!.p].timeMs : Infinity;
-    const ps = free.filter((p) => played[p].timeMs > from && played[p].timeMs < to);
-    // best[i][j]: the first i notes and j plucks of this stretch.
-    const n = end - e;
-    const best = Array.from({ length: n + 1 }, () => Array.from({ length: ps.length + 1 }, () => ({ count: 0, cost: 0, pair: false })));
-    const better = (a: { count: number; cost: number }, b: { count: number; cost: number }) => a.count > b.count || (a.count === b.count && a.cost < b.cost);
-    for (let i = 1; i <= n; i++) {
-      for (let j = 1; j <= ps.length; j++) {
-        const up = best[i - 1][j];
-        const left = best[i][j - 1];
-        let b = { ...(better(left, up) ? left : up), pair: false };
-        const x = expected[e + i - 1];
-        const dt = Math.abs(played[ps[j - 1]].timeMs - x.timeMs);
-        if (pitchClass(played[ps[j - 1]].midi!) === pitchClass(x.midi) && dt <= movedWindow(expected, e + i - 1)) {
-          const with_ = { count: best[i - 1][j - 1].count + 1, cost: best[i - 1][j - 1].cost + dt, pair: true };
-          if (better(with_, b)) b = with_;
-        }
-        best[i][j] = b;
+function lineUp(expected: readonly ExpectedNote[], played: readonly PlayedNote[], nowMs: number, nearGhost: (p: number, awayMs: number) => boolean): Pair[] {
+  /** Written notes from `e` on that should have come by now. */
+  const overdue = (e: number, lateMs: number) => {
+    let n = 0;
+    while (e + n < expected.length && expected[e + n].timeMs + MATCH_WINDOW_MS + lateMs <= nowMs) n++;
+    return n * COST.missed;
+  };
+  const skipP = [0];
+  played.forEach((n, p) => skipP.push(skipP[p] + (n.midi === null ? COST.noise : COST.extra)));
+
+  const pairs: Array<Pair & { cost: number; from: number }> = [];
+  /** Where each written note's pairs begin in `pairs`. */
+  const start: number[] = [];
+  /** By played note: the cheapest pair further back than `LOOK_BACK` that ends before it. */
+  const old: Array<{ cost: number; from: number }> = Array.from({ length: played.length + 1 }, () => ({ cost: 0, from: -1 }));
+  let best = { cost: overdue(0, 0) + skipP[played.length], at: -1 };
+  for (let e = 0; e < expected.length; e++) {
+    const gap = gapAt(expected, e);
+    const reach = Math.max(REACH_MIN_MS, Math.min(REACH_MAX_MS, REACH_NOTES * gap));
+    start.push(pairs.length);
+    const back = e > LOOK_BACK ? start[e - LOOK_BACK] : 0;
+    if (e > LOOK_BACK) {
+      for (let q = start[e - LOOK_BACK - 1]; q < back; q++) {
+        const cost = pairs[q].cost - (pairs[q].e + 1) * COST.missed - skipP[pairs[q].p + 1];
+        for (let p = pairs[q].p + 1; p <= played.length && cost < old[p].cost; p++) old[p] = { cost, from: q };
       }
     }
-    for (let i = n, j = ps.length; i > 0 && j > 0; ) {
-      if (best[i][j].pair) {
-        out.push({ e: e + i - 1, p: ps[j - 1], dt: played[ps[j - 1]].timeMs - expected[e + i - 1].timeMs });
-        i--;
-        j--;
-      } else if (better(best[i][j - 1], best[i - 1][j])) j--;
-      else i--;
+    for (let p = 0; p < played.length; p++) {
+      const dt = played[p].timeMs - expected[e].timeMs;
+      if (dt < -reach) continue;
+      if (dt > reach) break;
+      const named = played[p].midi !== null;
+      const same = named && pitchClass(played[p].midi!) === pitchClass(expected[e].midi);
+      if (!same && nearGhost(p, Math.abs(dt))) continue;
+      const inTime = Math.abs(dt) <= MATCH_WINDOW_MS;
+      // Getting from one offset to this one. Back on the beat is always free.
+      const step = (was: number): number => {
+        if (inTime) return (COST.late150 * Math.abs(dt)) / MATCH_WINDOW_MS;
+        const slip = Math.abs(dt - was);
+        if (slip <= MATCH_WINDOW_MS && Math.abs(was) > MATCH_WINDOW_MS / 3) return COST.behind + (COST.late150 * slip) / MATCH_WINDOW_MS;
+        // Only a pitch that's right can show that they fell behind.
+        return same ? COST.behind + COST.slip + (COST.slipPerNote * slip) / gap : Infinity;
+      };
+      let cost = old[p].cost + e * COST.missed + skipP[p] + step(0);
+      let from = old[p].from;
+      for (let q = start[e] - 1; q >= back; q--) {
+        const was = pairs[q];
+        if (was.p >= p) continue;
+        const c = was.cost + (e - was.e - 1) * COST.missed + skipP[p] - skipP[was.p + 1] + step(was.dt);
+        if (c < cost) [cost, from] = [c, q];
+      }
+      if (cost === Infinity) continue;
+      cost += same ? 0 : named ? COST.wrong : (COST.late150 * UNNAMED_COST_MS) / MATCH_WINDOW_MS;
+      pairs.push({ e, p, dt, right: same || !named, cost, from });
+      const whole = cost + overdue(e + 1, Math.max(0, dt)) + skipP[played.length] - skipP[p + 1];
+      if (whole < best.cost) best = { cost: whole, at: pairs.length - 1 };
     }
-    e = end;
+  }
+  const out: Pair[] = [];
+  for (let k = best.at; k >= 0; k = pairs[k].from) out.push(pairs[k]);
+  return out.reverse();
+}
+
+/** Notes written together are played in any order: put them in the written one. */
+function inWrittenOrder(expected: readonly ExpectedNote[], played: readonly PlayedNote[]): PlayedNote[] {
+  const out = [...played].sort((a, b) => a.timeMs - b.timeMs);
+  if (!expected.some((n, i) => i > 0 && n.timeMs === expected[i - 1].timeMs)) return out;
+  const TOGETHER_MS = 40;
+  for (let from = 0; from < out.length; ) {
+    let to = from + 1;
+    while (to < out.length && out[to].timeMs - out[from].timeMs < TOGETHER_MS) to++;
+    out.splice(from, to - from, ...out.slice(from, to).sort((a, b) => (a.midi ?? 0) - (b.midi ?? 0)));
+    from = to;
   }
   return out;
 }
@@ -169,96 +233,56 @@ function movedPairs(expected: readonly ExpectedNote[], played: readonly PlayedNo
  *   the take is over.
  */
 export function matchTake(
-  expected: readonly ExpectedNote[],
-  played: readonly PlayedNote[],
+  written: readonly ExpectedNote[],
+  heard: readonly PlayedNote[],
   nowMs = Infinity,
   ghosts: readonly ExpectedGhost[] = [],
 ): MatchResult {
-  // `e` counts the notes first, then the ghosts.
-  const pairs: Array<{ e: number; p: number; dt: number; cost: number }> = [];
-  for (let e = 0; e < expected.length; e++) {
-    for (let p = 0; p < played.length; p++) {
-      const dt = played[p].timeMs - expected[e].timeMs;
-      if (Math.abs(dt) > MATCH_WINDOW_MS) continue;
-      const m = played[p].midi;
-      if (m !== null && pitchClass(m) !== pitchClass(expected[e].midi)) continue;
-      pairs.push({ e, p, dt, cost: Math.abs(dt) + (m === null ? UNNAMED_COST_MS : 0) });
-    }
-  }
-  const ghostPairs = (named: boolean) =>
-    ghosts.flatMap((g, k) =>
-      played.flatMap((n, p) => {
-        const dt = n.timeMs - g.timeMs;
-        return (n.midi !== null) === named && Math.abs(dt) <= MATCH_WINDOW_MS ? [{ e: expected.length + k, p, dt, cost: Math.abs(dt) }] : [];
-      }),
-    );
-  pairs.push(...ghostPairs(false));
-  // Closest first. A finger landing just before the note is often heard as an
-  // unnamed pluck, and must not take the place of the note itself.
-  pairs.sort((a, b) => a.cost - b.cost);
+  const expected = [...written].sort((a, b) => a.timeMs - b.timeMs || a.midi - b.midi);
+  const played = inWrittenOrder(expected, heard);
+  const nearGhost = (p: number, awayMs: number) => ghosts.some((g) => Math.abs(played[p].timeMs - g.timeMs) < awayMs && Math.abs(played[p].timeMs - g.timeMs) <= MATCH_WINDOW_MS);
+  const line = lineUp(expected, played, nowMs, nearGhost);
 
-  const eTaken = new Map<number, { p: number; dt: number }>();
+  const byE = new Map<number, Pair>();
   const pTaken = new Set<number>();
-  for (const pair of pairs) {
-    if (eTaken.has(pair.e) || pTaken.has(pair.p)) continue;
-    eTaken.set(pair.e, pair);
-    pTaken.add(pair.p);
-  }
-
-  // Right notes at the wrong time. While they play, one that could still turn out to be
-  // ahead of its note waits until that note is due: the real one may be coming.
-  const eMoved = new Map<number, { p: number; dt: number }>();
+  // While they play, one far ahead of its note waits until that note is due: the real one may be coming.
   const waiting = new Set<number>();
-  for (const pair of movedPairs(expected, played, new Map([...eTaken].filter(([e]) => e < expected.length)), pTaken)) {
-    if (pair.dt < 0 && nowMs < expected[pair.e].timeMs + MATCH_WINDOW_MS) waiting.add(pair.p);
-    else eMoved.set(pair.e, pair);
+  for (const pair of line) {
     pTaken.add(pair.p);
+    if (pair.dt < -MATCH_WINDOW_MS && nowMs < expected[pair.e].timeMs + MATCH_WINDOW_MS) waiting.add(pair.p);
+    else byE.set(pair.e, pair);
   }
-  const lastPlayed = Math.max(-1, ...[...eTaken.keys(), ...eMoved.keys()].filter((e) => e < expected.length));
+  const lastPlayed = Math.max(-1, ...byE.keys());
+  played.forEach((n, p) => {
+    if (pTaken.has(p) || n.midi === null) return;
+    const toCome = (e: number) => !byE.has(e) && nowMs < expected[e].timeMs + MATCH_WINDOW_MS && expected[e].timeMs - n.timeMs <= Math.min(WAIT_MAX_MS, gapAt(expected, e));
+    if (expected.some((x, e) => x.timeMs > n.timeMs && pitchClass(x.midi) === pitchClass(n.midi!) && toCome(e))) waiting.add(p);
+  });
+  // Someone running late gets that much longer before a note counts as missed.
+  const behindMs = Math.max(0, byE.get(lastPlayed)?.dt ?? 0);
 
-  // Wrong notes: a leftover played note close to a leftover expected one.
-  const wrongPairs: Array<{ e: number; p: number; dt: number }> = [];
-  for (let e = 0; e < expected.length; e++) {
-    if (eTaken.has(e) || eMoved.has(e)) continue;
-    for (let p = 0; p < played.length; p++) {
-      if (pTaken.has(p) || played[p].midi === null) continue;
-      const dt = played[p].timeMs - expected[e].timeMs;
-      if (Math.abs(dt) <= MATCH_WINDOW_MS) wrongPairs.push({ e, p, dt });
-    }
-  }
-  // A ghost can come out with a pitch too; whichever it is closer to has it.
-  wrongPairs.push(...ghostPairs(true).filter((q) => !eTaken.has(q.e) && !pTaken.has(q.p)));
-  wrongPairs.sort((a, b) => Math.abs(a.dt) - Math.abs(b.dt));
-  const eWrong = new Map<number, { p: number; dt: number }>();
-  for (const pair of wrongPairs) {
-    if (eTaken.has(pair.e) || eMoved.has(pair.e) || eWrong.has(pair.e) || pTaken.has(pair.p)) continue;
-    eWrong.set(pair.e, pair);
-    pTaken.add(pair.p);
+  // A ghost note takes the closest pluck that wasn't a written note.
+  const onGhost = new Set<number>();
+  for (const g of ghosts) {
+    const near = played.map((n, p) => ({ p, away: Math.abs(n.timeMs - g.timeMs) })).filter((q) => q.away <= MATCH_WINDOW_MS && !pTaken.has(q.p) && !onGhost.has(q.p));
+    if (near.length) onGhost.add(near.reduce((a, b) => (b.away < a.away ? b : a)).p);
   }
 
   const notes: NoteMatch[] = expected.map((exp, e) => {
     const final = nowMs >= exp.timeMs + MATCH_WINDOW_MS;
-    const hit = eTaken.get(e);
-    if (hit) {
-      const offsetMs = Math.round(hit.dt);
-      return { expected: exp, played: played[hit.p], verdict: "hit", offsetMs, band: bandOf(offsetMs, "hit"), final };
+    const pair = byE.get(e);
+    if (!pair) {
+      // It may still come late, unless they have already gone past it.
+      const gone = e < lastPlayed || nowMs >= exp.timeMs + behindMs + Math.min(WAIT_MAX_MS, gapAt(expected, e));
+      return { expected: exp, played: null, verdict: "missed", offsetMs: null, band: "off", final: final && gone };
     }
-    const moved = eMoved.get(e);
-    if (moved) {
-      return { expected: exp, played: played[moved.p], verdict: moved.dt > 0 ? "late" : "early", offsetMs: Math.round(moved.dt), band: "off", final };
-    }
-    const wrong = eWrong.get(e);
-    if (wrong) {
-      return { expected: exp, played: played[wrong.p], verdict: "wrong", offsetMs: Math.round(wrong.dt), band: "off", final };
-    }
-    // It may still come late, unless they have already gone past it.
-    const gone = nowMs >= exp.timeMs + movedWindow(expected, e) || e < lastPlayed;
-    return { expected: exp, played: null, verdict: "missed", offsetMs: null, band: "off", final: final && gone };
+    const offsetMs = Math.round(pair.dt);
+    const verdict = !pair.right ? "wrong" : Math.abs(pair.dt) <= MATCH_WINDOW_MS ? "hit" : pair.dt > 0 ? "late" : "early";
+    return { expected: exp, played: played[pair.p], verdict, offsetMs, band: bandOf(offsetMs, verdict), final };
   });
 
-  const extras = played.filter((_, p) => !waiting.has(p) && !pTaken.has(p) && played[p].timeMs <= nowMs);
-  const onGhost = [...eTaken, ...eWrong].filter(([e]) => e >= expected.length).map(([, q]) => played[q.p]);
-  return { notes, extras, ghosts: onGhost, summary: summarize(notes.filter((n) => n.final || n.played), extras.length) };
+  const extras = played.filter((n, p) => !pTaken.has(p) && !onGhost.has(p) && !waiting.has(p) && n.timeMs <= nowMs);
+  return { notes, extras, ghosts: [...onGhost].map((p) => played[p]), summary: summarize(notes.filter((n) => n.final || n.played), extras.length) };
 }
 
 /** The right note, whenever it came. */
@@ -291,9 +315,9 @@ export function rhythmSlip(notes: readonly NoteMatch[]): RhythmSlip | null {
   return slip;
 }
 
-/** In time, but what note it was couldn't be heard. Slaps and pops often can't be named. */
+/** Where a note was due, but what note it was couldn't be heard. Slaps and pops often can't be named. */
 export function isUnnamed(n: NoteMatch): boolean {
-  return n.verdict === "hit" && n.played?.midi === null && n.expected.technique !== "slap" && n.expected.technique !== "pop";
+  return isRightNote(n) && n.played?.midi === null && n.expected.technique !== "slap" && n.expected.technique !== "pop";
 }
 
 /** One unnamed note in four or more is the detector's doing; more than that and the notes weren't checked. */
@@ -307,6 +331,37 @@ export function tooManyUnnamed(unnamed: number, notes: number): boolean {
  */
 export const extrasAllowed = (notes: number) => Math.max(1, Math.floor(notes / 25));
 
+/** Even a steady beginner puts a note further out than `LOOSE_MS` now and then. Never this far, ms. */
+const SLIP_MS = 80;
+/** Leaning on the beat by more than this is late or early playing, not wobble, ms. */
+const LEAN_MS = 40;
+
+/**
+ * Were these notes played clean? The one rule for it, used for each bar of a take; a take is
+ * clean when all its bars are. Every note is the right one, close to the beat on average and
+ * not leaning early or late. In a bar of four or more, one note (or one in eight) may slip.
+ * It has to be reachable: hands that wobble by 30 ms are ordinary for a beginner.
+ */
+export function isClean(notes: readonly NoteMatch[]): boolean {
+  if (!notes.length || notes.some((n) => n.verdict !== "hit")) return false;
+  const offs = notes.map((n) => n.offsetMs ?? 0);
+  const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+  const slips = notes.length < 4 ? 0 : Math.max(1, Math.floor(notes.length / 8));
+  return (
+    notes.filter((n) => n.band === "off").length <= slips &&
+    offs.every((o) => Math.abs(o) <= SLIP_MS) &&
+    Math.abs(mean(offs)) <= LEAN_MS &&
+    mean(offs.map(Math.abs)) <= LEAN_MS
+  );
+}
+
+/** The notes of each bar, in order. */
+export function byBar(notes: readonly NoteMatch[]): Map<number, NoteMatch[]> {
+  const bars = new Map<number, NoteMatch[]>();
+  for (const n of notes) bars.set(n.expected.bar, [...(bars.get(n.expected.bar) ?? []), n]);
+  return bars;
+}
+
 export function summarize(notes: readonly NoteMatch[], extras: number): MatchSummary {
   const hits = notes.filter((n) => n.verdict === "hit");
   const offsets = hits.map((n) => n.offsetMs ?? 0);
@@ -319,11 +374,11 @@ export function summarize(notes: readonly NoteMatch[], extras: number): MatchSum
   const unnamed = notes.filter(isUnnamed).length;
   return {
     expected: notes.length,
-    hits: hits.length - unnamed,
+    hits: hits.filter((n) => !isUnnamed(n)).length,
     wrong,
     missed,
-    late: notes.filter((n) => n.verdict === "late").length,
-    early: notes.filter((n) => n.verdict === "early").length,
+    late: notes.filter((n) => n.verdict === "late" && !isUnnamed(n)).length,
+    early: notes.filter((n) => n.verdict === "early" && !isUnnamed(n)).length,
     extras,
     unnamed,
     tight,
@@ -336,9 +391,7 @@ export function summarize(notes: readonly NoteMatch[], extras: number): MatchSum
         ? Math.round(Math.sqrt(mean(offsets.map((o) => (o - bias) ** 2))))
         : null,
     tightPct: notes.length ? Math.round((100 * tight) / notes.length) : 0,
-    // Every note right and none off, next to no strays, and mostly tight: a
-    // steady 45 ms rush is all "loose" but not clean.
-    clean: notes.length > 0 && notes.every((n) => n.verdict === "hit" && n.band !== "off") && extras <= extrasAllowed(notes.length) && tight * 2 >= notes.length && !tooManyUnnamed(unnamed, notes.length),
+    clean: notes.length > 0 && [...byBar(notes).values()].every(isClean) && extras <= extrasAllowed(notes.length) && !tooManyUnnamed(unnamed, notes.length),
   };
 }
 

@@ -59,9 +59,9 @@ Known waits, from the code. The waits on Claude, OpenAI and speech recognition a
 | 7 | Nothing records how long a turn takes. | Read | Log per turn: end of speech, first text, first sound, count-in. Show it in the Measurements panel. | **Done 22 Dec.** `TurnTimer`, shown under Measurements |
 | 8 | **Prompt caching never hits.** The marker is on the last message, which holds this turn's JSON and is replaced by a short line in the next request. Eight follow-up requests in a row, eight misses, and each pays the higher write price. | Ran + Docs | Put `cache_control` on the system block and on the last history message. Trim history in chunks, not one turn at a time. | **Done 22 Dec.** Checked by a test on the request text, not by a real call |
 | 9 | A take always waits for the click track to end. | Read | End it about 0.3 s after the last expected note is matched. | **Done 22 Dec.** Ends 0.35 s after the last note's length |
-| 10 | In quiet mode even obvious verdicts wait for Claude. Live mode already says the local one at once. | Read | Say the local verdict at once in both, and let Claude work on what's next meanwhile. | Open |
+| 10 | In quiet mode even obvious verdicts wait for Claude. Live mode already says the local one at once. | Read | Say the local verdict at once in both, and let Claude work on what's next meanwhile. | **Done 24 Dec** for plain verdicts (`isObvious`). Claude is still waited for after three clean takes |
 | 11 | "That's it for today" waits in silence for Opus, up to 45 s. | Read | Say a local goodbye now, show the recap when it arrives. | **Done 22 Dec.** Says "Good work today." at once |
-| 12 | Two bars of count-in every time. | Read | Two for a new exercise, one for a repeat. | Open |
+| 12 | Two bars of count-in every time. | Read | Two for a new exercise, one for a repeat. | **Done 24 Dec** (`countInBars`) |
 | 13 | The sound analysis and hand tracking share the main thread with the screen. | Read | Move `analyzeTake` and MediaPipe to a worker. | Open |
 
 ## Voice and conversation
@@ -71,9 +71,9 @@ Known waits, from the code. The waits on Claude, OpenAI and speech recognition a
 | 14 | Every sentence is read in a fresh session, so the tone starts over each time. The reader is a chat model told to "read exactly", which can stray. | Read | Keep one connection per practice session. Then compare with a dedicated streaming voice (Cartesia, ElevenLabs) by ear and by time to first sound; published speeds disagree. | Open |
 | 15 | A pause mid-question splits it. Each piece of speech cancels the reply to the one before, and the first half is lost. | Read | Join pieces that arrive within about 0.8 s, and carry over the words of any cancelled question. | **Done 22 Dec.** Joined if nothing was said yet (`cutOff`), with no added wait |
 | 16 | If you interrupt, the coach forgets both your question and what it had said. History is saved only when a reply finishes. | Read | Save the turn on interruption, marked "(interrupted)". | **Done 22 Dec.** Kept, marked "(interrupted)" |
-| 17 | Local verdicts are one fixed line per problem, so ten takes sound like a recording. | Read | A few wordings each, never the same twice running, and mention change: "that's the note you missed last time". | Open |
+| 17 | Local verdicts are one fixed line per problem, so ten takes sound like a recording. | Read | A few wordings each, never the same twice running, and mention change: "that's the note you missed last time". | **Fixed 24 Dec**: `practice.ts` |
 | 18 | "Okay again", "play it again please", "wait stop" and "ready when you are" miss the instant commands and go to Claude. "That's it, I got it" ends the session. | Ran | Allow filler words. End only on "for today", "I'm done" and the like. | **Done 22 Dec.** See `turns.test.ts` |
-| 19 | Browser speech always uses the system's default mic. If that is the interface, the coach never hears you, and nothing says so. | Read | Warn when the default input is the bass input. | Open |
+| 19 | Browser speech always uses the system's default mic. If that is the interface, the coach never hears you, and nothing says so. | Read | Warn when the default input is the bass input. | **Done 24 Dec** (`deafMic`), not tried with a real interface |
 | 20 | GPT-Live rephrases what we send (its docs say so), so a measured fact can drift. | Docs | Keep live lines short and literal. Compare its transcript with the line sent. | Open |
 | 21 | `hush()` only turns the live voice down. | Docs | OpenAI now says an appended instruction can interrupt speech. Try it. There is still no cancel event. | Open |
 
@@ -99,7 +99,7 @@ is the wrong tool for fast fingers: keep Claude on chosen stills.
 | 29 | Never tested on a real bass and interface. All scores are from samples. | Read | Record 20 real takes with known faults and add them to `bass-bench`. | Started 23 Dec: three clips, scored by `scripts/bass-clips`. Results in `ai-coach.md`, "First real clips" |
 | 30 | Weak on slap (one of two slap basses named 14% wrong), fretless and overlapping notes. | From `ai-coach.md`, not re-run | Tune on the recordings from 29. | Open |
 | 31 | Four strings in standard tuning only. | Read | Pass the string count and tuning through. | Open |
-| 39 | **Good slaps were called "not percussive enough".** The brightness rule knew only 4% of real slaps on a labelled bass. | Ran | Trained model (`noteModel.ts`), 94%. Without the trained file the old rule is still used. | **Done 22 Dec.** |
+| 39 | **Good slaps were called "not percussive enough".** The brightness rule knew only 4% of real slaps on a labelled bass. | Ran | Trained model (`noteModel.ts`), 94%. Without the trained file the old rule still faulted good slaps until 24 Dec; now it never does. | **Done 22 Dec**, rest 24 Dec. |
 | 40 | **Lingering notes were missed.** Only the note just before was checked; older strings and rests never were. | Ran | `lingering.ts`, see Muting in `ai-coach.md`. | **Done 22 Dec.** |
 | 41 | **The tab went blank while the coach explained it.** The next exercise replaced the last take at once. | Ran | Drawn at the next count-in instead. | **Done 22 Dec.** |
 

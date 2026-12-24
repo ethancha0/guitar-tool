@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PHRASE_PAUSE_MS, PhraseBuffer, pickVoiceMic, SecondsMeter, SpeechMeter, SpokenWait } from "./liveRules";
+import { deafMic, PHRASE_PAUSE_MS, PhraseBuffer, pickVoiceMic, SecondsMeter, SpeechMeter, SpokenWait } from "./liveRules";
 import { PcmDecoder } from "./neuralVoice";
 
 const P = PHRASE_PAUSE_MS;
@@ -121,6 +121,28 @@ describe("the talking microphone", () => {
   it("keeps the saved one, else prefers the built-in", () => {
     expect(pickVoiceMic([bass, pods, mac], "b", "p")).toBe(pods);
     expect(pickVoiceMic([bass, pods, mac], "b", "gone")).toBe(mac);
+  });
+});
+
+describe("the browser's own microphone", () => {
+  const bass = { deviceId: "b", label: "Scarlett Solo USB" };
+  const mac = { deviceId: "m", label: "MacBook Pro Microphone (Built-in)" };
+  const asDefault = (d: { label: string }) => ({ deviceId: "default", label: `Default - ${d.label}` });
+
+  it("is a problem when it's the bass input", () => {
+    expect(deafMic([asDefault(bass), bass, mac], "b")).toBe("Scarlett Solo USB");
+    // The bass is on "Default", which is the interface.
+    expect(deafMic([asDefault(bass), bass, mac], "default")).toBe("Scarlett Solo USB");
+    expect(deafMic([bass], "b")).toBe("Scarlett Solo USB");
+  });
+  it("is fine when it's another one, or one mic hears everything", () => {
+    expect(deafMic([asDefault(mac), bass, mac], "b")).toBeNull();
+    expect(deafMic([asDefault(mac), mac], "m")).toBeNull();
+  });
+  it("isn't guessed at", () => {
+    expect(deafMic([], "")).toBeNull();
+    expect(deafMic([bass, mac], "b")).toBeNull();
+    expect(deafMic([asDefault(bass), bass], "gone")).toBeNull();
   });
 });
 
