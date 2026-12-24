@@ -50,7 +50,7 @@ After changing a prompt, a tool or the model: `scripts/coach-replies/run.mjs` (r
 about 5 to 20 cents; the command is at the top of the file).
 
 After changing the matcher, a verdict or the tempo rules: `scripts/coach-lab` (made-up students,
-free, 2 seconds), before and after.
+free, 10 seconds), before and after.
 
 `useCoachSession.test.ts` plays whole lessons through the real hook: `testing/lesson.ts` has the
 pretend player. Add a case there when you change what happens between takes.
