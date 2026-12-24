@@ -39,6 +39,7 @@ import { InputLevel } from "./InputLevel";
 type PlayAlong = ReturnType<typeof usePlayAlong>;
 
 const CHANNELS: { id: InputChannel; label: string }[] = [
+  { id: "auto", label: "Auto" },
   { id: "left", label: "Input 1" },
   { id: "right", label: "Input 2" },
   { id: "both", label: "Both" },
@@ -177,7 +178,7 @@ export function PlayAlongSetupDialog({
 }) {
   const recordOnly = purpose === "record";
   const live = pa.inputStatus === "live";
-  const { level, reading } = useInputMeter(pa.input, open && live);
+  const { level, reading, tooLoud } = useInputMeter(pa.input, open && live);
   const [tuned, setTuned] = useState<Set<number>>(new Set());
   const [string, setString] = useState(0);
   const [clicks, setClicks] = useState<number | null>(null);
@@ -292,7 +293,7 @@ export function PlayAlongSetupDialog({
                 options={CHANNELS}
                 onChange={pa.selectChannel}
               />
-              <InputLevel level={level} live={live} />
+              <InputLevel level={level} live={live} tooLoud={tooLoud} />
             </div>
             <HeadphonesTip input={pa.inputName} />
           </section>

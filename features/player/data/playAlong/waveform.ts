@@ -8,9 +8,8 @@
 /** Smallest height a bar is drawn at, so silence still shows the track. */
 export const MIN_BAR = 0.04;
 
-export function waveformPeaks(samples: Int16Array | Float32Array, bars: number): number[] {
+export function waveformPeaks(samples: Float32Array, bars: number): number[] {
   const n = Math.max(1, Math.floor(bars));
-  const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
   const out = new Array<number>(n).fill(0);
   if (!samples.length) return out.map(() => MIN_BAR);
   const per = samples.length / n;
@@ -20,7 +19,7 @@ export function waveformPeaks(samples: Int16Array | Float32Array, bars: number):
     const to = Math.max(from + 1, Math.floor((b + 1) * per));
     let peak = 0;
     for (let i = from; i < to && i < samples.length; i++) {
-      const v = Math.abs(samples[i] * scale);
+      const v = Math.abs(samples[i]);
       if (v > peak) peak = v;
     }
     out[b] = peak;

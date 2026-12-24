@@ -4,7 +4,9 @@ Written 2026-12-23. Design: the "Recording studio redesign" canvas
 (https://claude.ai/artifact/5BJHY9wNdc5vbjR61JJvZr), boards Main (player), Clip
 and Editor. Builds on [recorder-plan.md](recorder-plan.md); read that first.
 
-**Status:** step 1 built on 2026-12-23. Steps 2 to 6 not started.
+**Status:** step 1 built on 2026-12-23, step 2 on 2026-12-24. **Next: the real bass
+check below.** Steps 3 to 7 not started. The goal, from the owner on 2026-12-24:
+stop needing GarageBand, for bass and guitar, picture and sound.
 
 ## What you get
 
@@ -14,15 +16,17 @@ and Editor. Builds on [recorder-plan.md](recorder-plan.md); read that first.
 4. Save the mix, the bass, separate tracks, or a 1080p video.
 5. Always listening: clip any length from the last 5 seconds to 5 minutes.
 6. Clips with video.
+7. Tone settings for bass and guitar, like the ones used in GarageBand now.
 
 ## Order
 
 | Step | Size | Effort | Needs |
 | --- | --- | --- | --- |
 | 1. One-press Record | Small | Medium | |
-| 2. Sound quality | Medium | Medium | |
+| 2. Sound quality (built) | Medium | Medium | |
 | *Real bass check* | *About 10 minutes of playing* | | 2 |
 | 3. Editor | Large | Medium | 2 |
+| 7. Tone for bass and guitar | Large | High | 2, the bass check; best right after 3 |
 | 4. Saving the mix and 1080p video | Large | High | 3 |
 | 5. Always listening and Clip (sound) | Large | High | 2; Edit button needs 3 |
 | 6. Clips with video | Medium | High | 4, 5 |
@@ -92,34 +96,44 @@ interface being unplugged and plugged back in, and Safari.
 **Known gap:** timing is still saved per id, so in Chrome the interface and the
 microphone share one timing while neither has been picked by hand.
 
-## 2. Sound quality
+## 2. Sound quality (built)
 
-- **Float samples.** `TakeAudio.samples` becomes `Float32Array`. Change
-  `takeRecorder.ts`, `cleanBassRender.ts`, `useTakePlayer.ts` (`load`),
-  `waveform.ts`, `takeAnalysis.ts`, its worker and `analyzeTakeAsync.ts`.
-  `features/drills` goes through the same analysis.
-- **Old recordings still open.** `fromStored` accepts both kinds and turns 16-bit
-  into float on loading.
-- **24-bit WAV.** `encodeWav` takes float samples, 16 or 24 bits, and 1 or 2
-  channels. `clickWav.ts` and drills stay 16-bit.
-- **Input choice.** New channel setting "auto", the new default. The worklet
-  reports each input's level; if one has the bass and the other is near silent,
-  use that one. Today "both" averages them, which halves the bass (-6 dB). A saved
-  "both" becomes "auto" once, since it was only the old default. The choice never
-  changes during a take.
-- **Too loud.** A peak at or above -0.1 dBFS while the input is live shows "Too
-  loud. Turn the gain down on your interface." The take is marked too.
+| File | Job |
+| --- | --- |
+| `takeRecorder.ts` | Takes are `Float32Array`, exactly as the browser delivered them |
+| `recordingStore.ts` | `fromRow` turns a saved 16-bit take into float when it is read |
+| `wav.ts` | Float samples save as 24-bit, one or two channels. Clicks and drills stay 16-bit |
+| `inputLevel.ts` | `ChannelPicker` ("auto"), and what counts as too loud (pure, tested) |
+| `bass-capture.js`, `bassInput.ts` | Each block carries every input's peak; the input follows the picker |
+| `InputLevel.tsx`, `RecordOptions.tsx`, `RecordingsPanel.tsx` | "Too loud" on the meter, while recording, and on the take |
 
-**Tests:** float in gives the same float out; 24-bit header and values; an old
-16-bit row loads; auto picks left, right or both, and holds during a take; the
-existing sound grades give the same results as before within rounding.
+Rules the code depends on:
 
-**Done when:** a quiet take (-30 dBFS peak) saved as 24-bit has a noise floor
-below the 16-bit one measured in the audit (-101 dBFS), from the app's own
-recorder.
+- **"Auto" is the default input.** Averaging both, the old default, halves a bass
+  that is only on one (-6 dB). It picks one input when the other is 12 dB quieter,
+  and joins them when both have the bass. A saved "both" becomes "auto" once
+  (`channelVersion`); choosing Both after that is kept.
+- **It decides on playing, not hum:** nothing under -40 dBFS counts. Until then the
+  worklet sends the louder input block by block, which is already the level the
+  choice will give, so choosing never sounds like a pluck.
+- **The choice never changes during a take.** `holdChannelWhile` asks the recorder,
+  its last second included. A take that starts before any playing may still make
+  its first choice.
+- **Too loud is -0.1 dBFS**, measured on the inputs in use before they are joined:
+  an average hides one that is too loud. A take is marked from its own samples,
+  so older takes are marked too.
+- **An old 16-bit take stays 16-bit on disk** until it is renamed or pinned, which
+  saves it again as float, twice the size.
 
-**Watch for:** the +6 dB from "auto" changes the level the pluck detector hears.
-Its tests must pass, and Play Along needs a check on the real bass.
+Tested: samples kept bit for bit; old rows; 24-bit values, header and padding; a
+-30 dBFS take gaining under -140 dBFS of noise when saved, where 16 bits gave about
+-101; the picker; settings moving over once. The sound grades' tests pass unchanged,
+and the pluck detector's also pass with the input 6 dB louder and 6 dB quieter.
+
+In Chrome with a made-up stereo input, bass on input 2 at -8.0 dBFS: the take came
+out at -8.0 (averaging gives -14). A clipped input showed both warnings. A 16-bit
+take from before opened, played, saved and deleted. **Not checked:** a real
+interface, and Safari.
 
 ### Real bass check
 
@@ -131,8 +145,8 @@ Before step 3, the owner records:
 
 This answers three open questions: does the interface really deliver more than
 16 bits through the browser, does "auto" pick the right input, and do Clean bass's
-settings need tuning (still open in recorder-plan.md). It also shows whether the
-"J-rock" tone switch is worth building.
+settings need tuning (still open in recorder-plan.md). It is also the raw sound the
+tone settings in step 7 get tuned on.
 
 ## 3. Editor
 
@@ -256,6 +270,31 @@ song in every pass, by ear and in Close up.
 **Done when:** 30 minutes of listening with the camera on, with no stutter in the
 song or the score, then a 5-minute clip that stays in sync to the end.
 
+## 7. Tone for bass and guitar
+
+Asked for on 2026-12-24: the settings the owner uses in GarageBand, here.
+
+- **Added after recording, never into the take.** Settings are saved beside the
+  take like the editor's, so a tone can be changed or removed later.
+- **First version:** amp gain, bass, mid, treble, compressor, and a speaker cabinet.
+  Guitar also gets reverb and delay. A few named presets for each, and saving your
+  own.
+- **Built like Clean bass:** the same offline chain (`cleanBassRender.ts`), with
+  drive from a `WaveShaperNode` at 4x oversampling and the cabinet from a
+  `ConvolverNode`. The cabinet recordings must have a licence that allows use here.
+- **Clean bass becomes one of the bass presets,** so there is one place for sound.
+- **Guitar takes need their own checks.** The recorder keeps any input as it is, but
+  the text says "bass" throughout, the pluck detector is made for single bass notes
+  (Play Along would misjudge chords), and Clean bass's EQ is wrong for guitar.
+- **Hearing the tone while playing** stays out: the browser's delay is too long.
+  Monitor through the interface.
+
+**Needs from the owner first:** which GarageBand amp, pedals and settings they use
+for each instrument (a screenshot of each is enough), and one raw take of each.
+
+**Done when:** the same raw take through GarageBand and through this, at matched
+loudness, sounds close enough that the owner would use either.
+
 ## Risks
 
 | Risk | What we do |
@@ -268,7 +307,6 @@ song or the score, then a 5-minute clip that stays in sync to the end.
 
 ## Not included
 
-- Tone tools. Decide on the "J-rock" switch after the real bass check.
 - Live effects while playing: the browser's delay is too long.
 - Changing when Play Along shows its setup.
 - Uploading recordings.

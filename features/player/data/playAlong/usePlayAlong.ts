@@ -902,6 +902,7 @@ export function usePlayAlong(a: Args) {
     const checking = () => settingsRef.current.checkNotes;
     const offs = [
       input.onSamples((samples, time) => recorder.push(samples, time)),
+      input.holdChannelWhile(() => recorder.busy),
       // Timing only: every attack counts, judged the instant it is heard.
       input.onOnset((time) => {
         if (!audio.paused && !checking()) judge(time, null);
@@ -976,8 +977,10 @@ export function usePlayAlong(a: Args) {
     audio.addEventListener("ended", endTake);
     if (!audio.paused) startTake();
     const off = input.onSamples((samples, time) => recorder.push(samples, time));
+    const letGo = input.holdChannelWhile(() => recorder.busy);
     return () => {
       off();
+      letGo();
       endTake();
       recorder.flush();
       armRef.current = null;
@@ -1136,14 +1139,15 @@ export function usePlayAlong(a: Args) {
 
 /** Level and pitch at ~20 Hz for meters and the tuner, without re-rendering the player. */
 export function useInputMeter(input: BassInput, active: boolean) {
-  const [meter, setMeter] = useState<{ level: number; reading: PitchReading | null }>({
+  const [meter, setMeter] = useState<{ level: number; reading: PitchReading | null; tooLoud: boolean }>({
     level: 0,
     reading: null,
+    tooLoud: false,
   });
   useEffect(() => {
     if (!active) return;
     const id = window.setInterval(
-      () => setMeter({ level: input.level, reading: input.reading }),
+      () => setMeter({ level: input.level, reading: input.reading, tooLoud: input.tooLoud }),
       50,
     );
     return () => window.clearInterval(id);

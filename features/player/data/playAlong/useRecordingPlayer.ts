@@ -8,7 +8,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getAudioContext, unlockAudio } from "@/features/player/data/audioEngine";
-import { floatToPcm } from "./cleanBassRender";
 import type { PlayAlongSettings } from "./playAlongSettings";
 import { recordingSec, type Recording } from "./recordings";
 import { takeForFile } from "./takeRecorder";
@@ -135,12 +134,12 @@ export function useRecordingPlayer(o: {
 
   function saveWav(rec: Recording) {
     const clean = cleanOn ? cleanBass.clean : null;
-    const samples = clean && rec.id === selected?.id ? floatToPcm(clean) : rec.samples;
-    const { pcm, aligned } = takeForFile({ ...rec, samples });
+    const samples = clean && rec.id === selected?.id ? clean : rec.samples;
+    const file = takeForFile({ ...rec, samples });
     const kind = samples === rec.samples ? "raw" : "clean";
     download(
-      new Blob([encodeWav(pcm, rec.sampleRate)], { type: "audio/wav" }),
-      `${fileBase(rec)} (${kind})${barsText(rec)}${aligned ? "" : " (slowed)"}.wav`,
+      new Blob([encodeWav([file.samples], rec.sampleRate)], { type: "audio/wav" }),
+      `${fileBase(rec)} (${kind})${barsText(rec)}${file.aligned ? "" : " (slowed)"}.wav`,
     );
   }
 

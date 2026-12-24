@@ -194,7 +194,7 @@ sound processing.
   "Take 4 · pass 2".
 - **Play Along's automatic takes stay hidden.** Without Record, Play Along still
   keeps its last 3 takes for the coach and the sound grades, as now. Only takes
-  made with Record show in Recordings, and keep up to 10 (about 6 MB a minute,
+  made with Record show in Recordings, and keep up to 10 (about 11.5 MB a minute since they became float,
   20 minutes in all).
 - **The raw take is never changed.** Clean bass is applied when the take is played
   or saved. Switching it off gives back exactly what was recorded.
@@ -323,7 +323,7 @@ uploaded:
   ([take-recording-plan.md](take-recording-plan.md), and
   [practice-feedback.md](practice-feedback.md) where uploading takes was skipped
   for the same reason).
-- Raw takes are about 6 MB a minute (16-bit mono at 48 kHz), and 10 per part
+- Raw takes are about 11.5 MB a minute (32-bit float mono at 48 kHz; 6 when they were 16-bit), and 10 per part
   adds up across a library. On the device, that costs nothing to store.
 - It works signed out and offline.
 

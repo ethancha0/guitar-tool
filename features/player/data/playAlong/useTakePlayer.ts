@@ -66,7 +66,7 @@ function load(ctx: AudioContext, take: Take): Loaded {
   const out = buffer.getChannelData(0);
   let peak = 0;
   for (let i = 0; i < out.length; i++) {
-    const v = take.samples[i] / 32768;
+    const v = take.samples[i];
     out[i] = v;
     if (Math.abs(v) > peak) peak = Math.abs(v);
   }

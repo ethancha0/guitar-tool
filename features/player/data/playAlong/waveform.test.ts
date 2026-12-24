@@ -3,10 +3,10 @@ import { MIN_BAR, waveformPeaks } from "./waveform";
 
 describe("waveformPeaks", () => {
   it("gives one bar per stretch, the loudest at full height", () => {
-    const s = new Int16Array(400);
-    s[50] = 8000;
-    s[150] = -16000;
-    s[250] = 4000;
+    const s = new Float32Array(400);
+    s[50] = 0.25;
+    s[150] = -0.5;
+    s[250] = 0.125;
     const bars = waveformPeaks(s, 4);
     expect(bars).toHaveLength(4);
     expect(bars[0]).toBeCloseTo(0.5, 3);
@@ -21,8 +21,8 @@ describe("waveformPeaks", () => {
   });
 
   it("draws silence and empty takes at the minimum height", () => {
-    expect(waveformPeaks(new Int16Array(100), 3)).toEqual([MIN_BAR, MIN_BAR, MIN_BAR]);
-    expect(waveformPeaks(new Int16Array(0), 2)).toEqual([MIN_BAR, MIN_BAR]);
+    expect(waveformPeaks(new Float32Array(100), 3)).toEqual([MIN_BAR, MIN_BAR, MIN_BAR]);
+    expect(waveformPeaks(new Float32Array(0), 2)).toEqual([MIN_BAR, MIN_BAR]);
   });
 
   it("copes with more bars than samples", () => {

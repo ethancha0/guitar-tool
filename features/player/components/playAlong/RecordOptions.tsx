@@ -12,7 +12,7 @@ import type { CameraState } from "@/features/player/data/playAlong/useCamera";
 import { useInputMeter, type usePlayAlong } from "@/features/player/data/playAlong/usePlayAlong";
 import { CameraSection } from "./CameraSection";
 import { HeadphonesTip } from "./HeadphonesTip";
-import { InputLevel } from "./InputLevel";
+import { InputLevel, TOO_LOUD_TEXT } from "./InputLevel";
 
 type PlayAlong = ReturnType<typeof usePlayAlong>;
 
@@ -40,7 +40,7 @@ export function RecordOptions({
 }) {
   const live = pa.inputStatus === "live";
   const failed = pa.inputStatus === "error";
-  const { level } = useInputMeter(pa.input, live);
+  const { level, tooLoud } = useInputMeter(pa.input, live);
   const ref = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -87,7 +87,7 @@ export function RecordOptions({
           {needsSetup ? "Set up" : "Change"}
         </Button>
       </div>
-      {!needsSetup && !failed && <InputLevel level={level} live={live} className="mt-2" />}
+      {!needsSetup && !failed && <InputLevel level={level} live={live} tooLoud={tooLoud} className="mt-2" />}
       {!needsSetup && <HeadphonesTip input={pa.inputName} className="mt-3" />}
 
       {!needsSetup && pa.needsTiming && (
@@ -106,6 +106,20 @@ export function RecordOptions({
         <CameraSection on={videoOn} camera={camera} onToggle={onVideo} />
       </div>
     </section>
+  );
+}
+
+/** While recording: said once it happens, since the take can't be repaired after. */
+export function TooLoudWarning({ input }: { input: PlayAlong["input"] }) {
+  const { tooLoud } = useInputMeter(input, true);
+  return (
+    <div role="alert">
+      {tooLoud && (
+        <p className="glass glass-thick mb-3 ml-auto w-fit rounded-full px-4 py-2 text-sm font-semibold text-accent">
+          {TOO_LOUD_TEXT}
+        </p>
+      )}
+    </div>
   );
 }
 

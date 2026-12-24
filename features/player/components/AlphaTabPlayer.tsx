@@ -115,7 +115,7 @@ import { PlayAlongStrip } from "./playAlong/PlayAlongStrip";
 import { TakeReview } from "./playAlong/TakeReview";
 import { RecordingsPanel } from "./playAlong/RecordingsPanel";
 import { LivePreview } from "./playAlong/CameraSection";
-import { RecordNotice, RecordOptions } from "./playAlong/RecordOptions";
+import { RecordNotice, RecordOptions, TooLoudWarning } from "./playAlong/RecordOptions";
 import { needsRecordSetup } from "@/features/player/data/playAlong/recordSetup";
 import { useCamera } from "@/features/player/data/playAlong/useCamera";
 import {
@@ -2322,6 +2322,11 @@ export function AlphaTabPlayer({
         {/* A glass capsule over the score; on a phone two rows, scrubber first,
             with the buttons under the thumb. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 px-2 md:bottom-5 md:px-5">
+          {recordArmed && !recordOptionsOpen && pa.inputStatus === "live" && (
+            <div className="mx-auto max-w-[1040px]">
+              <TooLoudWarning input={pa.input} />
+            </div>
+          )}
           {(recordOptionsOpen || recordFailed || (recordArmed && pa.unknownInput)) && (
             <div className="mx-auto mb-3 flex max-w-[1040px] justify-end">
               {recordOptionsOpen ? (

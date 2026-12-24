@@ -10,7 +10,7 @@ const rec = (number: number, more: Partial<Recording> = {}): Recording => ({
     1,
     {
       sampleRate: 100,
-      samples: new Int16Array(300),
+      samples: new Float32Array(300),
       startCtx: 10,
       endCtx: 12,
       markers: [{ ctxTime: 10.5, mediaTime: 4, rate: 0.7, running: true }],
@@ -30,7 +30,7 @@ describe("recording index", () => {
   it("describes a take without its sound", () => {
     const video = { blob: new Blob(["1234"]), mimeType: "video/mp4", startSec: 0 };
     const m = metaOf(toStored("song", 2, rec(3, { name: "Best", pinned: true, video, recordedAt: 5 }), 99));
-    expect(m).toMatchObject({ songId: "song", track: 2, number: 3, name: "Best", pinned: true, recordedAt: 5, sec: 3, rate: 0.7, video: true, bytes: 604 });
+    expect(m).toMatchObject({ songId: "song", track: 2, number: 3, name: "Best", pinned: true, recordedAt: 5, sec: 3, rate: 0.7, video: true, bytes: 1204 });
     expect(m).not.toHaveProperty("samples");
   });
 

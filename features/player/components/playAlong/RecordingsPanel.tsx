@@ -24,6 +24,7 @@ import {
   recordingSec,
   type Recording,
 } from "@/features/player/data/playAlong/recordings";
+import { isTooLoud } from "@/features/player/data/playAlong/inputLevel";
 import { waveformPeaks } from "@/features/player/data/playAlong/waveform";
 import { followTake } from "@/features/player/data/playAlong/videoExport";
 import type { RecordingVideo } from "@/features/player/data/playAlong/videoTake";
@@ -176,6 +177,7 @@ export function TakeCard({
   const { onPlay, onPause, onSeek, onListen, onSongLevel, onClean, onSave, onSaveVideo, onCancelSaveVideo } = card;
   const length = recordingSec(take);
   const bars = useMemo(() => waveformPeaks(take.samples, BARS), [take]);
+  const tooLoud = useMemo(() => isTooLoud(take.samples), [take]);
   const played = length > 0 ? positionSec / length : 0;
   const cleanDetail = !cleanOn
     ? "Off: the take exactly as recorded"
@@ -194,6 +196,12 @@ export function TakeCard({
 
       {take.video && (
         <TakeVideo video={take.video} positionSec={positionSec} playing={playing} label={recordingName(take)} />
+      )}
+
+      {tooLoud && (
+        <p className="mt-3 rounded-md bg-accent-wash px-3 py-2 text-[13px] leading-[18px] text-accent">
+          Parts of this take were too loud and may crackle. Turn the gain down on your interface for the next one.
+        </p>
       )}
 
       <div aria-hidden className="mt-3 flex h-14 items-center gap-[2px]">

@@ -29,16 +29,10 @@ export const CHAIN = {
   ] as const,
 };
 
-export function takeToFloat(take: Pick<TakeAudio, "samples">): Float32Array {
-  const out = new Float32Array(take.samples.length);
-  for (let i = 0; i < out.length; i++) out[i] = take.samples[i] / 32768;
-  return out;
-}
-
 /** The take with Clean bass on, as float samples at the take's rate. */
 export async function renderCleanBass(take: TakeAudio): Promise<Float32Array> {
   const sr = take.sampleRate;
-  const raw = takeToFloat(take);
+  const raw = take.samples;
   const gated = noiseGate(raw, sr);
   const level = playingLevelDb(gated, sr);
   if (level === null || gated.length === 0) return new Float32Array(raw.length);
@@ -75,13 +69,4 @@ export async function renderCleanBass(take: TakeAudio): Promise<Float32Array> {
   source.start();
   const rendered = (await ctx.startRendering()).getChannelData(0);
   return levelAndLimit(rendered.subarray(delay, delay + gated.length), sr);
-}
-
-/** Float samples back to 16-bit, for a WAV. */
-export function floatToPcm(x: Float32Array): Int16Array {
-  const out = new Int16Array(x.length);
-  for (let i = 0; i < x.length; i++) {
-    out[i] = Math.round(Math.max(-1, Math.min(1, x[i])) * 32767);
-  }
-  return out;
 }

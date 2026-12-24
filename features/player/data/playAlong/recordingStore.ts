@@ -8,7 +8,7 @@
  * Nothing here leaves the device.
  */
 
-import { indexPut, indexRemove } from "./recordingIndex";
+import { indexPut, indexRemove, isPlayable } from "./recordingIndex";
 import type { Recording } from "./recordings";
 
 /** One recording as saved. Its `id` is given again on loading. */
@@ -36,9 +36,19 @@ export function toStored(songId: string, track: number, rec: Recording, savedAt 
   return { key: recordingKey(songId, track, rec.number), songId, track, savedAt, take };
 }
 
-/** A saved take, with when it was made: older ones only have when they were saved. */
+/** Takes saved before 2026-12-24 are 16-bit. */
+function toFloat(samples: Float32Array | Int16Array): Float32Array {
+  return samples instanceof Int16Array ? Float32Array.from(samples, (s) => s / 32767) : samples;
+}
+
+/** A saved take as the app uses it now, whichever version saved it. */
 export function fromRow(row: StoredRecording): Omit<Recording, "id"> {
-  return { ...row.take, recordedAt: row.take.recordedAt ?? row.savedAt };
+  return {
+    ...row.take,
+    samples: toFloat(row.take.samples),
+    // Older ones only have when they were saved.
+    recordedAt: row.take.recordedAt ?? row.savedAt,
+  };
 }
 
 /**
@@ -51,7 +61,7 @@ export function fromStored(rows: readonly StoredRecording[], track: number): {
   lastNumber: number;
 } {
   const mine = rows
-    .filter((r) => r.track === track && r.take?.samples instanceof Int16Array)
+    .filter((r) => r.track === track && isPlayable(r))
     .sort((a, b) => b.take.number - a.take.number);
   return {
     recordings: mine.map((r, i) => ({ ...fromRow(r), id: -(i + 1) })),

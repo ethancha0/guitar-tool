@@ -7,7 +7,8 @@
 import { DEFAULT_TIMING_WINDOW, TIMING_WINDOWS, type TimingWindow } from "./playAlongSession";
 import { DEFAULT_STOP_MODE, STOP_MODES, type StopMode } from "./stability";
 
-export type InputChannel = "both" | "left" | "right";
+/** "auto" finds the input the bass is on; see `inputLevel.ts`. */
+export type InputChannel = "auto" | "both" | "left" | "right";
 
 export type PlayerLevel = "beginner" | "intermediate" | "advanced";
 export type PlayStyle = "fingers" | "pick" | "slap";
@@ -43,6 +44,11 @@ export interface PlayAlongSettings {
   /** `MediaDeviceInfo.deviceId`, or "" for the browser default. */
   deviceId: string;
   channel: InputChannel;
+  /**
+   * Settings from before "auto" have none. Their "both" was only the old default,
+   * so it becomes "auto", once.
+   */
+  channelVersion: number;
   stopMode: StopMode;
   /**
    * Also require the right note. Off = any pluck on time is a hit, which is
@@ -77,10 +83,12 @@ export interface PlayAlongSettings {
 }
 
 const LATENCY_CLOCK = 2;
+const CHANNEL_VERSION = 2;
 
 export const DEFAULT_PLAY_ALONG_SETTINGS: PlayAlongSettings = {
   deviceId: "",
-  channel: "both",
+  channel: "auto",
+  channelVersion: CHANNEL_VERSION,
   stopMode: DEFAULT_STOP_MODE,
   checkNotes: false,
   timingWindow: DEFAULT_TIMING_WINDOW,
@@ -95,7 +103,7 @@ export const DEFAULT_PLAY_ALONG_SETTINGS: PlayAlongSettings = {
 };
 
 const KEY = "learn-bass.play-along";
-const CHANNELS: readonly InputChannel[] = ["both", "left", "right"];
+const CHANNELS: readonly InputChannel[] = ["auto", "both", "left", "right"];
 
 export function sanitizePlayAlongSettings(
   value: Partial<PlayAlongSettings> | null | undefined,
@@ -114,9 +122,12 @@ export function sanitizePlayAlongSettings(
   }
   return {
     deviceId: typeof value?.deviceId === "string" ? value.deviceId : "",
-    channel: CHANNELS.includes(value?.channel as InputChannel)
-      ? (value!.channel as InputChannel)
-      : DEFAULT_PLAY_ALONG_SETTINGS.channel,
+    channel:
+      CHANNELS.includes(value?.channel as InputChannel) &&
+      !(value!.channel === "both" && value!.channelVersion !== CHANNEL_VERSION)
+        ? (value!.channel as InputChannel)
+        : DEFAULT_PLAY_ALONG_SETTINGS.channel,
+    channelVersion: CHANNEL_VERSION,
     stopMode: STOP_MODES.includes(value?.stopMode as StopMode)
       ? (value!.stopMode as StopMode)
       : DEFAULT_PLAY_ALONG_SETTINGS.stopMode,

@@ -41,7 +41,7 @@ function getWorker(): Worker | null {
 }
 
 export function analyzeTakeAsync(input: {
-  samples: Int16Array;
+  samples: Float32Array;
   sampleRate: number;
   notes: readonly AnalysisNote[];
 }): Promise<TakeAnalysis> {
