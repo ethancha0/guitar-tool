@@ -123,6 +123,11 @@ const SPOT_AGAIN: Partial<Record<FixKind, string[]>> = {
 const NOTE_AGAIN = ["Same note again. Let's loop just that spot, slower.", "That's the one that keeps going wrong. Just those notes now, slower."];
 const BACK = ["That's it. Now the whole thing.", "Got it. Back to the whole line."];
 
+/** The measurement leaves nothing to weigh up. The rest (sound, hands, notes nobody could name) is worth Claude's look. */
+const OBVIOUS: ReadonlySet<FixKind> = new Set(["clean", "wrong_notes", "missed", "stopped", "rhythm", "rushing", "dragging", "uneven_timing"]);
+/** Can the browser answer this take itself, at once, in quiet mode too? */
+export const isObvious = (s: Step): boolean => !s.stuck && OBVIOUS.has(s.verdict.fix);
+
 export interface Step {
   verdict: LocalVerdict;
   say: string;

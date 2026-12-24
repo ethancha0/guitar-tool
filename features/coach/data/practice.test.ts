@@ -3,7 +3,7 @@ import { analyzeTake } from "./analyzeTake";
 import { exerciseKey } from "./demo";
 import { expandExercise, type Exercise } from "./exercise";
 import { labTake, TUNES, type LabNote } from "./labStudents";
-import { hardNotes, Practice, troubleSpots, type Step } from "./practice";
+import { hardNotes, isObvious, Practice, troubleSpots, type Step } from "./practice";
 import { localVerdict } from "./takeSummary";
 
 const walk: Exercise = { ...TUNES[0], bpm: 80 };
@@ -101,6 +101,14 @@ describe("the same mistake again", () => {
     }
     expect(steps.map((s) => s.change)).toEqual([null, "drill", "whole", null, "drill", "whole", null, null]);
     expect(steps.at(-1)!.stuck).toEqual({ takes: 6, looped: true });
+  });
+  it("is the browser's to answer until it's stuck, and what needs a judgement never is", () => {
+    const p = new Practice();
+    const first = p.after(take(walk, wrongAt(4)), null);
+    expect(isObvious(first)).toBe(true);
+    expect(isObvious(p.after(take(walk, wrongAt(4)), null))).toBe(true);
+    expect(isObvious({ ...first, stuck: { takes: 5, looped: true } })).toBe(false);
+    expect(isObvious(new Practice().after(take(walk, (n) => ({ ...n, midi: null })), null))).toBe(false);
   });
   it("forgets the loop when something else is set", () => {
     const p = new Practice();

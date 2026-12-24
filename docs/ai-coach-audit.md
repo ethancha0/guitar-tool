@@ -59,9 +59,9 @@ Known waits, from the code. The waits on Claude, OpenAI and speech recognition a
 | 7 | Nothing records how long a turn takes. | Read | Log per turn: end of speech, first text, first sound, count-in. Show it in the Measurements panel. | **Done 22 Dec.** `TurnTimer`, shown under Measurements |
 | 8 | **Prompt caching never hits.** The marker is on the last message, which holds this turn's JSON and is replaced by a short line in the next request. Eight follow-up requests in a row, eight misses, and each pays the higher write price. | Ran + Docs | Put `cache_control` on the system block and on the last history message. Trim history in chunks, not one turn at a time. | **Done 22 Dec.** Checked by a test on the request text, not by a real call |
 | 9 | A take always waits for the click track to end. | Read | End it about 0.3 s after the last expected note is matched. | **Done 22 Dec.** Ends 0.35 s after the last note's length |
-| 10 | In quiet mode even obvious verdicts wait for Claude. Live mode already says the local one at once. | Read | Say the local verdict at once in both, and let Claude work on what's next meanwhile. | Open |
+| 10 | In quiet mode even obvious verdicts wait for Claude. Live mode already says the local one at once. | Read | Say the local verdict at once in both, and let Claude work on what's next meanwhile. | **Done 24 Dec** for plain verdicts (`isObvious`). Claude is still waited for after three clean takes |
 | 11 | "That's it for today" waits in silence for Opus, up to 45 s. | Read | Say a local goodbye now, show the recap when it arrives. | **Done 22 Dec.** Says "Good work today." at once |
-| 12 | Two bars of count-in every time. | Read | Two for a new exercise, one for a repeat. | Open |
+| 12 | Two bars of count-in every time. | Read | Two for a new exercise, one for a repeat. | **Done 24 Dec** (`countInBars`) |
 | 13 | The sound analysis and hand tracking share the main thread with the screen. | Read | Move `analyzeTake` and MediaPipe to a worker. | Open |
 
 ## Voice and conversation

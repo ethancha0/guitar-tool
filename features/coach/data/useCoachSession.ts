@@ -37,7 +37,7 @@ import { heldSounds, LEVEL_AFTER_SEC, LEVEL_BEFORE_SEC, noteLevel, withoutHeld, 
 import { isUnnamed, matchTake, MATCH_WINDOW_MS, tooManyUnnamed, type NoteMatch } from "./match";
 import { loadNoteModel, type NoteModel } from "./noteModel";
 import { HAND_CHECKS, neckFrame, pickFrettingHand, readHand, type Hand, type HandReading } from "./posture";
-import { CLICK_TAIL_SEC, COUNT_IN_BARS, READY_PAUSE_MS } from "./pacing";
+import { CLICK_TAIL_SEC, countInBars, READY_PAUSE_MS } from "./pacing";
 import type { LastLesson, LiveEvent, LiveRequest, Turn, WeakSpot } from "./protocol";
 import {
   barResults, barStatus, cleanInRow, CLEAN_RUN, focusLine, lessonResult, openingLine, partAsked, partsNamed, planContext, rangeName, recordTake, setGoal, setNote, todays,
@@ -45,7 +45,7 @@ import {
 } from "./songPlan";
 import { todayHere, useSongPlan } from "./songPlanStore";
 import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
-import { Practice, type Step } from "./practice";
+import { isObvious, Practice, type Step } from "./practice";
 import { deadNotes, lessonSoFar, localVerdict, nextGo, nothingHeard, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
@@ -234,6 +234,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
   const [showing, setShowing] = useState<Showing | null>(null);
   /** Exercises already played for them this session (`exerciseKey`). */
   const shownRef = useRef(new Set<string>());
+  /** Exercises they've been counted into and started: the next count-in is shorter. */
+  const startedRef = useRef(new Set<string>());
   /** The last take's sound, in memory only, so it can be played back. */
   const takeAudioRef = useRef<{ audio: TakeAudio; result: TakeResult } | null>(null);
   const stillsRef = useRef<Still[]>([]);
@@ -478,7 +480,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     talkedInCountInRef.current = false;
     gateRef.current.reset();
     liveRef.current?.hold(true);
-    const sound = makeClickTrack({ bpm: ex.bpm, beatsPerBar: ex.beatsPerBar, bars: totalBars(ex) }, { countInBars: COUNT_IN_BARS });
+    const sound = makeClickTrack({ bpm: ex.bpm, beatsPerBar: ex.beatsPerBar, bars: totalBars(ex) }, { countInBars: countInBars(ex.beatsPerBar, startedRef.current.has(exerciseKey(ex))) });
     const url = URL.createObjectURL(new Blob([sound.bytes as BlobPart], { type: "audio/wav" }));
     const audio = new Audio(url);
     audio.preload = "auto";
@@ -509,7 +511,10 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (phaseRef.current === "countin" && Math.abs(clock.now() - audio.currentTime) > CLOCK_DRIFT_SEC) clock.remeasure();
       const nowMs = (clock.now() - c.firstBeatSec) * 1000;
       setBeat(nowMs / beatMsLen);
-      if (nowMs >= 0 && phaseRef.current === "countin") setPhase("playing");
+      if (nowMs >= 0 && phaseRef.current === "countin") {
+        setPhase("playing");
+        startedRef.current.add(exerciseKey(ex));
+      }
       const played = notesRef.current.filter((n) => n.timeMs !== null).map((n) => ({ id: n.id, timeMs: n.timeMs!, midi: n.midi, kind: n.kind }));
       for (const n of notesRef.current) {
         if (levels.has(n.id) || !ringRef.current) continue;
@@ -963,9 +968,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const learnedNow = track(result);
     const looping = practiceRef.current.drilling(m.exercise);
     cleanRunRef.current = attempt && !looping && localVerdict(m).fix === "clean" ? cleanRunRef.current + 1 : 0;
-    // Said by the browser itself. Without the click there is no next take to change.
-    const local = verdictOnlyRef.current || liveRef.current !== null;
-    const step = attempt && !words && exerciseMode && local ? practiceRef.current.after(m, ceiling()) : null;
+    // Without the click there is no next take to change.
+    const step = attempt && !words && exerciseMode ? practiceRef.current.after(m, ceiling()) : null;
     if (step?.stuck) bundle.stuck = step.stuck;
 
     if (verdictOnlyRef.current && !words) {
@@ -981,24 +985,30 @@ export function useCoachSession(deps: CoachSessionDeps) {
       else sayLocal(line, { countIn: exerciseMode && go !== null && go.bpm !== null, next: go ? setUp(go) : undefined });
       return;
     }
-    // Live: the verdict is already known here, so it's said at once instead of
-    // waiting for Claude. Claude picks what comes after a run of clean takes.
-    if (liveRef.current && !words && !learnedNow && cleanRunRef.current < CLEAN_RUN && !step?.stuck) {
+    // The verdict is already known here, so it's said at once instead of waiting for Claude:
+    // always in live mode, and in quiet mode when it's plain. Claude picks what comes after a run
+    // of clean takes, learned bars or a mistake that won't go away.
+    const forClaude = !!words || learnedNow || cleanRunRef.current >= CLEAN_RUN || step?.stuck != null;
+    const live = liveRef.current !== null;
+    // A glance at their hands now and then, the way a teacher looks up from the sound.
+    const stills = takeStillsRef.current.stills;
+    const habits = m.posture.habits.length > 0;
+    const glance = (forClaude || !live) && !habits && stills.length > 0 && cameraTakesRef.current++ % GLANCE_EVERY === 0;
+    if (!forClaude && (live || (step && isObvious(step) && !habits && !glance))) {
       // The sentence names the tempo the click will play, which a song's goal speed can hold back.
       const go = step ?? nextGo(localVerdict(m), exerciseRef.current?.bpm ?? null, ceiling());
       say("app", line);
-      liveRef.current.note(`Measured, the last take: ${line}`);
+      liveRef.current?.note(`Measured, the last take: ${line}`);
+      say("coach", go.say);
       historyRef.current = addTurns(historyRef.current, { role: "user", text: `Take: ${line}` }, { role: "assistant", text: go.say + (step?.exercise ? ` [set: ${step.exercise.label} @ ${step.exercise.bpm} bpm]` : "") });
       storedTakesRef.current[storedTakesRef.current.length - 1].feedbackText = go.say;
       sayLocal(go.say, { countIn: exerciseMode && exerciseRef.current !== null && go.bpm !== null, next: setUp(go) });
       return;
     }
     if (cleanRunRef.current >= CLEAN_RUN) cleanRunRef.current = 0;
-    let frames = m.posture.habits.length ? result.keyframes.slice(0, MAX_KEYFRAMES).map((k) => k.dataUrl) : [];
+    let frames = habits ? result.keyframes.slice(0, MAX_KEYFRAMES).map((k) => k.dataUrl) : [];
     let labels = frames.map((_, i) => `during the take: ${result.keyframes[i].reason}`);
-    // No measured habit: a glance now and then, the way a teacher looks up from the sound.
-    const stills = takeStillsRef.current.stills;
-    if (!frames.length && stills.length && cameraTakesRef.current++ % GLANCE_EVERY === 0) {
+    if (glance) {
       frames = spreadStills(stills, 2).map((s) => s.dataUrl);
       labels = frames.map(() => "a glance during the take");
     }
@@ -1445,6 +1455,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     cleanRunRef.current = 0;
     practiceRef.current = new Practice();
     shownRef.current = new Set();
+    startedRef.current = new Set();
     takeAudioRef.current = null;
     takeStillsRef.current = { at: 0, stills: [] };
     cameraTakesRef.current = 0;

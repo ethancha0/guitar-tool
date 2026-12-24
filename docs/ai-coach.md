@@ -22,7 +22,8 @@ the speech recognition, and Chrome sends that microphone to its own speech servi
 | Start | always on | say "go live" or press the button; never by itself |
 | Hears you | browser speech recognition | GPT-Live over WebRTC, its own mic |
 | Speaks | natural OpenAI voice, else the browser's | GPT-Live |
-| Judges a take | Claude, after you pause | the local verdict, at once; Claude after 3 clean takes in a row |
+| Judges a take | the local verdict, at once, when it's plain (`isObvious`); else Claude | the local verdict, at once |
+| Asks Claude about a take | sound, hands, unclear notes, a glance every 4th take with the camera on, and → | 3 clean in a row, bars learned, or a mistake that won't go away |
 | Answers questions | Claude | small talk by itself; the rest is handed to Claude |
 | Costs | cents a session | $0.05 a minute more |
 
@@ -43,7 +44,8 @@ take, then the next tempo. It used to be called quiet mode.
    (`spokenIn` reads it as soon as that string is complete, then sends `text_end`).
    Don't wait for `done` to speak.
 3. A replay comes first, if there is one, then an exercise they haven't met yet is
-   played for them ("Listen first"). Then 1.5 s, two bars of count-in
+   played for them ("Listen first"). Then 1.5 s, two bars of count-in, or one
+   for notes they've already been counted into (`countInBars`)
    (`makeClickTrack` from drills), and the take starts. All in `armAfterSpeech`.
 4. Plucks come from the existing `BassInput` / `PluckDetector`, minus the
    saved latency. `match.ts` colours notes live.
