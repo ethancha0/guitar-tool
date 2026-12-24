@@ -406,10 +406,12 @@ export function usePlayAlong(a: Args) {
       const number = recordingCountRef.current;
       const notesNow = notesRef.current;
       const part = partRef.current;
+      const recordedAt = Date.now();
       const clip = video ? await video : null;
       // The song or part changed while the camera was stopping.
       if (partRef.current.songId !== part.songId || partRef.current.track !== part.track) return;
       const rec = makeRecording(id, number, pass, sound, notesNow, scored);
+      rec.recordedAt = recordedAt;
       if (clip) {
         rec.video = { blob: clip.blob, mimeType: clip.mimeType, startSec: videoStartSec(clip, sound) };
       }

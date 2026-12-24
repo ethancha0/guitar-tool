@@ -13,6 +13,7 @@ import { SPEED_UP_GREEN_PCT } from "@/features/player/data/playAlong/soundTip";
 import type { NoteSound } from "@/features/player/data/playAlong/takeAnalysis";
 import { usePlayhead } from "@/features/player/data/playAlong/usePlayhead";
 import { useTakePlayer } from "@/features/player/data/playAlong/useTakePlayer";
+import { usePracticeTime } from "@/features/progress/data/practiceLog";
 import { ProgressChart } from "@/features/progress/components/ProgressChart";
 import {
   savePracticeSession,
@@ -60,6 +61,7 @@ export function DrillStage({ id }: { id: DrillId }) {
   const info = DRILLS[id];
   const d = useDrillInput();
   const run = useDrillRun(d.input, d.latencySec);
+  usePracticeTime({ key: `drill:${id}`, input: d.input, inputLive: d.status === "live" });
   const [bpm, setBpmState] = useState(info.defaultBpm);
   const [eighths, setEighths] = useState(false);
   useEffect(() => {

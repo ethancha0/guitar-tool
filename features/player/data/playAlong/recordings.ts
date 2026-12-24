@@ -28,6 +28,8 @@ export interface Recording extends Take {
   name?: string;
   /** Pinned takes are never dropped to make room, and don't count toward the limits. */
   pinned?: boolean;
+  /** Epoch ms when it was made. Missing on a take not loaded or saved yet. */
+  recordedAt?: number;
 }
 
 /** Longest name a take can be given. */

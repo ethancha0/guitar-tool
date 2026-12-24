@@ -24,7 +24,9 @@ Record opens setup and the menu beside it.
 | `cleanBass.ts` | Noise gate, playing level, level and limit (pure, tested) |
 | `cleanBassRender.ts`, `useCleanBass.ts` | Runs the whole chain once per recording and caches it |
 | `components/playAlong/RecordingsPanel.tsx` | The panel, built on `Panel` like the Mixer |
-| `AlphaTabPlayer.tsx` | Record and Recordings buttons, starting and stopping, Save WAV |
+| `AlphaTabPlayer.tsx` | Record and Recordings buttons, starting and stopping |
+| `useRecordingPlayer.ts` | Playing a take, Clean bass, Save WAV and Save video, shared with the Recordings page ([practice-history.md](practice-history.md)) |
+| `recordingIndex.ts` | A short description of every take, so that page needn't load them. `recordingStore.ts` keeps it in step |
 | `PlayAlongSetupDialog.tsx` | `purpose="record"`: only input, tuning and timing, and "Start recording" |
 | `Mixer.tsx` | A Recordings row, phone only |
 | `recordingStore.ts` | Keeps recordings on this device (IndexedDB), per song and part |
@@ -121,7 +123,7 @@ off by default; in the menu beside Record since 2026-12-23) films the player wit
 | `useTakePlayer.ts` | `tap`: everything a playback sounds also goes to a node, for Save video |
 | `CameraSection.tsx` | The switch with a live preview |
 | `RecordingsPanel.tsx` | The take's video, Save video with progress and Cancel |
-| `AlphaTabPlayer.tsx` | When the camera is open, the floating preview while recording, `saveVideo` |
+| `AlphaTabPlayer.tsx` | When the camera is open, the floating preview while recording. `saveVideo` is in `useRecordingPlayer.ts` |
 
 Rules the code depends on:
 

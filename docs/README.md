@@ -11,6 +11,7 @@ alone does not show.
 | Record button, Recordings panel, Clean bass, Record video | [recorder-plan.md](recorder-plan.md) | `recordings.ts`, `recordingStore.ts`, `RecordingsPanel.tsx`, `cleanBass.ts`, `cleanBassRender.ts`, `videoTake.ts`, `videoExport.ts`, `useCamera.ts`, the recording parts of `usePlayAlong.ts` and `useTakePlayer.ts` |
 | Recording studio: one-press Record (built), then sound quality, editor, 1080p, clips | [recording-studio-plan.md](recording-studio-plan.md) | `recordSetup.ts`, `RecordOptions.tsx`, `CameraSection.tsx`, and any new recording work |
 | Metronome, rhythm under the tab and the counting line, drills, sound grades (timing, volume, length), saved sessions and progress | [practice-feedback.md](practice-feedback.md) | `metronome.ts`, `counting.ts`, `CountingOverlay.tsx`, `features/drills/`, `takeAnalysis.ts`, `TargetBoxes.tsx`, `practiceSessions.ts`, `supabase/schema.sql` |
+| Practice time and its heatmap, the Recordings page by song | [practice-history.md](practice-history.md) | `practiceTime.ts`, `practiceLog.ts`, `PracticeHeatmap.tsx`, `RecordingsBrowser.tsx`, `recordingIndex.ts`, `useRecordingPlayer.ts`, the `practice_days` table |
 | The coach | [coach.md](coach.md) | Tips, chat, prompts, what is sent to Claude |
 | The voice coach at `/coach` (Coach and Tab mode, live mode, sound and hand checks, note detector accuracy, music under a take, starting on cue, what passing takes) | [ai-coach.md](ai-coach.md) | `features/coach/`, `lib/coach/live*.ts`, `openaiVoice.ts`, `access.ts`, `app/api/coach/live`, `review`, `voice`, `usage`, `pluckDetector.ts`, `scripts/bass-bench/`, `scripts/bass-clips/`, `scripts/bass-model/`, `scripts/coach-replies/`, `scripts/coach-lab/`, the `coach_*` tables |
 | The trained note model: what it learned from, how it was scored, weak spots, **what to record next** | [note-model.md](note-model.md) | `noteModel.ts`, `scripts/bass-model/`, anything that asks the model about a new kind of note |
@@ -19,7 +20,7 @@ alone does not show.
 | Voice coach ideas: five worked out, fifteen set aside, with sources | [coach-ideas.md](coach-ideas.md) | Any new coach feature: check it isn't already weighed here |
 | Voice coach plan: what "best" means, what to build, research | [ai-coach-plan.md](ai-coach-plan.md) | Any new coach feature, voice, model or camera work |
 | Score-to-recording sync | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md) | `SyncMap`, anchors, alphaTab sync points |
-| UX refresh (not built): prompts for profile and practice history, home, player, logo | [ux-refresh-prompts.md](ux-refresh-prompts.md) | Redesigning the navigation, library, progress page, playback bar or logo |
+| UX refresh (only practice time and its heatmap are built): prompts for profile and practice history, home, player, logo | [ux-refresh-prompts.md](ux-refresh-prompts.md) | Redesigning the navigation, library, progress page, playback bar or logo |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
 
 ## Keeping them useful

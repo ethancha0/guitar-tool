@@ -38,6 +38,13 @@
   --mark-yellow: 138 97 0;
   --mark-pink: 168 28 120;
 
+  /* Practice heatmap: one hue, more ink for longer. Checked as an ordered ramp
+     against --paper in both themes; see docs/practice-history.md. */
+  --heat-1: 132 185 243;
+  --heat-2: 51 140 237;
+  --heat-3: 27 100 190;
+  --heat-4: 14 61 126;
+
   --shadow-float: 0 12px 40px rgb(0 0 0 / 0.12), 0 1px 3px rgb(0 0 0 / 0.08);
 
   /* Glass: the material of anything that floats over content. */
@@ -89,6 +96,11 @@
   --mark-mint: 111 224 184;
   --mark-yellow: 255 212 94;
   --mark-pink: 255 134 203;
+
+  --heat-1: 23 87 172;
+  --heat-2: 51 140 237;
+  --heat-3: 132 185 243;
+  --heat-4: 204 227 253;
 
   --shadow-float: 0 16px 48px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.07);
 

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useAllSongs } from "@/features/library/data/songStore";
 import { DRILLS } from "@/features/drills/data/drills";
 import { usePracticeSessions, type PracticeSession } from "../data/practiceSessions";
+import { useRecordingList } from "../data/useRecordingList";
+import { PracticeHeatmap } from "./PracticeHeatmap";
 import { ProgressChart, sessionDate } from "./ProgressChart";
 
 interface Group {
@@ -13,9 +15,25 @@ interface Group {
   sessions: PracticeSession[];
 }
 
-/** Every song and drill practised, newest first, each with its own charts. */
+/** The practice heatmap, then every song and drill with its own charts. */
 export function ProgressOverview() {
   const { sessions, loading } = usePracticeSessions({});
+  const { recordings } = useRecordingList();
+  return (
+    <div className="flex flex-col gap-8">
+      <PracticeHeatmap sessions={sessions} recordings={recordings} />
+      <section aria-labelledby="graded-takes" className="flex flex-col gap-3">
+        <h2 id="graded-takes" className="text-xl font-bold tracking-[-0.02em]">
+          Graded takes
+        </h2>
+        <GradedTakes sessions={sessions} loading={loading} />
+      </section>
+    </div>
+  );
+}
+
+/** Every song and drill graded, newest first, each with its own charts. */
+function GradedTakes({ sessions, loading }: { sessions: PracticeSession[]; loading: boolean }) {
   const songs = useAllSongs();
   const titles = new Map(songs.map((s) => [s.id, s.title]));
 

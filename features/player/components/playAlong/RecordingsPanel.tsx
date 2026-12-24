@@ -27,11 +27,10 @@ import {
 import { waveformPeaks } from "@/features/player/data/playAlong/waveform";
 import { followTake } from "@/features/player/data/playAlong/videoExport";
 import type { RecordingVideo } from "@/features/player/data/playAlong/videoTake";
+import type { RecordingListen, useRecordingPlayer } from "@/features/player/data/playAlong/useRecordingPlayer";
 
-export type RecordingListen = "bass" | "song";
-
-/** Save video in progress: how far, 0 to 1. */
-export type VideoSaving = { progress: number } | null;
+/** What the take's card shows and does; see `useRecordingPlayer`. */
+export type RecordingCard = ReturnType<typeof useRecordingPlayer>["card"];
 
 const BARS = 72;
 const LISTEN: Array<{ value: RecordingListen; label: string }> = [
@@ -42,27 +41,12 @@ const LISTEN: Array<{ value: RecordingListen; label: string }> = [
 export function RecordingsPanel({
   recordings,
   selected,
-  playing,
-  positionSec,
-  listen,
-  songLevel,
-  cleanOn,
-  clean,
+  card,
   recordingNow,
   dropped,
   saveFailed,
-  videoSaving,
   videoSaveError,
-  onSaveVideo,
-  onCancelSaveVideo,
   onSelect,
-  onPlay,
-  onPause,
-  onSeek,
-  onListen,
-  onSongLevel,
-  onClean,
-  onSave,
   onDelete,
   onRename,
   onPin,
@@ -71,29 +55,13 @@ export function RecordingsPanel({
 }: {
   recordings: readonly Recording[];
   selected: Recording | null;
-  playing: boolean;
-  /** Where the selected take is, playing or not. */
-  positionSec: number;
-  listen: RecordingListen;
-  songLevel: number;
-  cleanOn: boolean;
-  clean: { ready: boolean; failed: boolean };
+  card: RecordingCard;
   recordingNow: boolean;
   dropped: number;
   /** A take couldn't be kept on this device, so it goes on reload. */
   saveFailed: boolean;
-  videoSaving: VideoSaving;
   videoSaveError: string | null;
-  onSaveVideo: (r: Recording) => void;
-  onCancelSaveVideo: () => void;
   onSelect: (id: number) => void;
-  onPlay: () => void;
-  onPause: () => void;
-  onSeek: (sec: number) => void;
-  onListen: (m: RecordingListen) => void;
-  onSongLevel: (level: number) => void;
-  onClean: () => void;
-  onSave: (r: Recording) => void;
   onDelete: (r: Recording) => void;
   /** An empty name gives back "Take 4". */
   onRename: (r: Recording, name: string | undefined) => void;
@@ -136,28 +104,7 @@ export function RecordingsPanel({
         )}
 
         {selected ? (
-          <TakeCard
-            take={selected}
-            playing={playing}
-            positionSec={positionSec}
-            listen={listen}
-            songLevel={songLevel}
-            cleanOn={cleanOn}
-            clean={clean}
-            onPlay={onPlay}
-            onPause={onPause}
-            onSeek={onSeek}
-            onListen={onListen}
-            onSongLevel={onSongLevel}
-            onClean={onClean}
-            onSave={onSave}
-            onDelete={onDelete}
-            onRename={onRename}
-            onPin={onPin}
-            videoSaving={videoSaving}
-            onSaveVideo={onSaveVideo}
-            onCancelSaveVideo={onCancelSaveVideo}
-          />
+          <TakeCard take={selected} card={card} onDelete={onDelete} onRename={onRename} onPin={onPin} />
         ) : (
           !recordingNow && (
             <div className="rounded-lg bg-ink/[0.045] px-4 py-5 text-[15px] leading-[22px] dark:bg-ink/[0.07]">
@@ -211,49 +158,22 @@ export function RecordingsPanel({
   );
 }
 
-function TakeCard({
+/** One take with its video, wave and controls. Also used by the Recordings page. */
+export function TakeCard({
   take,
-  playing,
-  positionSec,
-  listen,
-  songLevel,
-  cleanOn,
-  clean,
-  onPlay,
-  onPause,
-  onSeek,
-  onListen,
-  onSongLevel,
-  onClean,
-  onSave,
+  card,
   onDelete,
   onRename,
   onPin,
-  videoSaving,
-  onSaveVideo,
-  onCancelSaveVideo,
 }: {
   take: Recording;
-  playing: boolean;
-  positionSec: number;
-  listen: RecordingListen;
-  songLevel: number;
-  cleanOn: boolean;
-  clean: { ready: boolean; failed: boolean };
-  onPlay: () => void;
-  onPause: () => void;
-  onSeek: (sec: number) => void;
-  onListen: (m: RecordingListen) => void;
-  onSongLevel: (level: number) => void;
-  onClean: () => void;
-  onSave: (r: Recording) => void;
+  card: RecordingCard;
   onDelete: (r: Recording) => void;
   onRename: (r: Recording, name: string | undefined) => void;
   onPin: (r: Recording) => void;
-  videoSaving: VideoSaving;
-  onSaveVideo: (r: Recording) => void;
-  onCancelSaveVideo: () => void;
 }) {
+  const { playing, positionSec, listen, hasSong, songLevel, cleanOn, clean, videoSaving } = card;
+  const { onPlay, onPause, onSeek, onListen, onSongLevel, onClean, onSave, onSaveVideo, onCancelSaveVideo } = card;
   const length = recordingSec(take);
   const bars = useMemo(() => waveformPeaks(take.samples, BARS), [take]);
   const played = length > 0 ? positionSec / length : 0;
@@ -310,22 +230,28 @@ function TakeCard({
         >
           <PlayPauseSymbol playing={playing} />
         </Button>
-        <div role="group" aria-label="What to hear" className="flex min-w-0 flex-1 rounded-full bg-ink/[0.07] p-0.5">
-          {LISTEN.map((m) => (
-            <button
-              key={m.value}
-              type="button"
-              aria-pressed={listen === m.value}
-              onClick={() => onListen(m.value)}
-              className={cn(
-                "press h-10 min-w-0 flex-1 truncate rounded-full px-2 text-[13px] font-semibold text-ink-muted",
-                listen === m.value && "bg-paper text-ink shadow-sm",
-              )}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
+        {hasSong ? (
+          <div role="group" aria-label="What to hear" className="flex min-w-0 flex-1 rounded-full bg-ink/[0.07] p-0.5">
+            {LISTEN.map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                aria-pressed={listen === m.value}
+                onClick={() => onListen(m.value)}
+                className={cn(
+                  "press h-10 min-w-0 flex-1 truncate rounded-full px-2 text-[13px] font-semibold text-ink-muted",
+                  listen === m.value && "bg-paper text-ink shadow-sm",
+                )}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="text-[13px] leading-[18px] text-ink-muted">
+            Your bass only. Open the song in the player once to hear it here too.
+          </p>
+        )}
       </div>
 
       {listen === "song" && (
