@@ -16,6 +16,7 @@ alone does not show.
 | Voice coach audit: known holes, evidence, order of work | [ai-coach-audit.md](ai-coach-audit.md) | Improving or auditing `/coach`; update an item's Status when you fix it |
 | Voice coach plan: what "best" means, what to build, research | [ai-coach-plan.md](ai-coach-plan.md) | Any new coach feature, voice, model or camera work |
 | Score-to-recording sync | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md) | `SyncMap`, anchors, alphaTab sync points |
+| UX refresh (not built): prompts for profile and practice history, home, player, logo | [ux-refresh-prompts.md](ux-refresh-prompts.md) | Redesigning the navigation, library, progress page, playback bar or logo |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
 
 ## Keeping them useful
