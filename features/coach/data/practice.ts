@@ -116,11 +116,12 @@ function waysToSay(v: LocalVerdict, m: TakeMeasurements): string[] {
 /** Their other wording says "still" or "again", so it's only true from the second time. */
 const SECOND_TIME: ReadonlySet<FixKind> = new Set(["buzz", "dead", "weak", "ringing", "short", "clank", "technique", "posture", "unclear"]);
 
+/** Never "spot": from the speakers the mic hears "stop", which stops the lesson. */
 const SPOT_AGAIN: Partial<Record<FixKind, string[]>> = {
-  rhythm: ["Same wait again. Let's loop just that spot, slower.", "It slips at the same place. Just those notes now, slower."],
-  stopped: ["Same place again. Let's loop just that spot, slower.", "That's where it stops. Just those notes now, slower."],
+  rhythm: ["Same wait again. Let's loop just those notes, slower.", "It slips at the same place. Only that bit now, slower."],
+  stopped: ["Same place again. Let's loop just those notes, slower.", "That's where it goes wrong. Only that bit now, slower."],
 };
-const NOTE_AGAIN = ["Same note again. Let's loop just that spot, slower.", "That's the one that keeps going wrong. Just those notes now, slower."];
+const NOTE_AGAIN = ["Same note again. Let's loop just those notes, slower.", "That one keeps going wrong. Only that bit now, slower."];
 const BACK = ["That's it. Now the whole thing.", "Got it. Back to the whole line."];
 
 /** The measurement leaves nothing to weigh up. The rest (sound, hands, notes nobody could name) is worth Claude's look. */
@@ -245,7 +246,7 @@ export class Practice {
       this.drillKey = exerciseKey(loop);
       this.missedLoops = 0;
       this.drills = { of: key, count: brokenUp + 1 };
-      return { ...step, say: this.pick("drill", (SPOT_AGAIN[v.fix] ?? NOTE_AGAIN).map((w) => (loop.bpm < ex.bpm ? w : w.replace(", slower", "")))), word: "Just this spot.", bpm: loop.bpm, exercise: loop, change: "drill" };
+      return { ...step, say: this.pick("drill", (SPOT_AGAIN[v.fix] ?? NOTE_AGAIN).map((w) => (loop.bpm < ex.bpm ? w : w.replace(", slower", "")))), word: "Just these notes.", bpm: loop.bpm, exercise: loop, change: "drill" };
     }
     if (go.bpm === null || go.bpm < ex.bpm || slower >= ex.bpm) return step;
     return { ...step, say: slowed(line), bpm: slower, change: "slower" };

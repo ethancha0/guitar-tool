@@ -510,7 +510,7 @@ export function CoachStage() {
           </div>
           <SwitchRow
             label="I'm on headphones"
-            detail="Two words over the coach are enough to stop it. On speakers it takes “stop”, “wait” or a few words more, so it doesn't mistake its own voice for yours."
+            detail="Anything you say over the coach counts. Without this, short requests like “slower” or “which fret” still do, but it's careful not to mistake its own voice for yours."
             checked={setup.headphones}
             onChange={() => setSetup({ headphones: !setup.headphones })}
           />

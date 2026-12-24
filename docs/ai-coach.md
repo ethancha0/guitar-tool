@@ -100,6 +100,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `heldSound.ts` | One long sound (a growl, a buzz) heard as many plucks: those have no note |
 | `fretBuzz.ts` | Buzz from the pitch: a note that starts a fret high, then settles |
 | `noteModel.ts` | Trained model: was that note slapped, popped, muted...? Asked only for slap and pop notes. Needs the git-ignored `public/local-models/bass-technique.json`; without it, a weak brightness rule. Training: `scripts/bass-model/` |
+| `ears.ts` | Whose words were those: the player over the coach, or the coach coming back through the mic |
 | `useVoice.ts` | Quiet mode: speech recognition, spoken replies, barge-in, chime, wrong-note thud |
 | `neuralVoice.ts` | Quiet mode's natural voice: fetches and plays sentences in order |
 | `liveVoice.ts` | Live mode: the browser's end of a GPT-Live session |
@@ -299,18 +300,27 @@ five tables at the end of `supabase/schema.sql`.
   gets stills and may mention only what is plain to see. When on, they need calibration: tap the nut, then the 12th fret, on the
   mirrored preview. Fret n is at L(1−2^(−n/12)) with L = 2 × nut-to-12th.
   Finger-on-fret says "unknown" unless confident. A habit needs 3+ notes.
-- **Half duplex voice** (`useVoice.ts`), unless "I'm on headphones" is on in
+- **Half duplex voice** (`ears.ts`, used by `useVoice.ts`), unless "I'm on headphones" is on in
   setup: then nothing is dropped and "stop" or any two words over the coach stop it. On laptop speakers the recognizer
   hears the coach and finalizes that text a second or two after it stops; the
   first version passed it on as the player's words, so the coach answered
   itself in a loop. Now: speech that began while the coach was audible (or
   0.7 s after) is dropped unless it's the player's (next point), the recognizer is reset
-  when the coach goes quiet, and for 5 s after, text that's 60%+ the coach's
-  own words is dropped. Playing a note always interrupts.
+  when the coach goes quiet, and for 2 s after, text that's 60%+ the coach's *last four*
+  words is dropped (it was 5 s and anything it had said, which ate "the D string").
+  Playing a note always interrupts.
+- **No echo is noticed by itself.** After three talks in a row where the mic picked up nothing of
+  the coach, there is no echo to fear (earphones, or a computer that removes it), and nearly
+  anything said over it counts. The first trace of the coach's voice ends that.
 - **Cutting in** works on the first words heard, not at the end of the phrase, and drops the reply
   and its count-in. It used to need "hey coach" or the headphones setting, so everything else said over the
   coach was thrown away. The app knows what the coach is saying, so its echo is a run of those
-  words in order (`saidOver`); "stop", "wait" or about three other words are the player. In the
+  words in order (`saidOver`). The player is "stop", "wait", a short request nothing the coach is
+  saying sounds like ("slower please", "which fret", "again": `isShortTalk`), or about three other
+  words. Once they've cut in, the rest of the sentence is theirs, even in the coach's words. A word
+  the coach is saying right now stays ambiguous and is dropped: "again" over "Clean. Again at 85."
+  In a made-up test with misheard words, the coach passes for the player on 0.5% of tries, as
+  before. The coach's own lines avoid "spot", which comes back as "stop". In the
   app: quiet 0.4 s after the first word, against never. Talking also stops an example or a count-in
   about to start. "Stop talking" on screen does the same.
   Tried with fed-in words only, not a real mic or a real echo.

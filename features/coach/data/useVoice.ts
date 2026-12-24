@@ -11,20 +11,17 @@
  *    voice (`neuralVoice.ts`) when the account has it, else the browser's own.
  *  - Half duplex: on laptop speakers the mic hears the coach, and the
  *    recognizer turns that into text, often finalizing it a second or two after
- *    the coach stops. Left alone, the coach answers its own words. So speech
- *    that began while the coach was talking (or just after) is dropped unless it
- *    has the wake phrase, and the recognizer is reset when the coach goes quiet
+ *    the coach stops. Left alone, the coach answers its own words. `ears.ts` tells
+ *    the two apart, and the recognizer is reset when the coach goes quiet
  *    so none of its voice carries into the player's next phrase.
  *  - Barge-in: talking over the coach, or starting to play, stops it mid-sentence,
- *    on the first words the recognizer hears and not when the phrase is done. The
- *    app knows what the coach is saying, so its echo can be told from the player
- *    (`saidOver`). On speakers that takes "stop", "wait" or about three words of their own.
- *  - With headphones there is no echo: "stop", or any two words, are enough.
+ *    on the first words the recognizer hears and not when the phrase is done.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAudioContext } from "@/features/player/data/audioEngine";
-import { cutsIn, isEcho, saidOver, takeSentences } from "./intents";
+import { Ears, type HeardPiece } from "./ears";
+import { takeSentences } from "./intents";
 import { NeuralVoice } from "./neuralVoice";
 
 /* Minimal typings: the Web Speech API is not in TypeScript's DOM lib everywhere. */
@@ -83,11 +80,6 @@ export interface VoiceOptions {
   natural?: boolean;
 }
 
-/** Speech that starts this soon after the coach stops is treated as its echo. */
-const ECHO_TAIL_MS = 700;
-/** For this long after, text that is mostly the coach's own words is dropped. */
-const ECHO_LATE_MS = 5000;
-
 export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = false, natural = false }: VoiceOptions) {
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -95,7 +87,7 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
   const [error, setError] = useState<string | null>(null);
   const recRef = useRef<Recognition | null>(null);
   const wantRef = useRef(false);
-  const spokenRef = useRef("");
+  const [ears] = useState(() => new Ears());
   const queueRef = useRef(0);
   const bufferRef = useRef("");
   const voiceRef = useRef<SpeechSynthesisVoice | null>(null);
@@ -106,10 +98,6 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
   const roundRef = useRef(0);
   const speakingRef = useRef(false);
   const endedRef = useRef<(() => void) | null>(null);
-  /** When the coach last went quiet (performance.now()). */
-  const quietAtRef = useRef(0);
-  /** Per recognizer result: did it begin while the coach could be heard, and is it only the coach? */
-  const overlapRef = useRef(new Map<number, boolean>());
   const keepRecRef = useRef(false);
 
   useEffect(() => {
@@ -120,19 +108,19 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
     return () => window.speechSynthesis.removeEventListener?.("voiceschanged", load);
   }, []);
 
-  const setSpeakingBoth = (v: boolean) => {
+  const setSpeakingBoth = useCallback((v: boolean) => {
     const was = speakingRef.current;
     speakingRef.current = v;
     setSpeaking(v);
     if (was && !v) {
-      quietAtRef.current = performance.now();
+      ears.coachQuiet(performance.now());
       // Throw away whatever the recognizer heard of the coach; it restarts on its own.
       if (recRef.current && !keepRecRef.current && !cbRef.current.headphones) {
         recRef.current.abort();
         setInterim("");
       }
     }
-  };
+  }, [ears]);
 
   /** Stop talking now (barge-in or a new reply). */
   const hush = useCallback(() => {
@@ -145,13 +133,13 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
     const done = endedRef.current;
     endedRef.current = null;
     done?.();
-  }, [neural]);
+  }, [neural, setSpeakingBoth]);
 
   const say = useCallback((sentence: string) => {
     const natural = cbRef.current.natural && neural.usable;
     if ((!natural && !speechSupported()) || !sentence.trim()) return;
     const round = roundRef.current;
-    spokenRef.current = `${spokenRef.current} ${sentence}`.slice(-600);
+    ears.coachSays(sentence, performance.now());
     queueRef.current++;
     setSpeakingBoth(true);
     const finish = () => {
@@ -177,7 +165,7 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
     };
     if (natural) void neural.say(sentence, () => cbRef.current.onSound?.()).then((heard) => (heard ? finish() : plain()));
     else plain();
-  }, [neural]);
+  }, [neural, ears, setSpeakingBoth]);
 
   /** Feed streamed text; whole sentences are spoken as soon as they're complete. */
   const feed = useCallback(
@@ -226,50 +214,27 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = "en-US";
-    overlapRef.current = new Map();
+    ears.restarted();
     rec.onresult = (e) => {
-      const now = performance.now();
-      const headphones = cbRef.current.headphones;
-      const coachAudible = !headphones && (speakingRef.current || now - quietAtRef.current < ECHO_TAIL_MS);
-      let finalText = "";
-      let interimText = "";
-      let overlapped = false;
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (!overlapRef.current.has(i)) overlapRef.current.set(i, coachAudible);
-        overlapped ||= overlapRef.current.get(i)!;
-        const r = e.results[i];
-        if (r.isFinal) finalText += r[0].transcript;
-        else interimText += r[0].transcript;
-      }
-      const heard = `${finalText}${interimText}`.trim();
-      // Theirs, without whatever the mic caught of the coach before it.
-      const mine = overlapped ? saidOver(heard, spokenRef.current) : heard;
-      if (speakingRef.current && mine && cutsIn(mine)) {
+      const pieces: HeardPiece[] = [];
+      for (let i = e.resultIndex; i < e.results.length; i++) pieces.push({ index: i, text: e.results[i][0].transcript, final: e.results[i].isFinal });
+      const { headphones, expects } = cbRef.current;
+      const heard = ears.hear(pieces, performance.now(), { headphones, expects });
+      if (heard.cut) {
         // Keep the recognizer running: the rest of this phrase is the question.
         keepRecRef.current = true;
         cbRef.current.onBargeIn?.();
         keepRecRef.current = false;
-        // The coach is quiet because of them, so what comes next isn't its echo.
-        if (!speakingRef.current) quietAtRef.current = -Infinity;
+        if (!speakingRef.current) ears.cutOff();
       }
-      // Only show what will count: never the coach's own voice.
-      const late = (t: string) => !headphones && now - quietAtRef.current < ECHO_LATE_MS && isEcho(t, spokenRef.current) && !cbRef.current.expects?.(t);
-      setInterim(!interimText || (!overlapped && late(interimText)) ? "" : overlapped ? (mine ?? "") : interimText);
-      const text = finalText.trim();
-      if (!text) return;
-      if (overlapped) {
-        const said = saidOver(text, spokenRef.current);
-        if (said) cbRef.current.onPhrase(said);
-        return;
-      }
-      // Shortly after the coach stops, its words can still arrive late.
-      if (late(text)) return;
-      cbRef.current.onPhrase(text);
+      setInterim(heard.interim);
+      if (heard.phrase) cbRef.current.onPhrase(heard.phrase);
     };
     rec.onerror = (e) => {
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         setError("The browser blocked the microphone for voice. Allow it, or type instead.");
         wantRef.current = false;
+        ears.stopped();
       } else if (e.error === "network") {
         setError("Voice needs an internet connection.");
       }
@@ -288,7 +253,7 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
     } catch {
       /* already started */
     }
-  }, []);
+  }, [ears]);
 
   const stop = useCallback(() => {
     wantRef.current = false;
