@@ -163,6 +163,20 @@ describe("techniques", () => {
     const r = checkTechniques({ matches: m.notes, sound });
     expect(r.checks.every((c) => c.ok)).toBe(true);
   });
+
+  it("only the trained model can say a slap wasn't one", () => {
+    const slaps = expandExercise({ ...ex, notes: ex.notes.map((n) => ({ ...n, technique: "slap" as const })) });
+    const m = matchTake(slaps, slaps.map((e, id) => ({ id, timeMs: e.timeMs, midi: e.midi, kind: "pluck" as const })));
+    // One bright enough to be sure of, three that could be anything.
+    const sound = new Map([stat(0, -10), stat(1, -10), stat(2, -10), stat(3, -10)].map((s) => [s.id, s.id === 0 ? { ...s, brightness: 0.2 } : s]));
+    const without = checkTechniques({ matches: m.notes, sound });
+    expect(without.checks.map((c) => c.ok)).toEqual([true]);
+    expect(without.counts.slap).toMatchObject({ asked: 1, ok: 1 });
+    expect(without.slap?.hits).toBe(4);
+    const finger = { finger: 0.9, muted: 0, pick: 0, slap: 0.1, pop: 0, dead: 0, harmonic: 0 };
+    const withModel = checkTechniques({ matches: m.notes, sound, style: new Map(slaps.map((_, id) => [id, finger])) });
+    expect(withModel.checks.map((c) => c.problem)).toEqual(Array(4).fill("slap not percussive enough"));
+  });
 });
 
 describe("rolling buffer", () => {

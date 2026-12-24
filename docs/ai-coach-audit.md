@@ -99,7 +99,7 @@ is the wrong tool for fast fingers: keep Claude on chosen stills.
 | 29 | Never tested on a real bass and interface. All scores are from samples. | Read | Record 20 real takes with known faults and add them to `bass-bench`. | Started 23 Dec: three clips, scored by `scripts/bass-clips`. Results in `ai-coach.md`, "First real clips" |
 | 30 | Weak on slap (one of two slap basses named 14% wrong), fretless and overlapping notes. | From `ai-coach.md`, not re-run | Tune on the recordings from 29. | Open |
 | 31 | Four strings in standard tuning only. | Read | Pass the string count and tuning through. | Open |
-| 39 | **Good slaps were called "not percussive enough".** The brightness rule knew only 4% of real slaps on a labelled bass. | Ran | Trained model (`noteModel.ts`), 94%. Without the trained file the old rule is still used. | **Done 22 Dec.** |
+| 39 | **Good slaps were called "not percussive enough".** The brightness rule knew only 4% of real slaps on a labelled bass. | Ran | Trained model (`noteModel.ts`), 94%. Without the trained file the old rule still faulted good slaps until 24 Dec; now it never does. | **Done 22 Dec**, rest 24 Dec. |
 | 40 | **Lingering notes were missed.** Only the note just before was checked; older strings and rests never were. | Ran | `lingering.ts`, see Muting in `ai-coach.md`. | **Done 22 Dec.** |
 | 41 | **The tab went blank while the coach explained it.** The next exercise replaced the last take at once. | Ran | Drawn at the next count-in instead. | **Done 22 Dec.** |
 

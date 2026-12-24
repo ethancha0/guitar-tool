@@ -48,7 +48,7 @@ only on your own recordings would have no such limit and could ship with the app
 | Single notes, one bass left out of training | Fame 97.8%, Warwick 93.0%, Yamaha 98.2% | Right out of 7 kinds, on a bass it never heard |
 | Real lines (IDMT single tracks) on the left-out Fame | 81% of notes | Finger, muted and pick get mixed up |
 | The same lines through the app's own note detector | 94% of slaps called slaps; 0.8% of other notes called slaps | The one that matters: it's the job it does |
-| The simple brightness rule, same lines | 4% of slaps called slaps | What the app falls back on without the file |
+| The simple brightness rule, same lines | 4% of slaps called slaps | Without the file the app uses this only to recognise a slap, never to fault one |
 
 `noteModel.test.ts` checks that the browser does the same maths as Python, with random weights. It
 says nothing about how well it hears.

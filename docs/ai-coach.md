@@ -103,7 +103,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `handTracker.ts` | MediaPipe Hand Landmarker at ~15 fps, frame capture |
 | `heldSound.ts` | One long sound (a growl, a buzz) heard as many plucks: those have no note |
 | `fretBuzz.ts` | Buzz from the pitch: a note that starts a fret high, then settles |
-| `noteModel.ts` | Trained model: was that note slapped, popped, muted...? Asked only for slap and pop notes. Needs the git-ignored `public/local-models/bass-technique.json`; without it, a weak brightness rule. Training: `scripts/bass-model/` |
+| `noteModel.ts` | Trained model: was that note slapped, popped, muted...? Asked only for slap and pop notes. Needs the git-ignored `public/local-models/bass-technique.json`; without it a slap can be recognised but never faulted (`techniques.ts`). See [note-model.md](note-model.md). Training: `scripts/bass-model/` |
 | `ears.ts` | Whose words were those: the player over the coach, or the coach coming back through the mic |
 | `useVoice.ts` | Quiet mode: speech recognition, spoken replies, barge-in, chime, wrong-note thud |
 | `neuralVoice.ts` | Quiet mode's natural voice: fetches and plays sentences in order |
