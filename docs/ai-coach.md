@@ -197,17 +197,22 @@ five tables at the end of `supabase/schema.sql`.
 - **Tools are `strict` with `tool_choice: auto`.** Forced tool choice returns
   400 on these models. Tool calls are read from the final message, so
   `eager_input_streaming` is off.
-- **Matching:** a played note counts for an expected one within ±150 ms and the
-  same pitch class (octave errors forgiven). Bands: tight < 25 ms, loose 25–60,
-  off > 60. A take is "clean" only if every note hit, none off, next to no
-  extras (one, or one in 25 notes), at least half tight, and nearly every note named.
+- **Matching** (`matchTake`, `lineUp`): the played notes are lined up with the written ones in
+  order, the cheapest way that explains the whole take. Same pitch class counts (octave errors
+  forgiven). Within ±150 ms is a hit; further out is `late` or `early`, never a hit and never clean.
+  A slip in time costs once, where it happens, and staying that late afterwards costs almost nothing.
+  Bands: tight < 25 ms, loose 25–60, off > 60.
 - **Late isn't missed.** On the owner's own bass, holding one note a whole beat instead of
   half put the next five 200 to 550 ms behind. Each was a pink "missed" plus a pink +, and the coach said
-  to pluck more firmly, though every note was right. Now what's left after the ±150 ms pass is
-  lined up in order (`movedPairs`): the right pitch, no further off than the next note along and
-  600 ms at most, is `late` or `early`. It is never a hit and never clean. The coach names the one wait that
-  slipped (`rhythmSlip`, fix `rhythm`), not the notes it dragged along. Live, a note isn't
-  called missed until it can't come any more or a later one is played.
+  to pluck more firmly, though every note was right. The coach names the one wait that slipped
+  (`rhythmSlip`, fix `rhythm`), not the notes it dragged along. Until 24 Dec notes were paired
+  closest-first and only what was left over was put in order. A note held a whole beat too long
+  then landed every later note on its neighbour's place: "wrong notes" or "missed" nine times in ten.
+  `scripts/coach-lab`, before and after: held a beat too long 10% to 88% fair, held half a beat
+  57% to 84%, a beat late from the start 6% to 100%, all students 75% to 92%, none worse by more than a point.
+- **Live:** a note isn't called missed until they've played past it, or it can't come any more: the wait next to
+  it, 1.2 s at most, plus however late they are already. Right after a slip one mark may still be corrected,
+  "missed" to "late". It runs on every frame, so it only looks a few notes back (`LOOK_BACK`): 5 ms for 256 notes.
 - **Tab colours:** green tight; yellow the right note early or late, with the word under the first
   of a run when it's over 60 ms; pink only wrong or missed. The green limit (25 ms) wasn't touched:
   in that recording the timely notes were 121 ms early to 145 ms late with no steady lean, so no wrong delay

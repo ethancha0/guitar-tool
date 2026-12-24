@@ -105,7 +105,9 @@ describe("right notes at the wrong time", () => {
     const four = held.slice(0, 4);
     const at = (ms: number, notes = four) => matchTake(exp, notes, exp[4].timeMs + ms);
     expect(at(300).notes[4]).toMatchObject({ verdict: "missed", final: false });
-    expect(at(650).notes[4]).toMatchObject({ verdict: "missed", final: true });
+    // The wait next to it is a whole beat (1071 ms), so it can still come a beat late.
+    expect(at(650).notes[4]).toMatchObject({ verdict: "missed", final: false });
+    expect(at(1100).notes[4]).toMatchObject({ verdict: "missed", final: true });
     // Gone past it: known at once.
     const past = matchTake(exp, [...four, { ...held[5], timeMs: exp[5].timeMs }], exp[5].timeMs + 1);
     expect(past.notes[4]).toMatchObject({ verdict: "missed", final: true });
@@ -113,6 +115,82 @@ describe("right notes at the wrong time", () => {
     const ahead = matchTake(exp, [{ id: 0, timeMs: exp[5].timeMs - 400, midi: exp[5].midi, kind: "pluck" }, { id: 1, timeMs: exp[4].timeMs, midi: exp[4].midi, kind: "pluck" }], exp[5].timeMs - 200);
     expect(ahead.notes[5].played).toBeNull();
     expect(ahead.extras).toEqual([]);
+  });
+});
+
+describe("lining a take up in order", () => {
+  const walk: Exercise = {
+    label: "Walk", bpm: 80, reps: 1, beatsPerBar: 4,
+    notes: [[1, 0], [1, 3], [2, 0], [2, 2], [2, 3], [3, 0], [3, 2], [2, 2]].map(([string, fret], i) => ({ string, fret, beat: i / 2, beats: 0.5, technique: "pluck" as const })),
+  };
+  const exp = expandExercise(walk);
+  const gap = exp[1].timeMs;
+  const verdicts = (played: PlayedNote[], now?: number) => matchTake(exp, played, now).notes.map((n) => n.verdict);
+  const L = "late", H = "hit";
+
+  it.each([1, 2])("a note held %i notes too long makes the rest late, not wrong", (by) => {
+    const r = matchTake(exp, play(exp, exp.map((_, i) => (i > 2 ? by * gap : 0))));
+    expect(r.notes.map((n) => n.verdict)).toEqual([H, H, H, L, L, L, L, L]);
+    expect(r.extras).toEqual([]);
+    expect(rhythmSlip(r.notes)!.at.expected.id).toBe(3);
+  });
+
+  it("coming in late is late all the way", () => {
+    expect(verdicts(play(exp, exp.map(() => 2 * gap)))).toEqual(exp.map(() => L));
+  });
+
+  it("skipping a note and closing the gap is one missed note, the rest early", () => {
+    const played = play(exp, exp.map((_, i) => (i > 3 ? -gap : 0))).filter((n) => n.id !== 3);
+    expect(verdicts(played)).toEqual([H, H, H, "missed", "early", "early", "early", "early"]);
+  });
+
+  it("a wrong note from someone running late is one wrong note", () => {
+    const played = play(exp, exp.map((_, i) => (i > 1 ? 2 * gap : 0))).map((n) => (n.id === 5 ? { ...n, midi: n.midi! + 1 } : n));
+    expect(verdicts(played)).toEqual([H, H, L, L, L, "wrong", L, L]);
+  });
+
+  it("back on the beat after a stumble, it's right again", () => {
+    expect(verdicts(play(exp, exp.map((_, i) => (i === 3 ? 0.7 * gap : 0))))).toEqual([H, H, H, L, H, H, H, H]);
+  });
+
+  it("a note with no pitch from someone running late is unnamed, not right", () => {
+    const played = play(exp, exp.map((_, i) => (i > 1 ? 2 * gap : 0))).map((n) => (n.id === 5 ? { ...n, midi: null } : n));
+    expect(matchTake(exp, played).summary).toMatchObject({ hits: 2, late: 5, unnamed: 1, missed: 0, wrong: 0 });
+  });
+
+  it("two strings written together can be played in either order", () => {
+    const both = expandExercise({ ...walk, notes: [{ string: 1, fret: 3, beat: 0, beats: 1, technique: "pluck" }, { string: 3, fret: 5, beat: 0, beats: 1, technique: "pluck" }, { string: 1, fret: 0, beat: 1, beats: 1, technique: "pluck" }] });
+    const r = matchTake(both, [{ id: 0, timeMs: 0, midi: both[1].midi, kind: "pluck" }, { id: 1, timeMs: 12, midi: both[0].midi, kind: "pluck" }, { id: 2, timeMs: 750, midi: both[2].midi, kind: "pluck" }]);
+    expect(r.notes.map((n) => n.verdict)).toEqual([H, H, H]);
+  });
+
+  it("while they play, someone running late is late from the first note, not wrong until the end", () => {
+    const played = play(exp, exp.map(() => gap));
+    for (let now = gap + 20; now < exp[7].timeMs + 2 * gap; now += 20) {
+      const heard = played.filter((n) => n.timeMs <= now);
+      const seen = matchTake(exp, heard, now).notes.filter((n) => n.final && n.played);
+      expect(seen.filter((n) => n.verdict !== "late"), `${now} ms`).toEqual([]);
+    }
+  });
+
+  it("uses each played note once and never crosses two over", () => {
+    let seed = 11;
+    const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let k = 0; k < 300; k++) {
+      const played: PlayedNote[] = Array.from({ length: Math.floor(rnd() * 14) }, (_, id) => ({ id, timeMs: rnd() * 3500 - 200, midi: rnd() < 0.15 ? null : 28 + Math.floor(rnd() * 16), kind: "pluck" }));
+      const r = matchTake(exp, played);
+      const used = r.notes.flatMap((n) => (n.played ? [n.played] : []));
+      expect(used.map((n) => n.timeMs)).toEqual(used.map((n) => n.timeMs).sort((a, b) => a - b));
+      expect(new Set([...used, ...r.extras]).size).toBe(played.length);
+      expect(used.length + r.extras.length).toBe(played.length);
+    }
+  });
+
+  it("stays quick on a long take: it runs on every frame", () => {
+    const long = expandExercise({ ...walk, reps: 32 });
+    const t = performance.now();
+    for (let k = 0; k < 5; k++) matchTake(long, play(long, long.map(() => 10)));
+    expect((performance.now() - t) / 5).toBeLessThan(100);
   });
 });
 
