@@ -160,6 +160,27 @@ peak 0.91), the clip still there and saving after a reload, and the "No camera
 found" message. **Not checked:** a real camera, Safari and iPhone, the phone
 sheet with video, and long takes (memory while saving).
 
+## On a phone
+
+Checked on 2026-12-24 in Chrome's phone emulation (iPhone 14, Pixel 7 and iPhone SE
+sizes, touch, made-up bass and camera): first-time setup, recording with and without
+video, playing back, Save WAV, Save video, a reload, and the Recordings page.
+
+- **The screen is kept on** while a song plays, while recording and while a video is
+  being saved (`lib/useWakeLock.ts`). A phone that locks ends the take. In battery
+  saver the browser may refuse, and the phone's own setting applies.
+- **An upright phone films a tall picture.** The previews, the take and the saved
+  video all keep that shape.
+- **While recording, the bar drops Back to start and Play along** below `md`, so the
+  timer and the mixer fit. The mixer is the way to Recordings there.
+- **It needs https.** Opened from a computer's address on the home network
+  (`http://192.168...`), a phone's browser gives no microphone or camera.
+
+**Not checked: a real phone, and Safari at all.** Emulation runs Chrome's engine with
+a phone's size, so it says nothing about iPhone's own rules. Look there first at: the
+song's volume while the microphone is open, an audio interface over USB, delay, and
+Save video.
+
 ## What already exists
 
 Most of the work is already in [take-recording-plan.md](take-recording-plan.md):

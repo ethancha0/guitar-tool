@@ -118,6 +118,7 @@ import { LivePreview } from "./playAlong/CameraSection";
 import { RecordNotice, RecordOptions, TooLoudWarning } from "./playAlong/RecordOptions";
 import { needsRecordSetup } from "@/features/player/data/playAlong/recordSetup";
 import { useCamera } from "@/features/player/data/playAlong/useCamera";
+import { useWakeLock } from "@/lib/useWakeLock";
 import {
   formatSec,
   recordState,
@@ -1768,6 +1769,8 @@ export function AlphaTabPlayer({
   const camera = useCamera(videoOn && (cameraWanted || cameraLinger));
   cameraRef.current = camera.stream;
 
+  useWakeLock(playing || countingIn || recordArmed);
+
   /** Record was pressed and playback hasn't been started for it yet. */
   const recordStartPending = useRef(false);
   /** Playback ran since Record was pressed, so a stop now ends the recording. */
@@ -2365,15 +2368,17 @@ export function AlphaTabPlayer({
             aria-label="Playback"
             className="glass pointer-events-auto mx-auto flex max-w-[1040px] flex-col rounded-xl px-5 pb-3 pt-2 md:flex-row md:items-center md:gap-1.5 md:rounded-full md:px-3 md:py-2.5"
           >
-            <div className="order-last flex items-center justify-between gap-2 md:contents">
+            <div className="order-last flex items-center justify-between gap-1 md:contents">
               {/* No speed readout on a phone: Record took its place. Speed is
-                  in the mixer. */}
+                  in the mixer. While recording, the timer needs the room too, so
+                  a phone keeps only what a take can use. */}
               <Button
                 variant="ghost"
                 size="icon"
                 aria-label="Back to start"
                 title="Back to start"
                 disabled={controlsDisabled}
+                className={cn(recordArmed ? "hidden md:inline-flex" : "max-[359px]:hidden")}
                 onClick={stop}
               >
                 <SkipBack className="h-5 w-5 fill-current" strokeWidth={1.75} />
@@ -2511,7 +2516,7 @@ export function AlphaTabPlayer({
                 title="Play along"
                 aria-pressed={playAlongOn}
                 disabled={controlsDisabled}
-                className={cn("px-3 md:px-4", playAlongOn && engagedKey)}
+                className={cn("px-3 md:px-4", recordArmed && "hidden md:inline-flex", playAlongOn && engagedKey)}
                 onClick={togglePlayAlong}
               >
                 <AudioWaveform className="h-5 w-5" strokeWidth={1.75} />
@@ -2544,7 +2549,7 @@ export function AlphaTabPlayer({
                   }
                   title="Sync diagnostics"
                   aria-pressed={diagOpen}
-                  className={cn((diagOpen || dtwRunning) && engagedKey)}
+                  className={cn("hidden md:inline-flex", (diagOpen || dtwRunning) && engagedKey)}
                   onClick={() => setDiagOpen((o) => !o)}
                 >
                   <Activity
@@ -2672,6 +2677,7 @@ export function AlphaTabPlayer({
             onRename={(r, name) => pa.updateRecording(r.id, { name })}
             onPin={(r) => pa.updateRecording(r.id, { pinned: !r.pinned })}
             onDismissDropped={pa.clearRecordingsDropped}
+            allHref={`/progress/recordings?song=${encodeURIComponent(songId)}`}
             onClose={() => {
               recPlayer.card.onCancelSaveVideo();
               setRecordingsOpen(false);
@@ -2684,11 +2690,11 @@ export function AlphaTabPlayer({
       {recordArmed && !pa.unknownInput && camera.stream && (
         <div
           className={cn(
-            "pointer-events-none fixed bottom-28 right-4 z-30 w-40 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule md:w-56",
+            "pointer-events-none fixed bottom-28 right-4 z-30 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule",
             panelOpen && "md:right-[372px]",
           )}
         >
-          <LivePreview stream={camera.stream} className="rounded-none" />
+          <LivePreview stream={camera.stream} className="rounded-none" wide="w-40 md:w-56" tall="h-44" />
           <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
             <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-accent" />
             Rec

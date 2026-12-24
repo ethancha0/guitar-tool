@@ -71,6 +71,9 @@ so the longest day stands out from the background in both.
 - **A song deleted or missing on this device** plays bass only.
 - `Recording.recordedAt` is when a take was made. Takes from before it show when
   they were last saved, so an old take renamed later shows the later date.
+- **One song at a time:** the song picker, or `?song=<id>`, which the player's
+  Recordings panel links to ("All recordings of this song"). The panel itself lists
+  only the part on screen.
 - `/progress/recordings?take=<key>` opens one take; the heatmap's day links there.
 - **Recordings live only in the browser they were made in,** so this page is
   empty on another device even when the heatmap isn't.
@@ -82,7 +85,7 @@ Tests: the counting rules, day splitting, two tabs, summaries, and the index.
 In Chrome with a made-up bass input and camera, signed out: recording a take
 counted its time and listed it; the heatmap by mouse and arrow keys; light, dark
 and 390 px wide; opening, playing with video in time, renaming, pinning, Save WAV
-and Save video from the Recordings page.
+and Save video from the Recordings page. Also the song picker and its links.
 
 **Not checked:** the account sync, a real bass, Safari, two real tabs, and time
 counted from playback, drills and the coach in the browser.

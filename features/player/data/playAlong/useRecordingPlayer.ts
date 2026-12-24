@@ -17,6 +17,7 @@ import type { useTakePlayer } from "./useTakePlayer";
 import { exportVideo, VideoExportCancelled } from "./videoExport";
 import { videoExtension } from "./videoTake";
 import { encodeWav } from "./wav";
+import { useWakeLock } from "@/lib/useWakeLock";
 
 export type RecordingListen = "bass" | "song";
 
@@ -88,6 +89,8 @@ export function useRecordingPlayer(o: {
   const barsText = (rec: Recording) => (rec.barRange ? `, bars ${rec.barRange.from}-${rec.barRange.to}` : "");
 
   const [videoSaving, setVideoSaving] = useState<VideoSaving>(null);
+  // Saving plays the take through; a phone that locks would stop it.
+  useWakeLock(videoSaving !== null);
   const [videoSaveError, setVideoSaveError] = useState<string | null>(null);
   const videoAbort = useRef<AbortController | null>(null);
   useEffect(() => () => videoAbort.current?.abort(), []);

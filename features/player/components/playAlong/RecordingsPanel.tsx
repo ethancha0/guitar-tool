@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { Download, Pencil, Pin, PinOff, Trash2, Video } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -15,6 +16,7 @@ import { PlayPauseSymbol } from "@/components/ui/PlayPauseSymbol";
 import { Slider } from "@/components/ui/Slider";
 import { SwitchRow } from "@/components/ui/Switch";
 import { cn } from "@/lib/cn";
+import { isUpright } from "./CameraSection";
 import {
   cleanRecordingName,
   formatSec,
@@ -52,6 +54,7 @@ export function RecordingsPanel({
   onRename,
   onPin,
   onDismissDropped,
+  allHref,
   onClose,
 }: {
   recordings: readonly Recording[];
@@ -68,6 +71,8 @@ export function RecordingsPanel({
   onRename: (r: Recording, name: string | undefined) => void;
   onPin: (r: Recording) => void;
   onDismissDropped: () => void;
+  /** The Recordings page, at this song: every part's takes, not only this one's. */
+  allHref: string;
   onClose: () => void;
 }) {
   return (
@@ -153,6 +158,12 @@ export function RecordingsPanel({
               );
             })}
           </ul>
+        )}
+
+        {!recordingNow && (
+          <Link href={allHref} className="self-center px-3 py-2 text-sm font-semibold text-accent">
+            All recordings of this song
+          </Link>
         )}
       </div>
     </Panel>
@@ -429,6 +440,7 @@ function TakeVideo({
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [url, setUrl] = useState<string | null>(null);
+  const [upright, setUpright] = useState(false);
   useEffect(() => {
     const u = URL.createObjectURL(video.blob);
     setUrl(u);
@@ -446,7 +458,11 @@ function TakeVideo({
       playsInline
       preload="auto"
       aria-label={`Video of ${label}`}
-      className="mt-3 aspect-video w-full rounded-md bg-black object-contain"
+      onLoadedMetadata={(e) => setUpright(isUpright(e.currentTarget))}
+      className={cn(
+        "mt-3 rounded-md bg-black object-contain",
+        upright ? "mx-auto aspect-[9/16] h-[44dvh]" : "aspect-video w-full",
+      )}
     />
   );
 }

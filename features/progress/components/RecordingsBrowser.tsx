@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AudioLines, Pin } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/Dialog";
+import { Select } from "@/components/ui/Select";
 import { useAllSongs } from "@/features/library/data/songStore";
 import { TakeCard } from "@/features/player/components/playAlong/RecordingsPanel";
 import { getBackingAudio } from "@/features/player/data/audioStore";
@@ -34,20 +35,48 @@ const FILTERS: Array<{ value: Filter; label: string }> = [
   { value: "pinned", label: "Pinned" },
 ];
 
+const ALL_SONGS = "";
+
 export function RecordingsBrowser() {
   const { recordings, loading, failed } = useRecordingList();
   const songs = useAllSongs();
   const [filter, setFilter] = useState<Filter>("all");
   const [openKey, setOpenKey] = useState<string | null>(null);
-  // A link from the heatmap opens one take.
-  useEffect(() => setOpenKey(new URLSearchParams(window.location.search).get("take")), []);
+  /** One song's takes, or every song's. */
+  const [songId, setSongId] = useState(ALL_SONGS);
+  // A link from the heatmap opens one take; one from the player picks its song.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    setOpenKey(q.get("take"));
+    setSongId(q.get("song") ?? ALL_SONGS);
+  }, []);
+  const pickSong = (id: string) => {
+    setSongId(id);
+    // So a reload or a bookmark keeps it.
+    window.history.replaceState(null, "", id === ALL_SONGS ? window.location.pathname : `?song=${encodeURIComponent(id)}`);
+  };
 
   const groups = useMemo(
-    () => groupBySong(recordings.filter((r) => (filter === "all" ? true : filter === "video" ? r.video : r.pinned))),
-    [recordings, filter],
+    () =>
+      groupBySong(
+        recordings.filter(
+          (r) =>
+            (songId === ALL_SONGS || r.songId === songId) &&
+            (filter === "all" ? true : filter === "video" ? r.video : r.pinned),
+        ),
+      ),
+    [recordings, filter, songId],
   );
   const open = recordings.find((r) => r.key === openKey) ?? null;
   const titleOf = (songId: string) => songs.find((s) => s.id === songId)?.title ?? "A song no longer here";
+
+  const songOptions = [
+    { value: ALL_SONGS, label: "All songs" },
+    ...[...new Set([...recordings.map((r) => r.songId), ...(songId === ALL_SONGS ? [] : [songId])])]
+      .map((id) => ({ value: id, label: titleOf(id) }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
+  ];
+  const shown = groups.flatMap((g) => g.takes);
 
   if (loading) return <p className="text-ink-muted">Loading…</p>;
   if (failed) {
@@ -71,33 +100,42 @@ export function RecordingsBrowser() {
   return (
     <div className="flex flex-col gap-8">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div role="group" aria-label="Show" className="flex gap-1.5">
-          {FILTERS.map((f) => (
-            <button
-              key={f.value}
-              type="button"
-              aria-pressed={filter === f.value}
-              onClick={() => setFilter(f.value)}
-              className={cn(
-                "press h-10 rounded-full bg-ink/[0.07] px-4 text-[15px] font-semibold focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent dark:bg-ink/[0.11]",
-                filter === f.value && "bg-ink text-paper dark:bg-ink",
-              )}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap gap-x-1.5 gap-y-2">
+          <Select aria-label="Song" value={songId} options={songOptions} onChange={pickSong} />
+          <div role="group" aria-label="Show" className="flex gap-1.5">
+            {FILTERS.map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                aria-pressed={filter === f.value}
+                onClick={() => setFilter(f.value)}
+                className={cn(
+                  "press h-10 rounded-full bg-ink/[0.07] px-4 text-[15px] font-semibold focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent dark:bg-ink/[0.11]",
+                  filter === f.value && "bg-ink text-paper dark:bg-ink",
+                )}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
         </div>
-        <p className="text-sm text-ink-muted">
-          {recordings.length} {recordings.length === 1 ? "take" : "takes"},{" "}
-          {formatBytes(recordings.reduce((s, r) => s + r.bytes, 0))} on this device
-        </p>
+        {shown.length > 0 && (
+          <p className="text-sm text-ink-muted">
+            {shown.length} {shown.length === 1 ? "take" : "takes"},{" "}
+            {formatBytes(shown.reduce((s, r) => s + r.bytes, 0))} on this device
+          </p>
+        )}
       </div>
 
       {!groups.length && (
         <p className="text-[15px] text-ink-muted">
-          {filter === "video"
-            ? "No videos yet. Turn on Record video in the menu beside Record."
-            : "Nothing pinned yet. Pin a take to keep it for good."}
+          {songId !== ALL_SONGS
+            ? filter === "all"
+              ? "No takes of this song yet. Open it and press Record."
+              : `No ${filter === "video" ? "videos" : "pinned takes"} of this song yet.`
+            : filter === "video"
+              ? "No videos yet. Turn on Record video in the menu beside Record."
+              : "Nothing pinned yet. Pin a take to keep it for good."}
         </p>
       )}
 
