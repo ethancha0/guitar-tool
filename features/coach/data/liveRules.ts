@@ -163,7 +163,7 @@ export interface MicChoice {
   label: string;
 }
 
-const BUILT_IN = /macbook|built-?in|internal/i;
+const BUILT_IN = /macbook|built-?in|internal|microphone array/i;
 const bareLabel = (label: string) => label.replace(/^(default|communications)\s*-\s*/i, "");
 
 /**

@@ -19,6 +19,12 @@ const LINES = [
 ];
 const REQUESTS = ["slower please", "too fast", "which finger", "can you slow down", "say that again please", "what did you say", "show me", "wait which fret", "I don't get it", "can we skip this", "play that back"];
 
+/** Said out loud from `at`. */
+const says = (e: Ears, line: string, at: number) => {
+  e.coachSays(line, at);
+  e.coachHeard(at);
+};
+
 describe("short requests over the coach", () => {
   it.each(LINES)("get through: %s", (line) => {
     for (const r of REQUESTS) {
@@ -40,6 +46,10 @@ describe("short requests over the coach", () => {
     // It is here, so it may be the coach. Going again is what comes next anyway.
     expect(saidOver("again", LINES[0])).toBeNull();
     expect(saidOver("slower", LINES[2])).toBeNull();
+  });
+  it("aren't seen in the coach's numbers, written as words", () => {
+    const line = "Good so far, but you stopped before fret 2 on the G string, 4 of 8 notes in. Again, right to the end.";
+    for (const t of ["four of eight notes in", "before fret two on the G string four of eight", "eight notes in"]) expect(saidOver(t, line), t).toBeNull();
   });
   it("aren't found in anything else that short", () => {
     for (const t of ["the", "fret", "what", "how", "the D string", "note", "to go", "better", "and"]) expect(isShortTalk(t), t).toBe(false);
@@ -75,7 +85,7 @@ describe("after the coach stops", () => {
   const after = (ms: number, text: string, line = LINES[1]) => {
     const e = new Ears();
     e.restarted();
-    e.coachSays(line, 0);
+    says(e, line, 0);
     e.coachQuiet(3000);
     e.restarted();
     return e.hear(piece(text), 3000 + ms, speakers).phrase;
@@ -92,9 +102,9 @@ describe("after the coach stops", () => {
   it("words from a talk long over can't hide a request", () => {
     const e = new Ears();
     e.restarted();
-    e.coachSays("A bit slower.", 0);
+    says(e, "A bit slower.", 0);
     e.coachQuiet(1500);
-    e.coachSays("Watch the F.", 20_000);
+    says(e, "Watch the F.", 20_000);
     expect(e.hear(piece("slower"), 20_500, speakers)).toMatchObject({ cut: true, phrase: "slower" });
   });
 });
@@ -102,7 +112,7 @@ describe("after the coach stops", () => {
 describe("a mic that never hears the coach", () => {
   const talk = (e: Ears, at: number, heard?: string) => {
     e.restarted();
-    e.coachSays(LINES[1], at);
+    says(e, LINES[1], at);
     if (heard) e.hear(piece(heard, false), at + 1000, speakers);
     e.coachQuiet(at + 3000);
   };
@@ -114,11 +124,11 @@ describe("a mic that never hears the coach", () => {
   it("is noticed after three talks, and then nearly anything counts", () => {
     const e = threeQuiet();
     expect(e.clear).toBe(true);
-    e.coachSays(LINES[1], 60_000);
+    says(e, LINES[1], 60_000);
     expect(e.hear(piece("the F"), 61_000, speakers).phrase).toBeNull();
     expect(threeQuiet().hear(piece("sorry what"), 60_000, speakers).phrase).toBe("sorry what");
     const f = threeQuiet();
-    f.coachSays(LINES[0], 60_000);
+    says(f, LINES[0], 60_000);
     expect(f.hear(piece("again", false), 60_900, speakers)).toEqual({ cut: false, phrase: null, interim: "" });
     expect(f.hear(piece("again"), 61_000, speakers)).toMatchObject({ cut: true, phrase: "again" });
   });
@@ -131,21 +141,36 @@ describe("a mic that never hears the coach", () => {
     const s = new Ears();
     for (const at of [0, 10_000, 20_000]) {
       s.restarted();
-      s.coachSays("Clean.", at);
+      says(s, "Clean.", at);
       s.coachQuiet(at + 600);
     }
     expect(s.clear).toBe(false);
   });
+  it("counts from when a line is heard, not from when it's handed to the voice", () => {
+    const e = new Ears();
+    for (const at of [0, 20_000, 40_000]) {
+      e.restarted();
+      e.coachSays("Clean.", at);
+      e.coachHeard(at + 2500);
+      e.coachQuiet(at + 3000);
+    }
+    expect(e.clear).toBe(false);
+  });
+  it("can't end the lesson with two words, which the coach may have said itself", () => {
+    const e = threeQuiet();
+    says(e, "That's it. Now the whole thing.", 60_000);
+    expect(e.hear(piece("that's it"), 61_000, speakers)).toMatchObject({ cut: false, phrase: null });
+  });
   it("goes back to being careful as soon as the coach turns up in it", () => {
     const e = threeQuiet();
-    e.coachSays(LINES[1], 60_000);
+    says(e, LINES[1], 60_000);
     expect(e.hear(piece("watch the F fret 3 on"), 61_500, speakers).phrase).toBeNull();
     expect(e.clear).toBe(false);
   });
   it("only counts talks the browser was listening to", () => {
     const e = new Ears();
     for (const at of [0, 20_000, 40_000]) {
-      e.coachSays(LINES[1], at);
+      says(e, LINES[1], at);
       e.coachQuiet(at + 3000);
     }
     expect(e.clear).toBe(false);
@@ -156,7 +181,7 @@ describe("with the headphones switch on", () => {
   it("nothing is dropped, and a cough doesn't stop the coach", () => {
     const e = new Ears();
     e.restarted();
-    e.coachSays(LINES[1], 0);
+    says(e, LINES[1], 0);
     expect(e.hear(piece("the D string"), 500, { headphones: true })).toEqual({ cut: true, phrase: "the D string", interim: "" });
     expect(e.hear(piece("uh", false, 1), 600, { headphones: true })).toMatchObject({ cut: false, phrase: null });
   });
@@ -167,7 +192,7 @@ describe("a question begun just as the coach finishes", () => {
   const talk = (heard: string) => {
     const e = new Ears();
     e.restarted();
-    e.coachSays(LINES[1], 0);
+    says(e, LINES[1], 0);
     e.hear(open(0, heard), 2500, { headphones: false });
     return e;
   };
@@ -198,7 +223,7 @@ describe("cutting in", () => {
   it("happens on the first words, and the rest of the sentence is theirs", () => {
     const e = new Ears();
     e.restarted();
-    e.coachSays(LINES[1], 0);
+    says(e, LINES[1], 0);
     expect(e.hear(piece("wait", false), 900, speakers).cut).toBe(true);
     e.coachQuiet(900);
     e.cutOff();

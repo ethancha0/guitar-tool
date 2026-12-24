@@ -152,18 +152,23 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
         done?.();
       }
     };
+    const sound = () => {
+      if (round !== roundRef.current) return;
+      ears.coachHeard(performance.now());
+      cbRef.current.onSound?.();
+    };
     const plain = () => {
       if (round !== roundRef.current) return;
       if (!speechSupported()) return finish();
       const u = new SpeechSynthesisUtterance(sentence);
       if (voiceRef.current) u.voice = voiceRef.current;
       u.rate = 1.05;
-      u.onstart = () => round === roundRef.current && cbRef.current.onSound?.();
+      u.onstart = sound;
       u.onend = finish;
       u.onerror = finish;
       window.speechSynthesis.speak(u);
     };
-    if (natural) void neural.say(sentence, () => cbRef.current.onSound?.()).then((heard) => (heard ? finish() : plain()));
+    if (natural) void neural.say(sentence, sound).then((heard) => (heard ? finish() : plain()));
     else plain();
   }, [neural, ears, setSpeakingBoth]);
 
@@ -257,11 +262,12 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
 
   const stop = useCallback(() => {
     wantRef.current = false;
+    ears.stopped();
     recRef.current?.abort();
     recRef.current = null;
     setListening(false);
     setInterim("");
-  }, []);
+  }, [ears]);
 
   useEffect(
     () => () => {

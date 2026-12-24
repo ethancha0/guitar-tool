@@ -39,6 +39,26 @@ describe("the hard notes", () => {
   it("don't exist in something that short already", () => {
     expect(hardNotes({ ...walk, notes: walk.notes.slice(0, 4) }, 2)).toBeNull();
   });
+  it("never go faster than the whole thing did", () => {
+    expect(hardNotes({ ...walk, bpm: 35 }, 4)!.bpm).toBe(35);
+  });
+  it("bring the ghost notes between them", () => {
+    const loop = hardNotes({ ...walk, ghosts: [{ string: 1, beat: 0.5 }, { string: 2, beat: 3.5 }, { string: 3, beat: 5.5 }, { string: 1, beat: 7.5 }] }, 4)!;
+    expect(loop.ghosts).toEqual([{ string: 2, beat: 0.5 }, { string: 3, beat: 2.5 }]);
+    expect(hardNotes(walk, 4)!.ghosts).toBeUndefined();
+  });
+  it("aren't the first ones when it's going round again that fails", () => {
+    const twice = { ...walk, reps: 2 };
+    const first = expandExercise(twice).findIndex((e) => e.rep === 1);
+    const stopsThere = take(twice, (n, i) => (i < first ? n : null));
+    expect(localVerdict(stopsThere).fix).toBe("stopped");
+    expect(troubleSpots(stopsThere, "stopped")).toEqual([]);
+    const waitsThere = take(twice, (n, i) => (i < first ? n : { ...n, timeMs: n.timeMs + 750 }));
+    expect(localVerdict(waitsThere).fix).toBe("rhythm");
+    expect(troubleSpots(waitsThere, "rhythm")).toEqual([]);
+    // Stopping there in the first round is about that note.
+    expect(troubleSpots(take(twice, (n, i) => (i < 5 ? n : null)), "stopped")).toEqual([5]);
+  });
   it("aren't a place when it goes wrong all over", () => {
     const m = take(walk, wrongAt(0, 2, 3, 5, 6));
     expect(troubleSpots(m, "wrong_notes")).toEqual([]);

@@ -13,7 +13,7 @@
  *    the coach's voice does turn up. The "I'm on headphones" switch says so from the start.
  */
 
-import { cutsIn, isEcho, isShortTalk, parseIntent, saidOver, soundsLike } from "./intents";
+import { asDigits, cutsIn, isEcho, isShortTalk, parseIntent, saidOver, soundsLike } from "./intents";
 
 /** Speech that starts this soon after the coach stops is treated as said over it. */
 const TAIL_MS = 700;
@@ -45,12 +45,13 @@ export interface Verdict {
 }
 
 const wordsOf = (s: string) => s.trim().split(/\s+/).filter(Boolean);
-const plain = (w: string) => w.toLowerCase().replace(/[^a-z0-9#']/g, "");
+const plain = (w: string) => asDigits(w.toLowerCase().replace(/[^a-z0-9#']/g, ""));
 
 export class Ears {
   private spoken = "";
   private speaking = false;
-  private talkFrom = 0;
+  /** When this talk became audible, not when it was handed to the voice. */
+  private talkFrom: number | null = null;
   private quietAt = -Infinity;
   private lastSpokeAt = -Infinity;
   private began = new Map<number, { over: boolean; at: number; cut?: boolean }>();
@@ -65,10 +66,15 @@ export class Ears {
     if (!this.speaking) {
       if (now - this.lastSpokeAt > FORGET_MS) this.spoken = "";
       this.speaking = true;
-      this.talkFrom = now;
+      this.talkFrom = null;
       this.trace = false;
     }
     this.spoken = `${this.spoken} ${sentence}`.slice(-600);
+  }
+
+  /** A sentence has started coming out of the speakers. */
+  coachHeard(now: number): void {
+    if (this.speaking) this.talkFrom ??= now;
   }
 
   coachQuiet(now: number): void {
@@ -76,7 +82,7 @@ export class Ears {
     this.speaking = false;
     this.quietAt = this.lastSpokeAt = now;
     if (this.trace) this.silentTalks = 0;
-    else if (this.listening && now - this.talkFrom >= TALK_MS) this.silentTalks++;
+    else if (this.listening && this.talkFrom !== null && now - this.talkFrom >= TALK_MS) this.silentTalks++;
   }
 
   /** The coach stopped because of them, so what comes next isn't its echo. */
@@ -151,7 +157,8 @@ export class Ears {
       if (wordsOf(text).length < 3) {
         if (!final) return null;
         const intent = parseIntent(text);
-        if (isShortTalk(text) || (intent !== null && intent.type !== "ask")) return text;
+        // Nothing this short may end the lesson: "that's it" is something the coach says too.
+        if (isShortTalk(text) || (intent !== null && intent.type !== "ask" && intent.type !== "end")) return text;
       }
     }
     this.trace = true;

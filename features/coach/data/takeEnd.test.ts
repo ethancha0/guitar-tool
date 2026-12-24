@@ -42,19 +42,29 @@ describe("the end of a take with the click", () => {
   });
 });
 
+/** The first `n` notes as written. */
+const heard = (ex: Exercise, n: number) => expandExercise(ex).slice(0, n);
+
 describe("the silence that ends a take without the click", () => {
   it("is the usual 1.5 s for ordinary notes", () => {
-    expect(silenceSec(line(1, 8, 80), 3)).toBe(1.5);
-    expect(silenceSec(null, 3)).toBe(1.5);
+    expect(silenceSec(line(1, 8, 80), heard(line(1, 8, 80), 3))).toBe(1.5);
+    expect(silenceSec(null, [])).toBe(1.5);
   });
   it("is longer than the gap between long notes, until they've all been played", () => {
     const whole = line(4, 4, 60);
-    expect(silenceSec(whole, 1)).toBeGreaterThan(4);
-    expect(silenceSec(whole, 4)).toBe(1.5);
-    expect(silenceSec(line(4, 4, 40), 1)).toBeLessThanOrEqual(6);
+    expect(silenceSec(whole, heard(whole, 1))).toBeGreaterThan(4);
+    expect(silenceSec(whole, heard(whole, 4))).toBe(1.5);
+    expect(silenceSec(line(4, 4, 40), heard(line(4, 4, 40), 1))).toBeLessThanOrEqual(6);
+  });
+  it("is the usual one after a knocked string, and when a count-in is waiting for them to stop", () => {
+    const whole = line(4, 4, 60);
+    for (const midi of [null, 41]) expect(silenceSec(whole, [{ midi }])).toBe(1.5);
+    // Heard an octave up, it's still the first note.
+    expect(silenceSec(whole, [{ midi: 40 }])).toBeGreaterThan(4);
+    expect(silenceSec(whole, heard(whole, 2), true)).toBe(1.5);
   });
   it("counts the rest before a repeat", () => {
-    expect(silenceSec(line(1, 1, 60, 4), 1)).toBeGreaterThan(4);
+    expect(silenceSec(line(1, 1, 60, 4), heard(line(1, 1, 60, 4), 1))).toBeGreaterThan(4);
   });
   it.each([0.5, 0.001])("four whole notes at 60 bpm are one take (string level %s)", (level) => {
     const ex = line(4, 4, 60);
@@ -66,7 +76,7 @@ describe("the silence that ends a take without the click", () => {
         seg.note(t);
         played++;
       }
-      if (seg.tick(t, level, silenceSec(ex, played))) ends++;
+      if (seg.tick(t, level, silenceSec(ex, heard(ex, played)))) ends++;
     }
     expect(ends).toBe(1);
   });

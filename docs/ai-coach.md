@@ -55,7 +55,7 @@ take, then the next tempo. It used to be called quiet mode.
    silence with 3+ notes skipped, or when you speak. `takeBuffer.ts` keeps the last 75 s of
    samples for the sound checks.
    Playing with no click (1.5 s of silence ends it, longer while an exercise with long notes isn't
-   finished: `silenceSec`) is still checked
+   finished and no count-in is waiting: `silenceSec`) is still checked
    against the set exercise or section: `alignFree` in `match.ts` lines the
    notes up by pitch and fits your own tempo. If under half the notes line up,
    it's free play: logged, **not commented on**, and attached to your next
@@ -270,8 +270,16 @@ five tables at the end of `supabase/schema.sql`.
   neighbours are looped four times, 10 bpm slower; one clean loop gives the whole thing back at
   the old speed. A mistake with no place (behind the click, wobbling) gets a click 10 bpm slower.
   Four takes with the same mistake, three missed loops or a third loop of the same line go to
-  Claude with `take.stuck`. One-word mode just slows down. Bars of a song aren't counted while
+  Claude with `take.stuck`. Bars of a song aren't counted while
   their hard notes are looped. Takes without the click, and takes they talked over, don't count.
+  Where Claude isn't there to decide (one-word mode, or it can't be reached), three missed loops
+  lead back to the whole thing, slower (`Practice.alone`): without that it looped for ever. Going into
+  a loop or out of it is never handed to Claude for a look at their hands, which lost the way back.
+  A slip at the turn into the next round isn't looped, because the loop wouldn't contain it.
+- **What the coach just said it will play is already set** (`setUp`): the new speed or loop goes on the
+  stand before the sentence is spoken, so "again" or a question that cuts it off still leads to it.
+  The screen follows when the talking ends. Playing the old line over that sentence, without the
+  click, counts as playing around: they haven't seen the new notes.
 - **No line is said twice running.** Each problem has two or three wordings, all in
   `practice.ts`; "slower" is said exactly when the click will be slower (tested).
 - **Stopping partway isn't missing notes** (`stoppedAt`): a take that ends in four or more

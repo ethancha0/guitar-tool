@@ -121,9 +121,9 @@ export function countsAlong(text: string): boolean {
  * interrupting itself.
  */
 export function isEcho(heard: string, spoken: string): boolean {
-  const h = norm(heard).split(" ").filter(Boolean);
+  const h = norm(heard).split(" ").filter(Boolean).map(asDigits);
   if (!h.length) return true;
-  const said = new Set(norm(spoken).split(" "));
+  const said = new Set(norm(spoken).split(" ").map(asDigits));
   const inside = h.filter((w) => said.has(w)).length;
   return inside / h.length >= 0.6;
 }
@@ -166,6 +166,10 @@ export function cutsIn(text: string): boolean {
   return hasWake(text) || CUT_IN.test(t) || isShortTalk(text) || t.includes(" ") || (intent !== null && intent.type !== "ask");
 }
 
+const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+/** The coach's "4 of 8" can come back as "four of eight". */
+export const asDigits = (word: string) => (NUMBERS.includes(word) ? String(NUMBERS.indexOf(word)) : word);
+
 /** Half a word, or a word with an ending: "again" and "against", "slow" and "slower". */
 export const soundsLike = (said: string, heard: string) => said.startsWith(heard) || (said.length >= 4 && heard.startsWith(said));
 
@@ -178,8 +182,8 @@ export const soundsLike = (said: string, heard: string) => said.startsWith(heard
 export function saidOver(heard: string, spoken: string): string | null {
   if (hasWake(heard)) return wakeOnward(heard);
   const words = heard.trim().split(/\s+/).filter((w) => norm(w));
-  const h = words.map(norm);
-  const s = norm(spoken).split(" ").filter(Boolean);
+  const h = words.map((w) => asDigits(norm(w)));
+  const s = norm(spoken).split(" ").filter(Boolean).map(asDigits);
   const known = new Set(s);
   const pairs = new Set(s.slice(1).map((w, i) => `${s[i]} ${w}`));
   const triples = new Set(s.slice(2).map((w, i) => `${s[i]} ${s[i + 1]} ${w}`));

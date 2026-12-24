@@ -7,7 +7,7 @@
  */
 
 import { exerciseKey } from "./demo";
-import { LEGATO, noteName, type Exercise } from "./exercise";
+import { LEGATO, noteName, type Exercise, type ExpectedNote } from "./exercise";
 import { rhythmSlip, type NoteMatch } from "./match";
 import { localVerdict, MIN_TAKE_BPM, nextGo, stoppedAt, whereWords, type FixKind, type LocalVerdict, type TakeMeasurements } from "./takeSummary";
 
@@ -26,13 +26,15 @@ const MAX_DRILLS = 2;
 export function troubleSpots(m: TakeMeasurements, fix: FixKind): number[] {
   if (!m.match || !m.exercise) return [];
   const spots = (ns: readonly NoteMatch[]) => [...new Set(ns.map((n) => n.expected.index))].sort((a, b) => a - b);
+  // Going round again is what went wrong, and looping the first notes doesn't practise that.
+  const spot = (e: ExpectedNote) => (e.index === 0 && e.rep > 0 ? [] : [e.index]);
   if (fix === "rhythm") {
     const slip = rhythmSlip(m.match.notes);
-    return slip ? [slip.at.expected.index] : [];
+    return slip ? spot(slip.at.expected) : [];
   }
   if (fix === "stopped") {
     const at = stoppedAt(m.match.notes);
-    return at ? [at.before.index] : [];
+    return at ? spot(at.before) : [];
   }
   if (fix !== "wrong_notes" && fix !== "missed") return [];
   const bad = spots(m.match.notes.filter((n) => n.verdict === "wrong" || n.verdict === "missed"));
@@ -50,10 +52,14 @@ export function hardNotes(ex: Exercise, index: number): Exercise | null {
     .filter((n) => n.beat >= beats[from] && n.beat <= beats[from + 2])
     .map((n) => ({ ...n, beat: n.beat - beats[from], technique: n.beat === beats[from] && LEGATO.has(n.technique) ? ("pluck" as const) : n.technique }));
   const span = Math.max(...notes.map((n) => n.beat + n.beats));
+  // The ghosts between them come along: playing one is never a mistake.
+  const ghosts = ex.ghosts?.filter((g) => g.beat >= beats[from] && g.beat < beats[from] + span).map((g) => ({ ...g, beat: g.beat - beats[from] }));
   return {
     label: `Hard notes: ${ex.label.replace(/^Hard notes: /, "")}`.slice(0, 60),
     notes,
-    bpm: Math.max(MIN_TAKE_BPM, ex.bpm - SLOWER_BY),
+    ...(ghosts?.length ? { ghosts } : null),
+    // A song at half speed can be under the slowest a take is slowed to: never faster than it was.
+    bpm: Math.min(ex.bpm, Math.max(MIN_TAKE_BPM, ex.bpm - SLOWER_BY)),
     reps: LOOPS,
     // Half bars, so a short loop isn't mostly waiting.
     beatsPerBar: ex.beatsPerBar % 2 === 0 && span <= 2 ? 2 : ex.beatsPerBar,
@@ -62,7 +68,10 @@ export function hardNotes(ex: Exercise, index: number): Exercise | null {
 
 const lastSentence = (say: string) => say.split(/(?<=[.!?])\s+/).at(-1)!;
 /** Lower speed has to be said, or the click is a surprise. */
-const slowed = (say: string) => (/slow/i.test(say) ? say : say === lastSentence(say) ? `${say} A bit slower this time.` : `${say.replace(/[.!]$/, "")}, a bit slower.`);
+const slowed = (line: string) => {
+  const say = line.replace("Same speed, and play", "Slower, and play");
+  return /slow/i.test(say) ? say : say === lastSentence(say) ? `${say} A bit slower this time.` : `${say.replace(/[.!]$/, "")}, a bit slower.`;
+};
 
 /** Different ways to say the same verdict, the first being `localVerdict`'s own. */
 function waysToSay(v: LocalVerdict, m: TakeMeasurements): string[] {
@@ -122,7 +131,8 @@ const SPOT_AGAIN: Partial<Record<FixKind, string[]>> = {
   stopped: ["Same place again. Let's loop just those notes, slower.", "That's where it goes wrong. Only that bit now, slower."],
 };
 const NOTE_AGAIN = ["Same note again. Let's loop just those notes, slower.", "That one keeps going wrong. Only that bit now, slower."];
-const BACK = ["That's it. Now the whole thing.", "Got it. Back to the whole line."];
+/** Never "that's it": coming back through the mic, that ends the lesson. */
+const BACK = ["There you go. Now the whole thing.", "Got it. Back to the whole line."];
 
 /** The measurement leaves nothing to weigh up. The rest (sound, hands, notes nobody could name) is worth Claude's look. */
 const OBVIOUS: ReadonlySet<FixKind> = new Set(["clean", "wrong_notes", "missed", "stopped", "rhythm", "rushing", "dragging", "uneven_timing"]);
@@ -174,6 +184,18 @@ export class Practice {
     return whole;
   }
 
+  /**
+   * What the browser does when Claude isn't there to decide, or isn't asked (one-word mode):
+   * out of a loop that doesn't help, or it goes round for ever. Otherwise the step as it is.
+   */
+  alone(s: Step): Step {
+    if (!s.stuck || !this.whole) return s;
+    const whole = this.leave()!;
+    const bpm = Math.min(whole.bpm, Math.max(MIN_TAKE_BPM, whole.bpm - SLOWER_BY));
+    const slower = bpm < whole.bpm;
+    return { ...s, say: slower ? "Leave those notes for now. The whole thing, a bit slower." : "Leave those notes for now. Back to the whole thing.", word: slower ? "All of it, slower." : "All of it.", bpm, exercise: { ...whole, bpm }, change: "whole" };
+  }
+
   /** One of these, each in turn, and never the one said last. */
   private pick(what: string, ways: readonly string[]): string {
     let n = this.turn.get(what) ?? 0;
@@ -213,7 +235,7 @@ export class Practice {
         return { ...plain, say: this.pick("back", BACK), word: "Clean. All of it.", bpm: whole.bpm, exercise: whole, change: "whole" };
       }
       const up = go.bpm !== null && go.bpm > ex.bpm;
-      return { ...plain, say: this.pick("clean", up ? [go.say, `Clean. Up to ${go.bpm}.`, `That's it. ${go.bpm} now.`] : [go.say, "Clean. Same again.", "That's it. Once more."]) };
+      return { ...plain, say: this.pick("clean", up ? [go.say, `Clean. Up to ${go.bpm}.`, `There you go. ${go.bpm} now.`] : [go.say, "Clean. Same again.", "There you go. Once more."]) };
     }
 
     const spots = troubleSpots(m, v.fix);
