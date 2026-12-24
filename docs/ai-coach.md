@@ -515,7 +515,10 @@ One rule from the owner: simple, and one thing at a time.
 ## When it gets messy (`turns.ts`)
 
 - **A touched string isn't playing.** While the coach talks or is about to count in,
-  it takes three notes within 1.5 s to interrupt it (`PlayGate`).
+  it takes three notes close together to interrupt it (`PlayGate`): within 1.5 s, or within two beats
+  of the exercise on screen plus 0.3 s when that is longer, up to 3 s (`gateWindowSec`). With a
+  plain 1.5 s, quarter notes under 80 bpm never got through, so a beginner playing slowly
+  couldn't interrupt and the click started on top of them. Not tried with a real hand on real strings.
 - **Playing over it silences the reply, it doesn't cancel it.** The exercise still
   arrives and is counted in once they stop (`lateArmRef`). Speaking does cancel it.
 - **Talking again before the answer:** if nothing was said yet it was one question

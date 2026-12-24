@@ -10,13 +10,26 @@ import { MAX_TURNS, type Turn } from "./protocol";
 export const GATE_NOTES = 3;
 export const GATE_WINDOW_SEC = 1.5;
 
+/** The window never grows past this: three knocks spread over longer aren't playing. */
+const GATE_WINDOW_MAX_SEC = 3;
+
+/**
+ * How close three notes must be to count as playing. Three notes a beat apart span two
+ * beats, which at a beginner's tempo is longer than the plain window: quarter notes
+ * under 80 bpm never got through it. So the window follows the exercise on screen.
+ */
+export function gateWindowSec(bpm: number | null): number {
+  if (!bpm) return GATE_WINDOW_SEC;
+  return Math.min(GATE_WINDOW_MAX_SEC, Math.max(GATE_WINDOW_SEC, (2 * 60) / bpm + 0.3));
+}
+
 /** While the coach talks or is about to count in, only real playing gets through. */
 export class PlayGate {
   private times: number[] = [];
 
   /** Returns when the playing began, once it is clearly playing; else null. */
-  note(time: number): number | null {
-    this.times = [...this.times.filter((t) => time - t <= GATE_WINDOW_SEC), time];
+  note(time: number, windowSec = GATE_WINDOW_SEC): number | null {
+    this.times = [...this.times.filter((t) => time - t <= windowSec), time];
     if (this.times.length < GATE_NOTES) return null;
     const first = this.times[0];
     this.times = [];

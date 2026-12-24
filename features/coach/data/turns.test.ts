@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isHandQuestion, parseIntent } from "./intents";
 import { MAX_TURNS, type Turn } from "./protocol";
-import { addTurns, cutOff, median, OwedCountIn, PlayGate, TurnTimer, withoutTalk, type OpenTurn } from "./turns";
+import { addTurns, cutOff, gateWindowSec, median, OwedCountIn, PlayGate, TurnTimer, withoutTalk, type OpenTurn } from "./turns";
 
 describe("playing over the coach", () => {
   it("a hand landing on the strings isn't playing; three quick notes are", () => {
@@ -14,6 +14,24 @@ describe("playing over the coach", () => {
     expect(g.note(5)).toBe(4);
     // It starts over after letting playing through.
     expect(g.note(5.1)).toBeNull();
+  });
+
+  it("slow playing is playing too: the window follows the exercise's tempo", () => {
+    // Quarter notes at 60 bpm are a second apart. Three of them never fit in 1.5 s.
+    const slow = new PlayGate();
+    const w = gateWindowSec(60);
+    expect(slow.note(10, w)).toBeNull();
+    expect(slow.note(11, w)).toBeNull();
+    expect(slow.note(12, w)).toBe(10);
+    for (const bpm of [50, 60, 70, 80, 100, 120]) {
+      const g = new PlayGate();
+      const beat = 60 / bpm;
+      expect([0, 1, 2].map((i) => g.note(i * beat, gateWindowSec(bpm))).at(-1), `${bpm} bpm`).toBe(0);
+    }
+    // Never shorter than before, never so long that three knocks in passing count.
+    expect(gateWindowSec(160)).toBe(1.5);
+    expect(gateWindowSec(null)).toBe(1.5);
+    expect(gateWindowSec(30)).toBe(3);
   });
 });
 

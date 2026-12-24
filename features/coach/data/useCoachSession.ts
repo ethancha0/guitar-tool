@@ -47,7 +47,7 @@ import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
 import { deadNotes, localVerdict, nextGo, nothingHeard, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
-import { addTurns, cutOff, isBump, median, OwedCountIn, PlayGate, TAKE_NOTES, TurnTimer, withoutTalk, type OpenTurn, type Talk, type TurnTiming } from "./turns";
+import { addTurns, cutOff, gateWindowSec, isBump, median, OwedCountIn, PlayGate, TAKE_NOTES, TurnTimer, withoutTalk, type OpenTurn, type Talk, type TurnTiming } from "./turns";
 import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 import { captureFrame, trackHands } from "./handTracker";
 
@@ -1309,7 +1309,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
         // counts in once they stop.
         if (mouth().speakingRef.current || showRef.current || (pendingArmRef.current && !segRef.current.playing)) {
           if (!segRef.current.playing) {
-            const began = gateRef.current.note(from);
+            const began = gateRef.current.note(from, gateWindowSec(exerciseRef.current?.bpm ?? null));
             if (began === null) return;
             from = began;
           }
