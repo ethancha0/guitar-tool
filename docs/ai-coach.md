@@ -245,8 +245,11 @@ five tables at the end of `supabase/schema.sql`.
 - **Verdict order** (`localVerdict`): nothing played → clean (+5 BPM) → stopped → wrong
   notes → missed (−10 BPM if over 25% bad) → technique → rushing/dragging (bias
   and mean both ≥ 30 ms) → uneven → sound → posture.
-- **Stopping partway isn't missing notes** (`stoppedAt`): a take that ends in two or more
-  written notes nobody played, after at least two that were, is "stopped". The verdict says
+- **Stopping partway isn't missing notes** (`stoppedAt`): a take that ends in four or more
+  written notes nobody played (or two or three, if that's a third of the take), after at least
+  two that were, is "stopped". Fewer at the end may only have been too quiet, so the coach says
+  "The last two notes didn't come through" and keeps the speed. The part before the stop is
+  praised only if it was right and in time. The verdict says
   where ("You stopped before fret 5 on the A string, 4 of 8 notes in"), names a wrong note
   from the part that was played if there is one, and keeps the speed. It used to be "A few
   notes didn't come through. Try it a little slower", 10 BPM down, for a first half played
@@ -509,7 +512,8 @@ One rule from the owner: simple, and one thing at a time.
   It is written after every judged take (`lessonSoFar`: what was worked on and what the last
   take still needed), and replaced by the review's recap when the lesson is ended on purpose.
   It used to be written only then, and only if the review answered, so a closed tab left
-  nothing. Weak spots and the saved session still need "that's it for today" and the review.
+  nothing. One or two takes don't replace a reviewed recap (`saveLessonSoFar`), or opening the
+  coach for a minute would wipe it. Weak spots and the saved session still need "that's it for today" and the review.
 - `progress`: this take against the last one of the same exercise.
 - Stills from *during* the take, every 1.2 s, cropped to the hands (`handCrop`, up to
   8 kept and spread out). A hand question sends some of these plus one from now,

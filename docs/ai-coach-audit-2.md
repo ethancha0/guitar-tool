@@ -181,3 +181,14 @@ Steps 4, 5 and 8 now check fixes made in this branch; the rest look for what is 
   better fix is to let Claude say whether to count in, which is a prompt change.
 - Every fix was checked with stand-ins: a pretend player, fed-in words, a stand-in for Claude
   and for OpenAI. None was tried with a real bass, microphone or voice.
+
+## After the merge: four fixes to the fixes (24 Dec)
+
+Found while reviewing this branch. All four have tests; none was tried with a real bass.
+
+| From | What was wrong | Now |
+| --- | --- | --- |
+| A1 | The count-in line landed between an `if` and its `else`, so a stretch of talk closed as it opened. A voice in the bass input counted as notes after the first second. | `trackTalk` in `turns.ts` |
+| C2 | Two quiet notes at the end of 8 were "You stopped", and a late first half was "Good as far as you went". | `stoppedAt` needs four, or a third of the take; praise only what was right and in time |
+| A2 | When Claude couldn't answer a question, the count-in it cancelled never came back. | It comes back |
+| A6 | One take replaced the last lesson's reviewed recap. | It takes three |

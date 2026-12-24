@@ -26,7 +26,7 @@ import type { TrackTab } from "@/features/player/data/trackSynth";
 import { makeClickTrack } from "@/features/drills/data/drills";
 import { analyzeTake, habitReason, straysSoFar, type HandSample, type RawNote, type TakeResult } from "./analyzeTake";
 import { loadUsage, reviewSession, streamCoach, type CoachUsage } from "./coachApi";
-import { loadLastLesson, loadWeakSpots, saveLastLesson, saveSession, saveWeakSpots, type CoachSetup, type StoredTake } from "./coachStore";
+import { loadLastLesson, loadWeakSpots, saveLastLesson, saveLessonSoFar, saveSession, saveWeakSpots, type CoachSetup, type StoredTake } from "./coachStore";
 import { expandExercise, expandGhosts, totalBars, withBpm, type Exercise, type ExpectedNote } from "./exercise";
 import { capSentences, cutsIn, hasWake, heardDuring, isYes, parseIntent, speechCounts } from "./intents";
 import type { HeardPhrase } from "./liveRules";
@@ -702,7 +702,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (failed && !text) {
         // Claude can't be reached: the browser's own verdict, and the lesson goes on by itself.
         const go = opts.take ? nextGo(localVerdict(lastTakeMeasurementsRef.current!), exerciseRef.current?.bpm ?? null, ceiling()) : null;
-        text = go?.say ?? "I can't reach the coach right now. Try again in a moment.";
+        text = go?.say ?? "I can't reach the coach right now. Ask me again in a bit.";
         setCaption(text);
         say("coach", text);
         if (!muted()) {
@@ -735,7 +735,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       }
       // After hearing the mistake, it's their turn to fix it.
       if (replay && exerciseRef.current) arm = true;
-      const resume = owedRef.current.due({ exercise: exerciseRef.current !== null, armed: arm }) && kind === "question" && !failed;
+      const resume = owedRef.current.due({ exercise: exerciseRef.current !== null, armed: arm }) && kind === "question";
       if (arm || resume) await armAfterSpeech(localNext, replay ?? undefined);
       else {
         await mouth().flush();
@@ -959,7 +959,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       return;
     }
     // Kept now, not only at "that's it for today": a closed tab is how most lessons end.
-    saveLastLesson({ at: Date.now(), ...lessonSoFar(storedTakesRef.current.length, m) });
+    saveLessonSoFar({ at: Date.now(), ...lessonSoFar(storedTakesRef.current.length, m) }, storedTakesRef.current.length);
     const learnedNow = track(result);
     cleanRunRef.current = attempt && localVerdict(m).fix === "clean" ? cleanRunRef.current + 1 : 0;
 

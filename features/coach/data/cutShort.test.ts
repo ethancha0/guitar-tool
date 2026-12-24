@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeTake } from "./analyzeTake";
-import { loadLastLesson, saveLastLesson } from "./coachStore";
+import { loadLastLesson, saveLastLesson, saveLessonSoFar } from "./coachStore";
 import { cutShortOf, findCut } from "./cutShort";
 import { expandExercise, type Exercise } from "./exercise";
 import { isLiveRequest } from "./protocol";
@@ -59,6 +59,24 @@ describe("the last lesson", () => {
     expect(loadLastLesson(0)).toBeNull();
     saveLastLesson({ at: 0, recap: "Steadier. Next, muting.", exercise: "walk @ 65 bpm" });
     expect(loadLastLesson(2 * 86_400_000)).toEqual({ daysAgo: 2, recap: "Steadier. Next, muting.", exercise: "walk @ 65 bpm" });
+  });
+  it("a take or two doesn't wipe the last reviewed lesson, three do", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } });
+    const recap = () => loadLastLesson(0)?.recap;
+    const soFar = (n: number) => saveLessonSoFar({ at: 0, recap: `${n} takes`, exercise: null }, n);
+    // Nothing kept yet: even one take is worth keeping.
+    soFar(1);
+    expect(recap()).toBe("1 takes");
+    saveLastLesson({ at: 0, recap: "Reviewed.", exercise: null });
+    soFar(1);
+    soFar(2);
+    expect(recap()).toBe("Reviewed.");
+    soFar(3);
+    expect(recap()).toBe("3 takes");
+    // An unfinished lesson isn't protected from the next one.
+    soFar(1);
+    expect(recap()).toBe("1 takes");
   });
   it("a malformed one is refused by the server", () => {
     const req = { kind: "question", personality: "friend", quiet: false, mode: "coach", history: [], words: "hi", take: null, takeLines: [], weakSpots: [], exercise: null, tab: null, frames: [], handQuestion: false };

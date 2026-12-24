@@ -111,6 +111,23 @@ export function saveLastLesson(last: { at: number; recap: string; exercise: stri
   }
 }
 
+/** Takes before an unfinished lesson says more than the review of the one before it. */
+const TAKES_TO_REPLACE = 3;
+
+/**
+ * Kept after every take, for a lesson that ends with a closed tab. Opening the coach for a
+ * take or two must not wipe the reviewed recap of the last real lesson.
+ */
+export function saveLessonSoFar(last: { at: number; recap: string; exercise: string | null }, takes: number): void {
+  try {
+    const old = JSON.parse(window.localStorage.getItem(LAST_KEY) ?? "null");
+    if (takes < TAKES_TO_REPLACE && typeof old?.recap === "string" && old.reviewed !== false) return;
+    window.localStorage.setItem(LAST_KEY, JSON.stringify({ ...last, reviewed: false }));
+  } catch {
+    saveLastLesson(last);
+  }
+}
+
 let warned = false;
 function warnOnce(what: string, err: unknown) {
   if (warned) return;
