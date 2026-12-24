@@ -154,6 +154,19 @@ describe("the words", () => {
       expect(s.say).not.toMatch(/83/);
     }
   });
+  it("read well when it gets slower", () => {
+    const p = new Practice();
+    let ex = walk;
+    const said: string[] = [];
+    // The A string's open note, wrong every time, wherever it turns up.
+    for (let k = 0; k < 8; k++) {
+      const s = p.after(take(ex, (n, i) => (ex.notes[i % ex.notes.length].string === 2 && ex.notes[i % ex.notes.length].fret === 0 ? { ...n, midi: n.midi! + 1 } : n)), null);
+      said.push(s.say);
+      ex = then(ex, s);
+    }
+    expect(said.join(" ")).toMatch(/One to look for: the open note on the A string, an A\./);
+    expect(said.join(" ")).not.toMatch(/\ba A\b|, an? [A-G]#?, a bit slower/);
+  });
   it("the first time are the verdict's own", () => {
     const m = take(walk, wrongAt(4));
     expect(new Practice().after(m, null).say).toBe(localVerdict(m).say);

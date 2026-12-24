@@ -62,7 +62,7 @@ export function hardNotes(ex: Exercise, index: number): Exercise | null {
 
 const lastSentence = (say: string) => say.split(/(?<=[.!?])\s+/).at(-1)!;
 /** Lower speed has to be said, or the click is a surprise. */
-const slowed = (say: string) => (/slow/i.test(say) ? say : `${say.replace(/[.!]$/, "")}, a bit slower.`);
+const slowed = (say: string) => (/slow/i.test(say) ? say : say === lastSentence(say) ? `${say} A bit slower this time.` : `${say.replace(/[.!]$/, "")}, a bit slower.`);
 
 /** Different ways to say the same verdict, the first being `localVerdict`'s own. */
 function waysToSay(v: LocalVerdict, m: TakeMeasurements): string[] {
@@ -73,7 +73,7 @@ function waysToSay(v: LocalVerdict, m: TakeMeasurements): string[] {
   switch (v.fix) {
     case "wrong_notes": {
       const e = first("wrong")!;
-      return [v.say, `Check your finger before the ${noteName(e.midi)}: ${whereWords(e)}.`, `One to look for: ${whereWords(e)}, a ${noteName(e.midi)}.`];
+      return [v.say, `Check your finger before the ${noteName(e.midi)}: ${whereWords(e)}.`, `One to look for: ${whereWords(e)}, ${/^[AEF]/.test(noteName(e.midi)) ? "an" : "a"} ${noteName(e.midi)}.`];
     }
     case "missed":
       if (s.missed > 1) return [v.say, "Some notes got lost. Let every one of them ring.", "A few didn't sound. Finger down first, then pluck."];

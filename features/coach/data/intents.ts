@@ -167,7 +167,7 @@ export function cutsIn(text: string): boolean {
 }
 
 /** Half a word, or a word with an ending: "again" and "against", "slow" and "slower". */
-const soundsLike = (said: string, heard: string) => said.startsWith(heard) || (said.length >= 4 && heard.startsWith(said));
+export const soundsLike = (said: string, heard: string) => said.startsWith(heard) || (said.length >= 4 && heard.startsWith(said));
 
 /**
  * What the player said over the coach, or null when it's only the coach's own voice from

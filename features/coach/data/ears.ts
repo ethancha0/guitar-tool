@@ -6,13 +6,14 @@
  *  - While the coach talks, and `TAIL_MS` after, only words that can't be the coach's count
  *    (`saidOver`): a command, a short request, or a few words of their own.
  *  - The recogniser is restarted when the coach goes quiet, so after that only the last words
- *    can still come back, and only for a moment.
+ *    can still come back, and only for a moment. Not while the player seems to be in the middle
+ *    of something (`midPhrase`): a restart would eat the start of their question.
  *  - If the coach has talked several times and the mic never picked any of it up, there is no
  *    echo here (earphones, or a computer that removes it). Then nearly everything counts, until
  *    the coach's voice does turn up. The "I'm on headphones" switch says so from the start.
  */
 
-import { cutsIn, isEcho, isShortTalk, parseIntent, saidOver } from "./intents";
+import { cutsIn, isEcho, isShortTalk, parseIntent, saidOver, soundsLike } from "./intents";
 
 /** Speech that starts this soon after the coach stops is treated as said over it. */
 const TAIL_MS = 700;
@@ -44,6 +45,7 @@ export interface Verdict {
 }
 
 const wordsOf = (s: string) => s.trim().split(/\s+/).filter(Boolean);
+const plain = (w: string) => w.toLowerCase().replace(/[^a-z0-9#']/g, "");
 
 export class Ears {
   private spoken = "";
@@ -56,6 +58,8 @@ export class Ears {
   private listening = false;
   /** Something came through the mic in this talk that wasn't clearly the player. */
   private trace = false;
+  /** The last word of what's being said over the coach right now. */
+  private lastOpen = "";
 
   coachSays(sentence: string, now: number): void {
     if (!this.speaking) {
@@ -80,9 +84,16 @@ export class Ears {
     this.quietAt = -Infinity;
   }
 
+  /** Someone is talking, and the last word wasn't the coach's. */
+  get midPhrase(): boolean {
+    const word = this.lastOpen;
+    return word !== "" && !wordsOf(this.spoken).some((w) => soundsLike(plain(w), word));
+  }
+
   /** A new recogniser: it starts counting from zero, and heard nothing of what came before. */
   restarted(): void {
     this.began.clear();
+    this.lastOpen = "";
     this.listening = true;
   }
 
@@ -108,6 +119,7 @@ export class Ears {
     const join = (ps: readonly HeardPiece[]) => ps.map((p) => p.text).join("").trim();
     const finished = join(pieces.filter((p) => p.final));
     const open = join(pieces.filter((p) => !p.final));
+    this.lastOpen = over ? plain(wordsOf(open).at(-1) ?? "") : "";
     if (o.headphones) {
       const all = join(pieces);
       return { cut: this.speaking && all !== "" && cutsIn(all), phrase: finished || null, interim: open };

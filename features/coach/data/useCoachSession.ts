@@ -1461,6 +1461,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
     flagCountsRef.current = new Map();
     cleanRunRef.current = 0;
     practiceRef.current = new Practice();
+    // The last lesson's take isn't "that" any more.
+    lastBundleRef.current = null;
     shownRef.current = new Set();
     startedRef.current = new Set();
     takeAudioRef.current = null;

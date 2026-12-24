@@ -162,6 +162,38 @@ describe("with the headphones switch on", () => {
   });
 });
 
+describe("a question begun just as the coach finishes", () => {
+  const open = (index: number, text: string) => [{ index, text, final: false }];
+  const talk = (heard: string) => {
+    const e = new Ears();
+    e.restarted();
+    e.coachSays(LINES[1], 0);
+    e.hear(open(0, heard), 2500, { headphones: false });
+    return e;
+  };
+  it("keeps the recogniser going, and the whole of it counts", () => {
+    const e = talk("why do");
+    expect(e.midPhrase).toBe(true);
+    e.coachQuiet(2600);
+    expect(e.hear([{ index: 0, text: "why do I keep missing this", final: true }], 4200, { headphones: false }).phrase).toBe("why do I keep missing this");
+  });
+  it("also after the coach's own words", () => {
+    const e = talk("play it again but how");
+    expect(e.midPhrase).toBe(true);
+    e.coachQuiet(2600);
+    expect(e.hear([{ index: 0, text: "play it again but how do I reach that far", final: true }], 4200, { headphones: false }).phrase).toContain("how do I reach that far");
+  });
+  it("isn't seen in the coach's voice, or in silence", () => {
+    for (const t of ["watch the F", "fret 3 on the", "play it aga", "D string play"]) expect(talk(t).midPhrase, t).toBe(false);
+    const e = talk("why do");
+    e.hear([{ index: 0, text: "why do", final: true }], 2600, { headphones: false });
+    expect(e.midPhrase).toBe(false);
+    e.hear(open(1, "why do"), 2700, { headphones: false });
+    e.restarted();
+    expect(e.midPhrase).toBe(false);
+  });
+});
+
 describe("cutting in", () => {
   it("happens on the first words, and the rest of the sentence is theirs", () => {
     const e = new Ears();

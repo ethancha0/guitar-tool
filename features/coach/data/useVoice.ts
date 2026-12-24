@@ -115,7 +115,7 @@ export function useVoice({ onPhrase, onBargeIn, onSound, expects, headphones = f
     if (was && !v) {
       ears.coachQuiet(performance.now());
       // Throw away whatever the recognizer heard of the coach; it restarts on its own.
-      if (recRef.current && !keepRecRef.current && !cbRef.current.headphones) {
+      if (recRef.current && !keepRecRef.current && !cbRef.current.headphones && !ears.midPhrase) {
         recRef.current.abort();
         setInterim("");
       }
