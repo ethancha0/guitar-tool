@@ -44,7 +44,7 @@ import {
 } from "./songPlan";
 import { todayHere, useSongPlan } from "./songPlanStore";
 import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
-import { deadNotes, localVerdict, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
+import { deadNotes, localVerdict, nextGo, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
 import { addTurns, cutOff, isBump, median, OwedCountIn, PlayGate, TAKE_NOTES, TurnTimer, withoutTalk, type OpenTurn, type Talk, type TurnTiming } from "./turns";
@@ -590,13 +590,15 @@ export function useCoachSession(deps: CoachSessionDeps) {
       lateArmRef.current = { next };
       return;
     }
+    // A click that began some other way is being played to: its notes stay as they are.
+    if (clickRef.current) return;
     next?.();
     startClick();
   }, [startClick, playExample, playReplay]);
 
   // --- talking to Claude ----------------------------------------------------------
   const ask = useCallback(
-    async (kind: LiveRequest["kind"], words: string | null, opts: { take?: TakeBundle | null; frames?: string[]; hand?: boolean; labels?: string[]; userLine?: string; heard?: HeardPhrase } = {}) => {
+    async (kind: LiveRequest["kind"], words: string | null, opts: { take?: TakeBundle | null; clicked?: boolean; frames?: string[]; hand?: boolean; labels?: string[]; userLine?: string; heard?: HeardPhrase } = {}) => {
       abortRef.current?.abort();
       stopShow();
       showNext();
@@ -697,14 +699,20 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (abort.signal.aborted) return;
       openRef.current = null;
       const userLine = turn.userLine;
+      let localNext: (() => void) | undefined;
       if (failed && !text) {
-        const fallback = opts.take ? localVerdict(lastTakeMeasurementsRef.current!).say : "I can't reach the coach right now. Try again in a moment.";
-        text = fallback;
+        // Claude can't be reached: the browser's own verdict, and the lesson goes on by itself.
+        const go = opts.take ? nextGo(localVerdict(lastTakeMeasurementsRef.current!), exerciseRef.current?.bpm ?? null, ceiling()) : null;
+        text = go?.say ?? "I can't reach the coach right now. Try again in a moment.";
         setCaption(text);
         say("coach", text);
         if (!muted()) {
           setPhase("speaking");
-          await mouth().speak(text);
+          mouth().feed(`${text} `);
+        }
+        if (go && go.bpm !== null && opts.clicked && exerciseRef.current) {
+          localNext = setTempo(go.bpm);
+          arm = true;
         }
       } else {
         say("coach", text.trim() || (arm ? "Here's the click." : "…"));
@@ -729,7 +737,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
       // After hearing the mistake, it's their turn to fix it.
       if (replay && exerciseRef.current) arm = true;
       const resume = owedRef.current.due({ exercise: exerciseRef.current !== null, armed: arm }) && kind === "question" && !failed;
-      if (arm || resume) await armAfterSpeech(undefined, replay ?? undefined);
+      if (arm || resume) await armAfterSpeech(localNext, replay ?? undefined);
       else {
         await mouth().flush();
         if (pendingArmRef.current) return;
@@ -782,10 +790,24 @@ export function useCoachSession(deps: CoachSessionDeps) {
     return learned;
   };
   const goalBpm = () => Math.round((writtenBpmRef.current * (planRef.current?.now().speed ?? 100)) / 100);
-  /** The local loop speeds up after a clean take, but not past the goal. */
-  const capped = (bpm: number) => {
-    const now = exerciseRef.current?.bpm ?? bpm;
-    return sectionRef.current && planRef.current && bpm > now && now <= goalBpm() ? Math.min(bpm, goalBpm()) : bpm;
+  /** The local loop speeds up after a clean take, but not past this (`nextGo`). */
+  const ceiling = () => (sectionRef.current && planRef.current ? goalBpm() : null);
+
+  /**
+   * Says a verdict the browser worked out itself, then counts in what follows: one path for
+   * one-word mode, live mode and Claude not answering. The count-in is asked for before the
+   * words are spoken, so "stop" said over them cancels it. Asked for afterwards, it began anyway.
+   */
+  const sayLocal = (line: string, o: { countIn: boolean; next?: () => void }) => {
+    setCaption(line);
+    setPhase("speaking");
+    mouth().feed(`${line} `);
+    if (o.countIn) return void armAfterSpeech(o.next);
+    void mouth()
+      .flush()
+      .then(() => {
+        if (phaseRef.current === "speaking") setPhase("listening");
+      });
   };
 
   /** Straight into today's bars, with no wait for Claude. */
@@ -945,37 +967,22 @@ export function useCoachSession(deps: CoachSessionDeps) {
       const onto = learnedNow ? todays(planRef.current!.now(), todayHere()).focus : null;
       const line = onto ? `${v.word}. Now ${onto.name}.` : v.word;
       say("coach", line);
-      setCaption(line);
-      setPhase("speaking");
-      void mouth().speak(line).then(() => {
-        if (phaseRef.current === "off") return;
-        // This mode keeps the loop going on its own: faster when clean, slower when not.
-        if (exerciseMode && onto) void armAfterSpeech(() => void applySection({ fromBar: onto.from, toBar: onto.to, speedPercent: onto.speed }));
-        else if (exerciseMode && exerciseRef.current && v.nextBpm) {
-          void armAfterSpeech(setTempo(capped(v.nextBpm)));
-        } else setPhase("listening");
-      });
+      // This mode keeps the loop going on its own: faster when clean, slower when not.
+      const bpm = exerciseRef.current ? nextGo(v, exerciseRef.current.bpm, ceiling()).bpm : null;
+      if (exerciseMode && onto) sayLocal(line, { countIn: true, next: () => void applySection({ fromBar: onto.from, toBar: onto.to, speedPercent: onto.speed }) });
+      else sayLocal(line, { countIn: exerciseMode && bpm !== null, next: bpm !== null ? setTempo(bpm) : undefined });
       return;
     }
     // Live: the verdict is already known here, so it's said at once instead of
     // waiting for Claude. Claude picks what comes after a run of clean takes.
     if (liveRef.current && !words && !learnedNow && cleanRunRef.current < CLEAN_RUN) {
-      const v = localVerdict(m);
+      // The sentence names the tempo the click will play, which a song's goal speed can hold back.
+      const go = nextGo(localVerdict(m), exerciseRef.current?.bpm ?? null, ceiling());
       say("app", line);
       liveRef.current.note(`Measured, the last take: ${line}`);
-      historyRef.current = addTurns(historyRef.current, { role: "user", text: `Take: ${line}` }, { role: "assistant", text: v.say });
-      storedTakesRef.current[storedTakesRef.current.length - 1].feedbackText = v.say;
-      setCaption(v.say);
-      setPhase("speaking");
-      mouth().feed(v.say);
-      if (exerciseMode && exerciseRef.current && v.nextBpm) void armAfterSpeech(setTempo(capped(v.nextBpm)));
-      else {
-        void mouth()
-          .flush()
-          .then(() => {
-            if (phaseRef.current === "speaking") setPhase("listening");
-          });
-      }
+      historyRef.current = addTurns(historyRef.current, { role: "user", text: `Take: ${line}` }, { role: "assistant", text: go.say });
+      storedTakesRef.current[storedTakesRef.current.length - 1].feedbackText = go.say;
+      sayLocal(go.say, { countIn: exerciseMode && exerciseRef.current !== null && go.bpm !== null, next: go.bpm !== null ? setTempo(go.bpm) : undefined });
       return;
     }
     if (cleanRunRef.current >= CLEAN_RUN) cleanRunRef.current = 0;
@@ -989,7 +996,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     }
     say("app", line);
     if (words && !heard) say("you", words);
-    void ask("take", words, { take: bundle, frames, labels, heard, userLine: `Take: ${line}${words ? `. Player said: "${words}"` : ""}` });
+    void ask("take", words, { take: bundle, clicked: exerciseMode, frames, labels, heard, userLine: `Take: ${line}${words ? `. Player said: "${words}"` : ""}` });
   };
 
   const setTempo = (bpm: number) => () => {

@@ -210,6 +210,17 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
   return { fix: "clean", word: "Clean", say: bpm ? `Clean. Again at ${bpm + 5}.` : "Clean.", nextBpm: bpm ? bpm + 5 : null };
 }
 
+/**
+ * What a verdict the browser gave itself leads to: the tempo of the next go, and the
+ * sentence with that tempo in it. `ceiling` is a song's goal speed: a clean take speeds
+ * up to it and not past it. The sentence must name the tempo the click will play.
+ */
+export function nextGo(v: LocalVerdict, now: number | null, ceiling: number | null): { say: string; bpm: number | null } {
+  if (v.nextBpm === null || now === null || ceiling === null || v.nextBpm <= now || now > ceiling || v.nextBpm <= ceiling) return { say: v.say, bpm: v.nextBpm };
+  const again = ceiling === now ? "Again at this speed." : `Again at ${ceiling}.`;
+  return { say: v.say.replace(`Again at ${v.nextBpm}.`, again), bpm: ceiling };
+}
+
 function problemTechnique(m: TakeMeasurements): string | null {
   const bad = m.techniques?.checks.find((c) => !c.ok && c.heard !== null);
   if (!bad?.problem) return null;

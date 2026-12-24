@@ -4,7 +4,7 @@ import { expandExercise, type Exercise } from "./exercise";
 import { capSentences, cutsIn, hasWake, heardDuring, isEcho, isHandQuestion, isYes, parseIntent, saidOver, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
 import { addCandidate, addStill, handCrop, pickKeyframes, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
 import { isLiveRequest, isReviewReply, isReviewRequest, type LiveRequest } from "./protocol";
-import { localVerdict, progressOf, takeBundle, takeLine } from "./takeSummary";
+import { localVerdict, nextGo, progressOf, takeBundle, takeLine } from "./takeSummary";
 import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 
 const ex: Exercise = {
@@ -64,6 +64,28 @@ describe("local verdict (quiet mode and the offline fallback)", () => {
     const v = localVerdict(take([0, 0, 0, 0], { drop: [1, 2] }).measurements);
     expect(v.fix).toBe("missed");
     expect(v.nextBpm).toBe(60);
+  });
+});
+
+describe("what follows a verdict the browser gave itself", () => {
+  const clean = localVerdict(take([3, -8, 10, 0]).measurements);
+
+  it("says the tempo that will be played, not one past the song's goal", () => {
+    // Goal speed is 72: the click plays 72, so "Again at 75." would be untrue.
+    expect(nextGo(clean, 70, 72)).toEqual({ say: "Clean. Again at 72.", bpm: 72 });
+    // Already at goal speed: it stays there.
+    const atGoal = localVerdict({ ...take([3, -8, 10, 0]).measurements, exercise: { ...ex, bpm: 72 } });
+    expect(nextGo(atGoal, 72, 72)).toEqual({ say: "Clean. Again at this speed.", bpm: 72 });
+  });
+
+  it("no goal, or already past it: the verdict's own tempo", () => {
+    expect(nextGo(clean, 70, null)).toEqual({ say: "Clean. Again at 75.", bpm: 75 });
+    expect(nextGo(clean, 70, 60)).toEqual({ say: "Clean. Again at 75.", bpm: 75 });
+  });
+
+  it("slowing down is never held back", () => {
+    const v = localVerdict(take([0, 0, 0, 0], { drop: [1, 2] }).measurements);
+    expect(nextGo(v, 70, 72)).toEqual({ say: v.say, bpm: 60 });
   });
 });
 

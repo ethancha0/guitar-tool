@@ -61,6 +61,13 @@ take, then the next tempo. It used to be called quiet mode.
    you hear if Claude fails, in live mode, or with "just tell me if it's right".
 7. `/api/coach/live` streams Claude's reply (SSE). "Just tell me if it's
    right" skips Claude: a chime, one word, and the next tempo picked locally.
+   Every verdict the browser gives by itself (one-word mode, live mode, and when Claude can't
+   be reached after a take) goes through one path, `sayLocal`: it asks for the count-in
+   *before* the words are spoken, so "stop" said over them cancels it. Asked for afterwards,
+   the click began anyway, at the new tempo. When Claude can't be reached the lesson now
+   goes on by itself; it used to say "Again at 85." and wait for ever. `nextGo` makes the
+   sentence name the tempo the click will play: a song's goal speed holds a clean take back,
+   and live mode said 85 while playing 80.
 8. "That's it for today" sends the session to `/api/coach/review` (Opus,
    structured output), which updates weak spots and speaks a short recap.
 
