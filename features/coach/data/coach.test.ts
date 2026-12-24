@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { analyzeTake, type RawNote } from "./analyzeTake";
 import { expandExercise, type Exercise } from "./exercise";
-import { capSentences, cutsIn, hasWake, isEcho, isHandQuestion, isYes, parseIntent, saidOver, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
+import { capSentences, cutsIn, hasWake, heardDuring, isEcho, isHandQuestion, isYes, parseIntent, saidOver, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
 import { addCandidate, addStill, handCrop, pickKeyframes, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
 import { isLiveRequest, isReviewReply, isReviewRequest, type LiveRequest } from "./protocol";
-import { localVerdict, progressOf, takeBundle, takeLine } from "./takeSummary";
+import { lessonSoFar, localVerdict, nextGo, nothingHeard, progressOf, stoppedAt, takeBundle, takeLine } from "./takeSummary";
 import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 
 const ex: Exercise = {
@@ -67,6 +67,79 @@ describe("local verdict (quiet mode and the offline fallback)", () => {
   });
 });
 
+describe("stopping partway through a take", () => {
+  it("isn't missed notes, and isn't a reason to slow down", () => {
+    const m = take([0, 0, 0, 0], { drop: [2, 3] }).measurements;
+    expect(stoppedAt(m.match!.notes)).toMatchObject({ played: 2, of: 4 });
+    const v = localVerdict(m);
+    expect(v.fix).toBe("stopped");
+    expect(v.say).toBe("Good as far as you went. You stopped before fret 2 on the G string, 2 of 4 notes in. Again, right to the end.");
+    expect(v.nextBpm).toBe(70);
+    expect(takeBundle(m)).toMatchObject({ local: { biggestFix: "stopped" }, stopped: { played: 2, of: 4, before: { string: "G", fret: 2 } } });
+  });
+
+  it("a mistake before the stop is still named", () => {
+    const t = take([0, 0, 0, 0], { drop: [3] });
+    expect(stoppedAt(t.measurements.match!.notes)).toBeNull();
+    const eight = { ...ex, reps: 4 };
+    const exp8 = expandExercise(eight);
+    const notes: RawNote[] = exp8.slice(0, 5).map((e, i) => ({ id: i, ctx: 10 + e.timeMs / 1000, timeMs: e.timeMs, midi: i === 2 ? e.midi + 2 : e.midi, cents: 0, kind: e.technique === "hammer" ? ("change" as const) : ("pluck" as const) }));
+    const m = analyzeTake({ mode: "coach", exercise: eight, expected: exp8, section: null, notes, samples: new Float32Array(0), sampleRate: 48000, samplesStart: 9.8, durationSec: 5, reference: {}, neck: null, cameraOn: false, hands: [], candidates: [], complete: true }).measurements;
+    const v = localVerdict(m);
+    expect(v.fix).toBe("stopped");
+    expect(v.say).toMatch(/^You stopped before fret 5 on the G string, 5 of 8 notes in\. Before that, watch the /);
+    expect(v.nextBpm).toBe(70);
+  });
+
+  it("notes missed in the middle are still missed notes", () => {
+    expect(localVerdict(take([0, 0, 0, 0], { drop: [1, 2] }).measurements).fix).toBe("missed");
+    expect(stoppedAt(take([0, 0, 0, 0], { drop: [0, 1, 2] }).measurements.match!.notes)).toBeNull();
+  });
+});
+
+describe("a count-in with no bass in it", () => {
+  it("only points at the cable when the bass hasn't been heard this lesson", () => {
+    expect(nothingHeard(false)).toMatch(/Check the cable/);
+    // They played a take a minute ago: the cable is fine, they're just not playing.
+    expect(nothingHeard(true)).not.toMatch(/cable|volume|didn't hear/);
+    expect(nothingHeard(true)).toMatch(/again/);
+  });
+});
+
+describe("the lesson so far, for one that ends without a goodbye", () => {
+  it("says what was worked on and what the last take needed", () => {
+    const missed = lessonSoFar(3, take([0, 0, 0, 0], { drop: [1, 2] }).measurements);
+    expect(missed.exercise).toBe("A to C @ 70 bpm");
+    expect(missed.recap).toBe("3 takes, and the lesson ended without a goodbye. Last worked on A to C at 70 bpm. The last take still needed this: A few notes didn't come through. Try it a little slower.");
+    const clean = lessonSoFar(1, take([3, -8, 10, 0]).measurements);
+    expect(clean.recap).toBe("1 take, and the lesson ended without a goodbye. Last worked on A to C at 70 bpm. The last take was clean.");
+    // Short enough to be read back whole (`loadLastLesson` cuts at 400).
+    expect(missed.recap.length).toBeLessThan(400);
+  });
+});
+
+describe("what follows a verdict the browser gave itself", () => {
+  const clean = localVerdict(take([3, -8, 10, 0]).measurements);
+
+  it("says the tempo that will be played, not one past the song's goal", () => {
+    // Goal speed is 72: the click plays 72, so "Again at 75." would be untrue.
+    expect(nextGo(clean, 70, 72)).toEqual({ say: "Clean. Again at 72.", bpm: 72 });
+    // Already at goal speed: it stays there.
+    const atGoal = localVerdict({ ...take([3, -8, 10, 0]).measurements, exercise: { ...ex, bpm: 72 } });
+    expect(nextGo(atGoal, 72, 72)).toEqual({ say: "Clean. Again at this speed.", bpm: 72 });
+  });
+
+  it("no goal, or already past it: the verdict's own tempo", () => {
+    expect(nextGo(clean, 70, null)).toEqual({ say: "Clean. Again at 75.", bpm: 75 });
+    expect(nextGo(clean, 70, 60)).toEqual({ say: "Clean. Again at 75.", bpm: 75 });
+  });
+
+  it("slowing down is never held back", () => {
+    const v = localVerdict(take([0, 0, 0, 0], { drop: [1, 2] }).measurements);
+    expect(nextGo(v, 70, 72)).toEqual({ say: v.say, bpm: 60 });
+  });
+});
+
 describe("take bundle", () => {
   it("carries totals, notes and the local pick, and nothing raw", () => {
     const r = take([0, 70, 0, 0]);
@@ -108,6 +181,24 @@ describe("voice intents", () => {
     expect(hasWake("Okay coach")).toBe(true);
     expect(stripWake("Hey coach, is this right?")).toBe("is this right?");
     expect(isHandQuestion("what should my hand look like")).toBe(true);
+  });
+
+  it("talking in the count-in counts, counting along doesn't", () => {
+    // Nothing is being played yet, so a question there is a question.
+    expect(speechCounts("wait which fret is it", "countin")).toBe(true);
+    expect(speechCounts("which string", "countin")).toBe(true);
+    expect(speechCounts("slower", "countin")).toBe(true);
+    expect(speechCounts("stop", "countin")).toBe(true);
+    expect(speechCounts("show me", "countin")).toBe(true);
+    for (const along of ["one two three four", "1 2 3 4", "one and two and", "okay", "here we go", "um", "ready"]) expect(speechCounts(along, "countin"), along).toBe(false);
+    // The click is already counting: "again" would only start it over.
+    expect(speechCounts("again", "countin")).toBe(false);
+    expect(heardDuring({ click: true, countIn: true, notes: 0, around: false })).toBe("countin");
+    // Once they play, it's a take, and only the wake phrase gets through.
+    expect(heardDuring({ click: true, countIn: true, notes: 2, around: false })).toBe("take");
+    expect(heardDuring({ click: true, countIn: false, notes: 0, around: false })).toBe("take");
+    expect(heardDuring({ click: false, countIn: false, notes: 0, around: true })).toBe("around");
+    expect(heardDuring({ click: false, countIn: false, notes: 0, around: false })).toBe("quiet");
   });
 
   it("the coach's own voice from the speakers is not a barge-in", () => {

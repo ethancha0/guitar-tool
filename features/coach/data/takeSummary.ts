@@ -47,6 +47,8 @@ export type FixKind =
   | "nothing"
   | "wrong_notes"
   | "missed"
+  /** They stopped partway. The notes after that weren't missed, they weren't tried. */
+  | "stopped"
   | "rhythm"
   | "technique"
   | "rushing"
@@ -120,6 +122,48 @@ export function rhythmWords(s: RhythmSlip, bpm: number | null): string {
   return s.playedMs > s.writtenMs ? `Right notes, but you waited too long before ${where}${after}.` : `Right notes, but you rushed into ${where}${after}.`;
 }
 
+/**
+ * Said after a count-in with no bass in it. The cable is only worth checking while the bass
+ * hasn't been heard at all this lesson; after that they are thinking, or have put it down.
+ */
+export function nothingHeard(heardBefore: boolean): string {
+  return heardBefore ? "No rush. Say “again” when you're ready." : "I didn't hear your bass. Check the cable and the volume, then say “again”.";
+}
+
+/**
+ * The lesson so far, kept after every judged take. A lesson that ends with a closed tab, or
+ * whose review never comes back, would otherwise leave nothing for tomorrow to pick up from.
+ * The review's own recap replaces this when there is one.
+ */
+export function lessonSoFar(takes: number, last: TakeMeasurements): { recap: string; exercise: string | null } {
+  const ex = last.exercise;
+  const v = localVerdict(last);
+  const on = last.section ? `bars ${last.section.fromBar}-${last.section.toBar} of ${last.section.song}` : ex ? `${ex.label} at ${ex.bpm} bpm` : "playing freely";
+  const need = v.fix === "clean" ? "The last take was clean." : `The last take still needed this: ${v.say}`;
+  return {
+    recap: `${takes} take${takes === 1 ? "" : "s"}, and the lesson ended without a goodbye. Last worked on ${on}. ${need}`.slice(0, 390),
+    exercise: ex ? `${ex.label} @ ${ex.bpm} bpm` : null,
+  };
+}
+
+/** A take that ends in this many notes nobody played was stopped, not played to the end. */
+const STOPPED_TAIL = 2;
+
+/**
+ * Where they stopped, when the take ends in written notes that nobody played. Those are not
+ * misses to slow down for: they weren't tried. Null when they played to the end (one last
+ * note gone is a missed note), or never got going.
+ */
+export function stoppedAt(notes: readonly NoteMatch[]): { played: number; of: number; before: ExpectedNote } | null {
+  const inOrder = [...notes].sort((a, b) => a.expected.timeMs - b.expected.timeMs);
+  let played = inOrder.length;
+  while (played > 0 && inOrder[played - 1].verdict === "missed") played--;
+  if (inOrder.length - played < STOPPED_TAIL || inOrder.slice(0, played).filter((n) => n.verdict !== "missed").length < 2) return null;
+  return { played, of: inOrder.length, before: inOrder[played].expected };
+}
+
+const whereWords = (e: ExpectedNote) => `${e.fret ? `fret ${e.fret}` : "the open note"} on the ${stringName(e.string)} string`;
+
 /** The one biggest problem, or clean. */
 export function localVerdict(m: TakeMeasurements): LocalVerdict {
   const bpm = m.exercise?.bpm ?? null;
@@ -137,6 +181,14 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
     const wrongShare = (s.wrong + s.missed) / s.expected;
     if (s.clean && !problemTechnique(m) && !soundProblem(m)) {
       return { fix: "clean", word: "Clean", say: bpm ? `Clean. Again at ${bpm + 5}.` : "Clean.", nextBpm: bpm ? bpm + 5 : null };
+    }
+    // Before anything about missed notes: they stopped. Same speed, and only what was played is judged.
+    const stop = stoppedAt(m.match!.notes);
+    if (stop) {
+      const first = [...m.match!.notes].sort((a, b) => a.expected.timeMs - b.expected.timeMs).slice(0, stop.played).find((n) => n.verdict === "wrong" || n.verdict === "missed");
+      const where = `ou stopped before ${whereWords(stop.before)}, ${stop.played} of ${stop.of} notes in.`;
+      const say = first ? `Y${where} Before that, watch the ${noteName(first.expected.midi)}, ${whereWords(first.expected)}.` : `Good as far as you went. Y${where} Again, right to the end.`;
+      return { fix: "stopped", word: "Again", say, nextBpm: bpm };
     }
     const bad = s.wrong + s.missed;
     if (bad > 0 && wrongShare <= UNSURE_SHARE && m.sound.reliable && m.sound.muting && unsureNotes(m).size === bad) {
@@ -208,6 +260,17 @@ export function localVerdict(m: TakeMeasurements): LocalVerdict {
   }
   if (!m.match) return { fix: "clean", word: "Clean", say: "Sounds good.", nextBpm: null };
   return { fix: "clean", word: "Clean", say: bpm ? `Clean. Again at ${bpm + 5}.` : "Clean.", nextBpm: bpm ? bpm + 5 : null };
+}
+
+/**
+ * What a verdict the browser gave itself leads to: the tempo of the next go, and the
+ * sentence with that tempo in it. `ceiling` is a song's goal speed: a clean take speeds
+ * up to it and not past it. The sentence must name the tempo the click will play.
+ */
+export function nextGo(v: LocalVerdict, now: number | null, ceiling: number | null): { say: string; bpm: number | null } {
+  if (v.nextBpm === null || now === null || ceiling === null || v.nextBpm <= now || now > ceiling || v.nextBpm <= ceiling) return { say: v.say, bpm: v.nextBpm };
+  const again = ceiling === now ? "Again at this speed." : `Again at ${ceiling}.`;
+  return { say: v.say.replace(`Again at ${v.nextBpm}.`, again), bpm: ceiling };
 }
 
 function problemTechnique(m: TakeMeasurements): string | null {
@@ -294,6 +357,7 @@ export function takeBundle(m: TakeMeasurements) {
   const verdict = localVerdict(m);
   const s = m.match?.summary ?? null;
   const slip = m.match ? rhythmSlip(m.match.notes) : null;
+  const stop = m.match && verdict.fix === "stopped" ? stoppedAt(m.match.notes) : null;
   const inBeats = (ms: number) => (m.exercise ? Math.round((ms * m.exercise.bpm) / 6000) / 10 : null);
   let notes: ReturnType<typeof noteRow>[] = [];
   if (m.match) {
@@ -340,6 +404,7 @@ export function takeBundle(m: TakeMeasurements) {
     rhythmSlip: slip
       ? { id: slip.at.expected.id, string: stringName(slip.at.expected.string), fret: slip.at.expected.fret, beatsAfterLastNote: { written: inBeats(slip.writtenMs), played: inBeats(slip.playedMs) } }
       : undefined,
+    stopped: stop ? { played: stop.played, of: stop.of, before: { id: stop.before.id, string: stringName(stop.before.string), fret: stop.before.fret } } : undefined,
     notes,
     freePlay: m.match
       ? null

@@ -9,6 +9,7 @@ different thing (`docs/coach.md`).
 | --- | --- |
 | How it works, every file, the rules and why | `docs/ai-coach.md` |
 | Known holes and what was measured | `docs/ai-coach-audit.md` |
+| Second audit: the lesson followed moment by moment, what to merge | `docs/ai-coach-audit-2.md` |
 | Where it's going, the research, the build order | `docs/ai-coach-plan.md` |
 
 Check the audit before auditing again or proposing an improvement. When you fix an

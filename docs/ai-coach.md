@@ -61,6 +61,13 @@ take, then the next tempo. It used to be called quiet mode.
    you hear if Claude fails, in live mode, or with "just tell me if it's right".
 7. `/api/coach/live` streams Claude's reply (SSE). "Just tell me if it's
    right" skips Claude: a chime, one word, and the next tempo picked locally.
+   Every verdict the browser gives by itself (one-word mode, live mode, and when Claude can't
+   be reached after a take) goes through one path, `sayLocal`: it asks for the count-in
+   *before* the words are spoken, so "stop" said over them cancels it. Asked for afterwards,
+   the click began anyway, at the new tempo. When Claude can't be reached the lesson now
+   goes on by itself; it used to say "Again at 85." and wait for ever. `nextGo` makes the
+   sentence name the tempo the click will play: a song's goal speed holds a clean take back,
+   and live mode said 85 while playing 80.
 8. "That's it for today" sends the session to `/api/coach/review` (Opus,
    structured output), which updates weak spots and speaks a short recap.
 
@@ -150,6 +157,10 @@ five tables at the end of `supabase/schema.sql`.
 - **Silence has no colours.** Until a note is heard, nothing on the tab is marked. A silent
   take used to turn every note pink (missed), which read as a perfect take, and "Nothing
   heard" was only in the log. Now the coach says it. The tab also says what its colours mean.
+- **A silent count-in only points at the cable once.** `nothingHeard`: "I didn't hear your bass.
+  Check the cable and the volume" until the bass has been heard in this lesson; after that
+  "No rush. Say “again” when you're ready." It used to blame the cable twelve seconds after
+  hearing four notes through it.
 - **The input card opens the input only if nothing has yet** (`DrillInputCard`). With a song
   open the card moves to Options once the input is ready. It used to reopen the input there,
   which made it not ready and moved it back: 702 openings in 6 s, stuck on "Opening…".
@@ -231,9 +242,17 @@ five tables at the end of `supabase/schema.sql`.
   it missed every dead note and called good ones dead.
 - **"Again", "stop", "show me" and "play that back" drop a reply still being written**
   (`dropReply`), or its exercise replaces the notes in the middle of the click.
-- **Verdict order** (`localVerdict`): nothing played → clean (+5 BPM) → wrong
+- **Verdict order** (`localVerdict`): nothing played → clean (+5 BPM) → stopped → wrong
   notes → missed (−10 BPM if over 25% bad) → technique → rushing/dragging (bias
   and mean both ≥ 30 ms) → uneven → sound → posture.
+- **Stopping partway isn't missing notes** (`stoppedAt`): a take that ends in two or more
+  written notes nobody played, after at least two that were, is "stopped". The verdict says
+  where ("You stopped before fret 5 on the A string, 4 of 8 notes in"), names a wrong note
+  from the part that was played if there is one, and keeps the speed. It used to be "A few
+  notes didn't come through. Try it a little slower", 10 BPM down, for a first half played
+  right. Claude gets `stopped` in the bundle and one prompt line about it; that line has not
+  been checked with `scripts/coach-replies` (it needs a real key). The song plan still counts
+  the bars that weren't reached as not clean.
 - **Sound flags compare to your own clean notes** (setup step "Your clean
   notes"), not fixed levels. Buzz needs that reference. On a real bass
   it catches almost nothing; buzz is heard from the pitch instead, see "Buzz from the pitch".
@@ -266,8 +285,19 @@ five tables at the end of `supabase/schema.sql`.
   coach was thrown away. The app knows what the coach is saying, so its echo is a run of those
   words in order (`saidOver`); "stop", "wait" or about three other words are the player. In the
   app: quiet 0.4 s after the first word, against never. Talking also stops an example or a count-in
-  about to start, and commands work during the count-in. "Stop talking" on screen does the same.
+  about to start. "Stop talking" on screen does the same.
   Tried with fed-in words only, not a real mic or a real echo.
+- **Anything said in the count-in counts** (`speechCounts` with `"countin"`), since nothing is being
+  played yet: the click stops and the question is answered. Only counting along ("one two three
+  four"), a filler word or "again" is let go. It used to be commands only, so "wait, which fret?"
+  was dropped without a trace and the take ran on. A sentence begun in the count-in still counts
+  when it is finished after the first beat, as long as no note has been played (`heardDuring`).
+- **A count-in a question cancelled comes back after the answer** (`OwedCountIn` in `turns.ts`):
+  whether the question cut off the coach, an example, the pause before the click or the count-in
+  itself. Without it the exercise sat on screen under "Listening" until they said "again". A
+  command ("stop", "wait") clears it, and so does an answer that sets something itself. Not
+  covered: "hang on, I need to tune" goes to Claude as a question, so the click follows its
+  answer; "stop" ends that.
 - **"Weak" only where it means something.** Legato and unnamed notes are never
   weak (no pluck of their own), plucking spread counts only real plucks that
   hit (over 9 dB), and free play gets no sound verdict at all: songs have soft
@@ -476,6 +506,10 @@ One rule from the owner: simple, and one thing at a time.
 
 - `level`, in the stable context. When it's set, the coach starts the lesson itself.
 - `last`: how the last lesson on this device ended (`loadLastLesson`), used only to open the lesson.
+  It is written after every judged take (`lessonSoFar`: what was worked on and what the last
+  take still needed), and replaced by the review's recap when the lesson is ended on purpose.
+  It used to be written only then, and only if the review answered, so a closed tab left
+  nothing. Weak spots and the saved session still need "that's it for today" and the review.
 - `progress`: this take against the last one of the same exercise.
 - Stills from *during* the take, every 1.2 s, cropped to the hands (`handCrop`, up to
   8 kept and spread out). A hand question sends some of these plus one from now,
@@ -485,7 +519,10 @@ One rule from the owner: simple, and one thing at a time.
 ## When it gets messy (`turns.ts`)
 
 - **A touched string isn't playing.** While the coach talks or is about to count in,
-  it takes three notes within 1.5 s to interrupt it (`PlayGate`).
+  it takes three notes close together to interrupt it (`PlayGate`): within 1.5 s, or within two beats
+  of the exercise on screen plus 0.3 s when that is longer, up to 3 s (`gateWindowSec`). With a
+  plain 1.5 s, quarter notes under 80 bpm never got through, so a beginner playing slowly
+  couldn't interrupt and the click started on top of them. Not tried with a real hand on real strings.
 - **Playing over it silences the reply, it doesn't cancel it.** The exercise still
   arrives and is counted in once they stop (`lateArmRef`). Speaking does cancel it.
 - **Talking again before the answer:** if nothing was said yet it was one question
@@ -518,6 +555,15 @@ One rule from the owner: simple, and one thing at a time.
   standby may keep it from speaking after a take (audit item 5). The server logs
   OpenAI's reason if a session is refused. The four tables exist in the project;
   saving to them hasn't been checked.
+- **A line the live voice never says is said by the quiet voice** (`unsaid` in `liveVoice.ts`,
+  wired to `useVoice().speak`). `SpokenWait` gives up after 5 s without the line starting;
+  the line then goes out the other way, the live speaker is turned down in case it wakes up
+  late, and the count-in waits for the other voice. If the provider sends `session.paused`
+  (its docs say it can; not seen), the other voice is used at once until `session.resumed` or
+  anything heard or said. Before this the verdict was simply lost and the click came after 5 s
+  of silence. Tested against the stand-in only. Not known: whether the events arrive on the
+  data channel, and whether a late line really is muted. On speakers the live mic may hear the
+  quiet voice, since the browser's echo cancelling doesn't cover the system voice.
 - **Song goals, 23 Dec 2026:** a whole lesson in headless Chrome with a pretend player and
   a stand-in for Claude: parts, goal, a spoken answer, four takes, bars learned, notes,
   reload. Not tried with real Claude (the prompt changed: run `scripts/coach-replies`),
