@@ -44,7 +44,7 @@ import {
 } from "./songPlan";
 import { todayHere, useSongPlan } from "./songPlanStore";
 import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
-import { deadNotes, localVerdict, nextGo, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
+import { deadNotes, localVerdict, nextGo, nothingHeard, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
 import { addTurns, cutOff, isBump, median, OwedCountIn, PlayGate, TAKE_NOTES, TurnTimer, withoutTalk, type OpenTurn, type Talk, type TurnTiming } from "./turns";
@@ -74,8 +74,6 @@ export interface TabSong {
 /** The one question a song lesson opens with, and what the buttons offer. */
 /** Words show up on screen about this long after they're said, seconds. */
 const WORDS_LAG_SEC = 1;
-/** Said and shown after a count-in with no bass in it. */
-const NOTHING_HEARD = "I didn't hear your bass. Check the cable and the volume, then say “again”.";
 
 export interface Opening {
   focus: Focus;
@@ -228,6 +226,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
   const armNo = useRef(0);
   /** A count-in their question cancelled: it comes back after the answer. */
   const owedRef = useRef(new OwedCountIn());
+  /** The bass has been heard this lesson, so silence isn't a cable. */
+  const heardBassRef = useRef(false);
   /** The example or replay being heard. */
   const lastLessonRef = useRef<LastLesson | null>(null);
   const showRef = useRef<{ stop: () => void } | null>(null);
@@ -848,6 +848,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     if (!exerciseMode) dropVoice();
     const notes = notesRef.current;
     notesRef.current = [];
+    if (notes.length) heardBassRef.current = true;
     const start = takeStartRef.current;
     takeStartRef.current = null;
     // A count-in that waited for them to stop playing around.
@@ -858,11 +859,12 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (late && !words && phaseRef.current !== "off") void armAfterSpeech(late.next);
       if (exerciseMode && phaseRef.current !== "off") {
         clearLive();
-        say("coach", NOTHING_HEARD);
-        setCaption(NOTHING_HEARD);
+        const none = nothingHeard(heardBassRef.current);
+        say("coach", none);
+        setCaption(none);
         setPhase("speaking");
         void mouth()
-          .speak(NOTHING_HEARD)
+          .speak(none)
           .then(() => {
             if (phaseRef.current === "speaking") setPhase("listening");
           });
@@ -1427,6 +1429,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
     setSessionUsd(0);
     setLiveNote(null);
     startedAtRef.current = Date.now();
+    heardBassRef.current = false;
+    owedRef.current.clear();
     lastLessonRef.current = loadLastLesson(Date.now());
     setLog([]);
     setPhase("listening");

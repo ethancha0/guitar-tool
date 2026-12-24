@@ -157,6 +157,10 @@ five tables at the end of `supabase/schema.sql`.
 - **Silence has no colours.** Until a note is heard, nothing on the tab is marked. A silent
   take used to turn every note pink (missed), which read as a perfect take, and "Nothing
   heard" was only in the log. Now the coach says it. The tab also says what its colours mean.
+- **A silent count-in only points at the cable once.** `nothingHeard`: "I didn't hear your bass.
+  Check the cable and the volume" until the bass has been heard in this lesson; after that
+  "No rush. Say “again” when you're ready." It used to blame the cable twelve seconds after
+  hearing four notes through it.
 - **The input card opens the input only if nothing has yet** (`DrillInputCard`). With a song
   open the card moves to Options once the input is ready. It used to reopen the input there,
   which made it not ready and moved it back: 702 openings in 6 s, stuck on "Opening…".

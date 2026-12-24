@@ -4,7 +4,7 @@ import { expandExercise, type Exercise } from "./exercise";
 import { capSentences, cutsIn, hasWake, heardDuring, isEcho, isHandQuestion, isYes, parseIntent, saidOver, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
 import { addCandidate, addStill, handCrop, pickKeyframes, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
 import { isLiveRequest, isReviewReply, isReviewRequest, type LiveRequest } from "./protocol";
-import { localVerdict, nextGo, progressOf, stoppedAt, takeBundle, takeLine } from "./takeSummary";
+import { localVerdict, nextGo, nothingHeard, progressOf, stoppedAt, takeBundle, takeLine } from "./takeSummary";
 import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 
 const ex: Exercise = {
@@ -94,6 +94,15 @@ describe("stopping partway through a take", () => {
   it("notes missed in the middle are still missed notes", () => {
     expect(localVerdict(take([0, 0, 0, 0], { drop: [1, 2] }).measurements).fix).toBe("missed");
     expect(stoppedAt(take([0, 0, 0, 0], { drop: [0, 1, 2] }).measurements.match!.notes)).toBeNull();
+  });
+});
+
+describe("a count-in with no bass in it", () => {
+  it("only points at the cable when the bass hasn't been heard this lesson", () => {
+    expect(nothingHeard(false)).toMatch(/Check the cable/);
+    // They played a take a minute ago: the cable is fine, they're just not playing.
+    expect(nothingHeard(true)).not.toMatch(/cable|volume|didn't hear/);
+    expect(nothingHeard(true)).toMatch(/again/);
   });
 });
 

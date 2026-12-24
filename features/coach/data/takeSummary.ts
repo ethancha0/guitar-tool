@@ -122,6 +122,14 @@ export function rhythmWords(s: RhythmSlip, bpm: number | null): string {
   return s.playedMs > s.writtenMs ? `Right notes, but you waited too long before ${where}${after}.` : `Right notes, but you rushed into ${where}${after}.`;
 }
 
+/**
+ * Said after a count-in with no bass in it. The cable is only worth checking while the bass
+ * hasn't been heard at all this lesson; after that they are thinking, or have put it down.
+ */
+export function nothingHeard(heardBefore: boolean): string {
+  return heardBefore ? "No rush. Say “again” when you're ready." : "I didn't hear your bass. Check the cable and the volume, then say “again”.";
+}
+
 /** A take that ends in this many notes nobody played was stopped, not played to the end. */
 const STOPPED_TAIL = 2;
 
