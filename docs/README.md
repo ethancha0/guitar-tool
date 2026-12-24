@@ -13,6 +13,7 @@ alone does not show.
 | The coach | [coach.md](coach.md) | Tips, chat, prompts, what is sent to Claude |
 | The voice coach at `/coach` (Coach and Tab mode, live mode, sound and hand checks, note detector accuracy) | [ai-coach.md](ai-coach.md) | `features/coach/`, `lib/coach/live*.ts`, `openaiVoice.ts`, `access.ts`, `app/api/coach/live`, `review`, `voice`, `usage`, `pluckDetector.ts`, `scripts/bass-bench/`, `scripts/bass-clips/`, `scripts/bass-model/`, `scripts/coach-replies/`, the `coach_*` tables |
 | Voice coach audit: known holes, evidence, order of work | [ai-coach-audit.md](ai-coach-audit.md) | Improving or auditing `/coach`; update an item's Status when you fix it |
+| Voice coach audit 2: the lesson followed moment by moment, what to delete or merge, a recorded-lesson script | [ai-coach-audit-2.md](ai-coach-audit-2.md) | The matcher, what counts as clean, the count-in and interruptions, live mode against quiet mode; update the Status column when you fix a finding |
 | Voice coach plan: what "best" means, what to build, research | [ai-coach-plan.md](ai-coach-plan.md) | Any new coach feature, voice, model or camera work |
 | Score-to-recording sync | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md) | `SyncMap`, anchors, alphaTab sync points |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
