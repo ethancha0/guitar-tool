@@ -506,6 +506,10 @@ One rule from the owner: simple, and one thing at a time.
 
 - `level`, in the stable context. When it's set, the coach starts the lesson itself.
 - `last`: how the last lesson on this device ended (`loadLastLesson`), used only to open the lesson.
+  It is written after every judged take (`lessonSoFar`: what was worked on and what the last
+  take still needed), and replaced by the review's recap when the lesson is ended on purpose.
+  It used to be written only then, and only if the review answered, so a closed tab left
+  nothing. Weak spots and the saved session still need "that's it for today" and the review.
 - `progress`: this take against the last one of the same exercise.
 - Stills from *during* the take, every 1.2 s, cropped to the hands (`handCrop`, up to
   8 kept and spread out). A hand question sends some of these plus one from now,

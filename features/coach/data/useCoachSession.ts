@@ -44,7 +44,7 @@ import {
 } from "./songPlan";
 import { todayHere, useSongPlan } from "./songPlanStore";
 import { SampleRing, takeSound, TakeSegmenter } from "./takeBuffer";
-import { deadNotes, localVerdict, nextGo, nothingHeard, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
+import { deadNotes, lessonSoFar, localVerdict, nextGo, nothingHeard, progressOf, takeBundle, takeLine, unsureNotes, type TakeBundle } from "./takeSummary";
 import { clampSection, sectionExercise, tabContext, type Section } from "./tabSection";
 import { chime, slipTick, useVoice } from "./useVoice";
 import { addTurns, cutOff, gateWindowSec, isBump, median, OwedCountIn, PlayGate, TAKE_NOTES, TurnTimer, withoutTalk, type OpenTurn, type Talk, type TurnTiming } from "./turns";
@@ -959,6 +959,8 @@ export function useCoachSession(deps: CoachSessionDeps) {
       if (late) void armAfterSpeech(late.next);
       return;
     }
+    // Kept now, not only at "that's it for today": a closed tab is how most lessons end.
+    saveLastLesson({ at: Date.now(), ...lessonSoFar(storedTakesRef.current.length, m) });
     const learnedNow = track(result);
     cleanRunRef.current = attempt && localVerdict(m).fix === "clean" ? cleanRunRef.current + 1 : 0;
 

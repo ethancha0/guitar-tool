@@ -4,7 +4,7 @@ import { expandExercise, type Exercise } from "./exercise";
 import { capSentences, cutsIn, hasWake, heardDuring, isEcho, isHandQuestion, isYes, parseIntent, saidOver, speechCounts, stripWake, takeSentences, wakeOnward } from "./intents";
 import { addCandidate, addStill, handCrop, pickKeyframes, spreadStills, type KeyframeCandidate, type Still } from "./keyframes";
 import { isLiveRequest, isReviewReply, isReviewRequest, type LiveRequest } from "./protocol";
-import { localVerdict, nextGo, nothingHeard, progressOf, stoppedAt, takeBundle, takeLine } from "./takeSummary";
+import { lessonSoFar, localVerdict, nextGo, nothingHeard, progressOf, stoppedAt, takeBundle, takeLine } from "./takeSummary";
 import { mergeReview, spotLabel, spotsFor } from "./weakSpots";
 
 const ex: Exercise = {
@@ -103,6 +103,18 @@ describe("a count-in with no bass in it", () => {
     // They played a take a minute ago: the cable is fine, they're just not playing.
     expect(nothingHeard(true)).not.toMatch(/cable|volume|didn't hear/);
     expect(nothingHeard(true)).toMatch(/again/);
+  });
+});
+
+describe("the lesson so far, for one that ends without a goodbye", () => {
+  it("says what was worked on and what the last take needed", () => {
+    const missed = lessonSoFar(3, take([0, 0, 0, 0], { drop: [1, 2] }).measurements);
+    expect(missed.exercise).toBe("A to C @ 70 bpm");
+    expect(missed.recap).toBe("3 takes, and the lesson ended without a goodbye. Last worked on A to C at 70 bpm. The last take still needed this: A few notes didn't come through. Try it a little slower.");
+    const clean = lessonSoFar(1, take([3, -8, 10, 0]).measurements);
+    expect(clean.recap).toBe("1 take, and the lesson ended without a goodbye. Last worked on A to C at 70 bpm. The last take was clean.");
+    // Short enough to be read back whole (`loadLastLesson` cuts at 400).
+    expect(missed.recap.length).toBeLessThan(400);
   });
 });
 

@@ -130,6 +130,22 @@ export function nothingHeard(heardBefore: boolean): string {
   return heardBefore ? "No rush. Say “again” when you're ready." : "I didn't hear your bass. Check the cable and the volume, then say “again”.";
 }
 
+/**
+ * The lesson so far, kept after every judged take. A lesson that ends with a closed tab, or
+ * whose review never comes back, would otherwise leave nothing for tomorrow to pick up from.
+ * The review's own recap replaces this when there is one.
+ */
+export function lessonSoFar(takes: number, last: TakeMeasurements): { recap: string; exercise: string | null } {
+  const ex = last.exercise;
+  const v = localVerdict(last);
+  const on = last.section ? `bars ${last.section.fromBar}-${last.section.toBar} of ${last.section.song}` : ex ? `${ex.label} at ${ex.bpm} bpm` : "playing freely";
+  const need = v.fix === "clean" ? "The last take was clean." : `The last take still needed this: ${v.say}`;
+  return {
+    recap: `${takes} take${takes === 1 ? "" : "s"}, and the lesson ended without a goodbye. Last worked on ${on}. ${need}`.slice(0, 390),
+    exercise: ex ? `${ex.label} @ ${ex.bpm} bpm` : null,
+  };
+}
+
 /** A take that ends in this many notes nobody played was stopped, not played to the end. */
 const STOPPED_TAIL = 2;
 
