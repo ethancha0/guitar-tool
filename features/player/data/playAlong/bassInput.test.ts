@@ -10,8 +10,11 @@ const ctx = {
   createMediaStreamSource: joint,
   createGain: joint,
   destination: {},
+  outputLatency: 0.012,
 };
-vi.mock("@/features/player/data/audioEngine", () => ({ getAudioContext: () => ctx }));
+/** Where it isn't (iPhones), the song goes through the context too. */
+let settable = true;
+vi.mock("@/features/player/data/audioEngine", () => ({ getAudioContext: () => ctx, mediaVolumeIsSettable: () => settable }));
 const { BassInput } = await import("./bassInput");
 
 let opened: Array<{ stopped: boolean; ready: () => void }>;
@@ -19,6 +22,7 @@ beforeEach(() => {
   opened = [];
   nodes.length = 0;
   told = [];
+  settable = true;
   vi.stubGlobal(
     "AudioWorkletNode",
     class {
@@ -44,6 +48,22 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 const opts = { deviceId: "", channel: "both" as const };
+
+describe("the delay until it has been measured", () => {
+  it("doesn't count Bluetooth's, which holds up the song as well", async () => {
+    const input = new BassInput();
+    const opening = input.start(opts as Parameters<typeof input.start>[0]);
+    opened[0].ready();
+    await opening;
+    // 10 ms of input where the browser doesn't say.
+    ctx.outputLatency = 0.012;
+    expect(input.estimatedLatencySec).toBeCloseTo(0.022);
+    ctx.outputLatency = 0.22;
+    expect(input.estimatedLatencySec).toBeCloseTo(0.04);
+    settable = false;
+    expect(input.estimatedLatencySec).toBeCloseTo(0.23);
+  });
+});
 
 describe("opening the bass input", () => {
   it("opened twice at once, only the newest stream is kept", async () => {

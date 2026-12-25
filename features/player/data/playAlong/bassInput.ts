@@ -8,7 +8,7 @@
  * mangle a plucked string), and nothing is routed to the speakers.
  */
 
-import { getAudioContext } from "@/features/player/data/audioEngine";
+import { getAudioContext, mediaVolumeIsSettable } from "@/features/player/data/audioEngine";
 import { PluckDetector, type PitchReading, type PluckEvent } from "./pluckDetector";
 import { AVERAGE, ChannelPicker, LOUDEST, TOO_LOUD } from "./inputLevel";
 import type { InputChannel } from "./playAlongSettings";
@@ -47,6 +47,8 @@ export interface StartOptions {
 const TOO_LOUD_SHOWN_MS = 4000;
 
 const WORKLET_URL = "/worklets/bass-capture.js";
+/** The most of the input's delay that browsers are taken to leave out: 18 to 25 ms measured. */
+const UNREPORTED_INPUT_SEC = 0.03;
 const loadedContexts = new WeakSet<BaseAudioContext>();
 
 /** Plain-language message for an error from `getUserMedia`. */
@@ -137,13 +139,15 @@ export class BassInput {
   }
 
   /**
-   * The browser's estimate of round-trip delay, seconds. Used until a
-   * calibration has been saved for the device.
+   * A guess at how late the bass arrives, seconds, until a calibration has been saved
+   * for the device. The song's position is what is heard, so the output's delay is no
+   * part of it (it is where the song goes through the context), but browsers leave out
+   * some of the input's own, and on wired speakers the one makes up for the other.
    */
   get estimatedLatencySec(): number {
     const ctx = this.ctx;
     const out = ctx ? (ctx.outputLatency || ctx.baseLatency || 0) : 0;
-    return out + this.inputLatencySec;
+    return (mediaVolumeIsSettable() ? Math.min(out, UNREPORTED_INPUT_SEC) : out) + this.inputLatencySec;
   }
 
   /** A pluck whose note was named (or a legato change of note). */

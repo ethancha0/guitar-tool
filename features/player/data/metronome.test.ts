@@ -112,23 +112,49 @@ describe("SongMetronome with the recording", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
-  const clicksOver = (map: SyncMap, from: number, sec: number) => {
+  const clicksOver = (map: SyncMap, from: number, sec: number, set?: (ctx: FakeContext, audio: FakeAudio) => void) => {
     const ctx = new FakeContext();
     const metronome = new SongMetronome(ctx.real);
     metronome.setClicks(buildClickGrid(beats, bars));
     metronome.setSyncMap(map);
     metronome.setEnabled(true);
-    const audio = new FakeAudio(ctx, 0);
-    metronome.attach(audio.real);
+    const audio = new FakeAudio(ctx, 0.05);
+    set?.(ctx, audio);
+    const detach = metronome.attach(audio.real);
     audio.start(from);
     ctx.run(sec);
-    return ctx.heard("clicks").map((c) => c.at - audio.heardAt(0));
+    const heard = ctx.heard("clicks").map((c) => c.at + ctx.outputLatency - audio.heardAt(0));
+    detach();
+    return heard;
   };
 
   it("clicks on the beats, where the recording has them", () => {
     const heard = clicksOver(SyncMap.fromConstantOffset(1, 4), 0, 6);
     expect(heard).toHaveLength(8);
     heard.forEach((at, i) => expect(at).toBeCloseTo(1 + beats[i], 2));
+  });
+
+  it("is heard on the beats, however long the output takes", () => {
+    for (const delay of [0.035, 0.25]) {
+      const heard = clicksOver(SyncMap.fromConstantOffset(1, 4), 0, 6, (ctx) => (ctx.outputLatency = delay));
+      expect(heard).toHaveLength(8);
+      heard.forEach((at, i) => expect(at).toBeCloseTo(1 + beats[i], 2));
+    }
+  });
+
+  // A third of a second in, the position of a slowed song moves on by 24 ms. A click due
+  // just then used to be passed over, on every pass of a loop.
+  it("misses no click when the position is corrected", () => {
+    vi.stubGlobal("navigator", { userAgent: "Chrome/159.0.0.0" });
+    for (const lag of [0.01, 0.05, 0.1]) {
+      for (let from = 0.6; from < 1; from += 0.02) {
+        const slowed = (_: FakeContext, audio: FakeAudio) => void Object.assign(audio, { playbackRate: 0.5, lag });
+        const heard = clicksOver(SyncMap.fromConstantOffset(1, 4), from, 4, slowed);
+        const beatsHeard = heard.slice(0, 3).map((at) => Math.round(at) / 2);
+        expect(beatsHeard, `from ${from.toFixed(2)} s, heard after ${lag} s`).toEqual([1, 1.5, 2]);
+      }
+    }
+    vi.unstubAllGlobals();
   });
 
   // The position is measured a few times over as playback gets going, and once more

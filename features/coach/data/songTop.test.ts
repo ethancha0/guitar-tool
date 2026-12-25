@@ -8,7 +8,7 @@ const rec = vi.hoisted(() => ({ missing: null as string | null, began: [] as Arr
 vi.mock("react", async () => await import("./testing/miniReact"));
 vi.mock("@/features/player/data/audioEngine", async () => {
   const { audioContext } = await import("./testing/world");
-  return { getAudioContext: () => audioContext, unlockAudio: () => audioContext };
+  return { getAudioContext: () => audioContext, unlockAudio: () => audioContext, playsThroughContext: () => false };
 });
 vi.mock("./coachApi", async () => {
   const { world } = await import("./testing/world");

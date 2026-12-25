@@ -14,6 +14,7 @@
 
 import { fetchSyncMapFromAccount } from "@/features/library/data/supabaseSongStore";
 import { getAudioSync, type StoredSyncMap } from "@/features/library/data/songStore";
+import { heardAheadSec } from "@/features/player/data/audioClock";
 import { getBackingAudio } from "@/features/player/data/audioStore";
 import { setPreservesPitch } from "@/features/player/data/backingSync";
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
@@ -127,7 +128,7 @@ export class SongBacking {
         }
         if (t - steeredAt >= STEER_EVERY_SEC && !el.seeking) {
           steeredAt = t;
-          const s = steer(el.currentTime - want.at, want.rate, heard);
+          const s = steer(el.currentTime + heardAheadSec(el, want.rate) - want.at, want.rate, heard);
           if (s.jump) el.currentTime = want.at;
           else if (!heard) {
             heard = true;

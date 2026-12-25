@@ -90,6 +90,23 @@ describe("AudioClock settling", () => {
     }
   });
 
+  // Over Bluetooth the sound can take a quarter of a second to start: it was measured before it moved.
+  it("waits for a slow output's sound to move before it measures", () => {
+    for (const rate of [1, 0.6]) {
+      for (const lag of [0.16, 0.25, 0.4]) {
+        const { el, error, clock, refined } = make(lag);
+        ctx.outputLatency = lag - 0.05;
+        el.creep = 0.035;
+        el.playbackRate = rate;
+        el.start(10);
+        ctx.run(1);
+        expect(error(), `after ${lag} s`).toBeCloseTo(0, 3);
+        expect(refined).toEqual([false, false, true]);
+        clock.dispose();
+      }
+    }
+  });
+
   it("expects of the next start what the last few took, whatever one odd one did", () => {
     const { el, error, clock } = make(0.06);
     for (const lag of [0.06, 0.06, 0.12, 0.06]) {
@@ -134,6 +151,41 @@ describe("AudioClock settling", () => {
     ctx.run(0.1);
     expect(error()).toBeCloseTo(0, 3);
     clock.dispose();
+  });
+
+  it("knows that a slowed song is heard further on than the element says, in Chromium", () => {
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36" });
+    for (const [rate, keepsPitch, ahead] of [[0.75, true, 0.024], [0.75, false, 0], [1, true, 0], [1.25, true, 0]] as const) {
+      const { el, error, clock } = make(0.06);
+      el.playbackRate = rate;
+      el.preservesPitch = keepsPitch;
+      el.start(10);
+      ctx.run(0.5);
+      expect(error(), `at ${rate}`).toBeCloseTo(ahead, 3);
+      clock.dispose();
+    }
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0" });
+    const { el, error, clock } = make(0.06);
+    el.playbackRate = 0.75;
+    el.start(10);
+    ctx.run(0.5);
+    expect(error()).toBeCloseTo(0, 3);
+    clock.dispose();
+    vi.unstubAllGlobals();
+  });
+
+  it("has sounds start before the recording gets there, by the output's delay", () => {
+    ctx.outputLatency = 0.2;
+    const { el, clock } = make(0.06);
+    el.start(10);
+    ctx.run(0.5);
+    const { mediaTime, ctxTime } = clock.forSounds();
+    expect(ctxTime + (12 - mediaTime) + ctx.outputLatency).toBeCloseTo(el.heardAt(12), 3);
+    clock.dispose();
+    // Through the context, the recording is held up as much.
+    const captured = new AudioClock(el.real, { context: ctx.real, webAudio: true });
+    expect(captured.soundDelaySec).toBe(0);
+    captured.dispose();
   });
 
   it("drops a measurement when playback pauses first", () => {

@@ -16,7 +16,7 @@ import {
   mediaVolumeIsSettable,
   unlockAudio,
 } from "@/features/player/data/audioEngine";
-import { AudioClock, mediaTimeAtCtx, type Anchor } from "@/features/player/data/audioClock";
+import { AudioClock, heardAheadSec, mediaTimeAtCtx, type Anchor } from "@/features/player/data/audioClock";
 import { DEFAULT_SYNTH_TONE, type SettledSound, type SynthTone } from "@/features/player/data/synthTone";
 import { TrackSynth } from "@/features/player/data/trackSynth";
 import { noteClip, wholeClip, type Take, type TakeNote } from "./takes";
@@ -200,11 +200,12 @@ export function useTakePlayer(
         el.preload = "auto";
         setPreservesPitch(el);
         song.current = el;
-        songClock.current = new AudioClock(el, {
+        const clock = new AudioClock(el, {
           context: ctx,
           settle: true,
-          onAnchor: (at, refined) => refined && onSongMeasured.current?.(at),
+          onAnchor: (at, refined) => refined && onSongMeasured.current?.(clock.forSounds(at)),
         });
+        songClock.current = clock;
       }
       if (el.src !== src) el.src = src;
       return el;
@@ -322,7 +323,9 @@ export function useTakePlayer(
           // Join the song where it really is, not where it was asked to be:
           // normally still short of the clip, so the bass waits for it.
           when = ctx.currentTime + JOIN_SEC;
-          const late = (mediaTimeAtCtx(at, when) - clip.mediaFrom) / rate;
+          // An older take was marked with where a slowed song said it was, not with what was heard.
+          const mediaFrom = clip.mediaFrom + (take.exactSong || !song.current ? 0 : heardAheadSec(song.current, clip.rate));
+          const late = (mediaTimeAtCtx(at, when) - mediaFrom) / rate;
           if (late < 0) when -= late;
           else from += late * speed;
         } else {

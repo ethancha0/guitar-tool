@@ -357,8 +357,13 @@ export async function readScoreTempo(gpBytes: Uint8Array): Promise<number | null
 
 const LOOKAHEAD_SEC = 0.25;
 const TICK_MS = 40;
-/** A note this late still sounds, so a busy moment doesn't swallow it. */
-const LATE_SEC = 0.05;
+/**
+ * A note this late still sounds, so a busy moment doesn't swallow it. Nor does a better
+ * reading of the position, which can put a note still to come up to 90 ms behind it.
+ */
+const LATE_SEC = 0.09;
+/** A jump that lands this little past a note still plays it. */
+const LANDED_PAST_SEC = 0.05;
 /** A position this close to the expected one is the same play measured again, not a move. */
 const SAME_PLAY_SEC = 0.12;
 
@@ -392,7 +397,7 @@ export class TrackSynth {
   private notes: SynthNote[] = [];
   private map: SyncMap | null = null;
   private clock: AudioClock | null = null;
-  /** Where the recording is while it plays; null while it doesn't. */
+  /** Where the recording is while it plays, for sounds (`forSounds`); null while it doesn't. */
   private anchor: Readonly<Anchor> | null = null;
   private nextIndex = 0;
   /** The last note known to have sounded since then. */
@@ -519,10 +524,10 @@ export class TrackSynth {
     this.detach();
     const clock = new AudioClock(audio, {
       context: this.ctx,
-      onAnchor: (at, refined) => this.follow(at, refined),
+      onAnchor: (at, refined) => this.follow(clock.forSounds(at), refined),
     });
     this.clock = clock;
-    this.follow(clock.position, false);
+    this.follow(clock.forSounds(), false);
     return () => {
       if (this.clock === clock) this.detach();
     };
@@ -616,8 +621,9 @@ export class TrackSynth {
     const { anchor, map } = this;
     if (!anchor || !map) return;
     // While the sound gets going, the position is a moment before the place it starts from.
-    const position = Math.max(this.clock?.startedAt ?? 0, projectMediaTime(anchor, now));
-    const from = position - LATE_SEC * anchor.rate;
+    const startedAt = this.clock?.startedAt ?? 0;
+    const position = Math.max(startedAt, projectMediaTime(anchor, now));
+    const from = Math.max(position - LATE_SEC * anchor.rate, startedAt - LANDED_PAST_SEC * anchor.rate);
     let i = this.played + 1;
     while (i < this.notes.length && map.scoreTimeToAudioTime(this.notes[i].scoreTime) < from) i++;
     this.nextIndex = i;

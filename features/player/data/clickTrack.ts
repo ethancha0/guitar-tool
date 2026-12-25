@@ -80,13 +80,19 @@ export function scheduleClick(
 }
 
 /**
- * Play a count-in and report when it is over.
+ * A song that is started is heard this much later than a click made just then: 45 to
+ * 76 ms over a dozen starts in Chromium. The output's delay, Bluetooth's too, is in both.
+ */
+const SONG_START_SEC = 0.06;
+
+/**
+ * Play a count-in and start the song, so that it is heard on the next beat.
  *
  * The finish is signalled by a silent node ending on the audio clock rather
  * than by a timer or an animation frame: both of those stop firing in a
  * background tab, which would leave the clicks playing on time and the song
- * starting seconds late (or never). `onComplete` runs once; cancelling
- * suppresses it.
+ * starting seconds late (or never). `onComplete` runs once, when it is time to
+ * start the song; cancelling suppresses it.
  */
 export function playCountIn(
   ctx: AudioContext,
@@ -118,7 +124,7 @@ export function playCountIn(
   marker.offset.value = 0;
   marker.onended = finish;
   marker.start(startsAt);
-  marker.stop(endsAt);
+  marker.stop(Math.max(startsAt, endsAt - SONG_START_SEC));
 
   function cleanup() {
     try {

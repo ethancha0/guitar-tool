@@ -27,7 +27,8 @@ Built differently from the plan below:
   (`TrackSynth.attach`). In the player, two songs: within 3 ms once settled. A
   loop's first note was 0-3 ms off in the middle case and 40 ms at worst nine
   times in ten; it was missing on 4 of 60 wraps, on a test machine that reports
-  jumps up to 0.17 s late.
+  jumps up to 0.17 s late. That went by scheduled times. At the speakers it was still
+  the output's delay late, 30-40 ms in Chromium, which it now starts early by.
 
 ## Phase 1: make scoring trustworthy
 
