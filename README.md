@@ -83,6 +83,9 @@ work locally:
 brew install yt-dlp ffmpeg
 ```
 
+Keep yt-dlp current (`brew upgrade yt-dlp`): YouTube changes often, and an old one stops
+working.
+
 Deployment does not need Homebrew. The app includes `youtube-dl-exec`,
 `ffmpeg-static`, and `@derhuerst/ffprobe-static`, and `next.config.mjs` traces
 those files into the media API routes. If your host provides its own binaries,

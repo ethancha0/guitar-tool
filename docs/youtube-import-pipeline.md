@@ -25,6 +25,7 @@ lib/youtube/
 ├── search.ts      # searchYouTube(query)
 ├── download.ts    # downloadYouTubeAudio(videoId)
 ├── metadata.ts    # validation, ffprobe, FFmpeg WAV prep
+├── ytDlp.ts       # runs yt-dlp on this machine, and explains its failures
 └── types.ts       # shared result/metadata/error types
 ```
 
@@ -59,7 +60,7 @@ ImportSongDialog calls GET /api/youtube/search?q=...
 searchYouTube(query)
         |
         v
-yt-dlp --dump-single-json --skip-download ytsearch8:<query>
+yt-dlp --js-runtimes node --dump-single-json --flat-playlist ytsearch8:<query>
         |
         v
 Normalized search results:
@@ -189,6 +190,9 @@ The current reusable layer includes:
 - Playlist rejection.
 - Max duration limit: `YOUTUBE_MAX_DURATION_SEC`, currently 15 minutes.
 - Missing dependency errors for `yt-dlp`, `ffmpeg`, and `ffprobe`.
+- One place that turns yt-dlp's errors into what to tell the player, shared with the
+  worker: `services/yt-dlp-worker/failure.mjs`. It tells a real block (`BOT_CHECK`) from a
+  yt-dlp that is out of date (`OUTDATED`).
 - Temp file cleanup on success/failure.
 - Safe process spawning with argument arrays and `shell: false`.
 
@@ -207,6 +211,9 @@ yt-dlp
 ffmpeg
 ffprobe
 ```
+
+The app uses this yt-dlp before the one that `npm install` fetched, which is never
+updated. YouTube changes often, so keep it current with `brew upgrade yt-dlp`.
 
 No YouTube API key is required. No YouTube environment variable is required
 locally either — `YOUTUBE_WORKER_URL` is only needed for deployments that cannot

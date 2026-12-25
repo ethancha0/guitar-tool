@@ -4,3 +4,5 @@ npm-debug.log
 .env.*
 fly.toml
 README.md
+*.test.mjs
+*.d.mts

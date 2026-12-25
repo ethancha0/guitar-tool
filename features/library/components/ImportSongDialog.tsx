@@ -114,13 +114,6 @@ function decodeHtmlEntities(value: string): string {
   return textarea.value;
 }
 
-function formatPublishedDate(value?: string): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.getFullYear().toString();
-}
-
 function fileNameFromContentDisposition(value: string | null): string | null {
   if (!value) return null;
   const utf8 = value.match(/filename\*=UTF-8''([^;]+)/i);
@@ -1180,7 +1173,6 @@ export function ImportSongDialog() {
                                     result.durationSec
                                       ? formatDuration(result.durationSec)
                                       : null,
-                                    formatPublishedDate(result.publishedAt),
                                   ]
                                     .filter(Boolean)
                                     .join(" · ");

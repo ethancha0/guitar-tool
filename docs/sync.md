@@ -21,7 +21,8 @@ instead of adding to them, and keep it under 130 lines.
 
 ```
 tab   Songsterr -> lib/songsterr, in the browser (JSON to .gp), or an uploaded file
-sound YouTube   -> services/yt-dlp-worker -> lib/youtube, or an uploaded file
+sound YouTube   -> services/yt-dlp-worker (on Fly, deployed by hand) -> lib/youtube,
+                   or an uploaded file
 align alignmentQueue.ts -> /api/align (dev), or GitHub Actions align-song.yml (live site)
         gp-to-midi.mjs   tab -> score.mid + bars.json
         align.py         renders the tab, finds a rough path (first pass)
@@ -52,7 +53,6 @@ and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 
 | --- | --- |
 | Good recordings refused: an intro, a missing start or end | 3.1 |
 | Songs imported from Songsterr before 2026-12-26 lack repeats and endings, and notes after a grace note come late | 1.1 |
-| yt-dlp runs without the JavaScript runtime YouTube needs, and goes stale | 1.3 |
 | More than about 8 tracks: the aligner hears the wrong instruments | 3.2 |
 | Recording in another key: refused or misplaced | 3.3 |
 | Swing the tab doesn't show: the tab is early between beats | 3.4 |
@@ -73,6 +73,8 @@ Songsterr lets another site's pages search it. If not, the import dialog offers 
   up to 1.1 s from where the browser says after a jump. Its WAV copy lands within 1 ms.
 - **Ask Songsterr from the browser** (`lib/songsterr/client.ts`). Since November 2026 it
   turns servers away. Our routes are a second try, and get through on a dev machine.
+- **yt-dlp needs Node** (`--js-runtimes`) and a version from the last few weeks, or
+  YouTube refuses it. Cookies and proxies only help once it has both.
 - **Take the position from an `AudioClock`, and leave `settle` on.** `currentTime` read as
   playback starts runs 25-88 ms ahead of the sound, and stays there.
 - **Sync points go through `compensateFlatSyncPoints`.** alphaTab cuts each gap to whole
@@ -94,7 +96,7 @@ Songsterr lets another site's pages search it. If not, the import dialog offers 
 ## Check your work
 
 ```bash
-npx vitest run features/player lib/songsterr lib/youtube
+npx vitest run features/player lib/songsterr lib/youtube services
 python align/bench.py align/fixtures/*    # how far each beat is from where it sounds
 python align/stress.py align/fixtures/*   # damaged and wrong recordings: refused? misplaced?
 ```

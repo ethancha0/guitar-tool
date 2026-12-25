@@ -1,8 +1,9 @@
 # yt-dlp standalone Linux build (no Python runtime needed) + ffmpeg/ffprobe.
 FROM node:22-bookworm-slim
 
-# Pin a release for reproducible builds:
-#   docker build --build-arg YT_DLP_VERSION=2025.09.26 .
+# "latest" is also what lets the worker keep yt-dlp up to date by itself. Pin a release to
+# stay on it:
+#   docker build --build-arg YT_DLP_VERSION=2026.12.12 .
 ARG YT_DLP_VERSION=latest
 
 RUN apt-get update \
@@ -21,10 +22,12 @@ RUN set -eux; \
 
 WORKDIR /app
 COPY package.json ./
-COPY server.mjs ytdlp.mjs ./
+COPY *.mjs ./
 
 ENV NODE_ENV=production
 ENV PORT=8080
+ENV YT_DLP_VERSION=$YT_DLP_VERSION
+ENV YT_DLP_PATH=/usr/local/bin/yt-dlp
 EXPOSE 8080
 
 USER node
