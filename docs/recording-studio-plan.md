@@ -8,8 +8,8 @@ and Editor. The library, viewer, editor with tone, Mac folder and phone screens 
 [recorder-plan.md](recorder-plan.md); read that first.
 
 **Status:** step 1 built on 2026-12-23, step 2 on 2026-12-24. **Next: the real bass
-check below.** Steps 3 to 8 not started; step 8
-can go first, since it needs nothing else. The goal, from the owner on 2026-12-24:
+check below.** Step 8 built on 2026-12-25, still to be tried on a real Mac. Steps 3
+to 7 not started. The goal, from the owner on 2026-12-24:
 stop needing GarageBand, for bass and guitar, picture and sound.
 
 ## What you get
@@ -31,7 +31,7 @@ stop needing GarageBand, for bass and guitar, picture and sound.
 | 1. One-press Record | Small | Medium | |
 | 2. Sound quality (built) | Medium | Medium | |
 | *Real bass check* | *About 10 minutes of playing* | | 2 |
-| 8. Mac folder and library | Large | High | |
+| 8. Mac folder and library (built) | Large | High | |
 | 3. Editor | Large | Medium | 2 |
 | 7. Tone for bass and guitar | Large | High | 2, the bass check; best right after 3 |
 | 4. Saving the mix and 1080p video | Large | High | 3 |
@@ -58,7 +58,7 @@ one's pull request will show its changes too.
 - **A normal take still never spans a jump.** Only clips can, and they carry the
   list of jumps with them.
 - **Clips are not scored.** They're for keeping a good moment; Play Along scores.
-- **Recordings stay on the device,** as now. None has ever gone to Supabase, whose
+- **Recordings stay on the device,** in the browser or the player's folder. None has ever gone to Supabase, whose
   storage holds only songs' audio and tabs.
 
 ## 1. One-press Record (built)
@@ -204,11 +204,10 @@ what the preview plays.
 | Separate tracks | Two 24-bit WAVs of the same length, starting together, for GarageBand |
 | Video | 1080p MP4 with the mix |
 
-- **Camera** (`useCamera.ts`, `videoTake.ts`): ask for 1080p at 30 fps and record
-  at 10 Mbit/s, up from 720p at 2.5. About 75 MB a minute. A camera that can't do
-  1080p gives its best.
+- **Camera:** done in step 8 (`cameraQuality.ts`): 1080p at 30 fps and 10 Mbit/s,
+  about 75 MB a minute.
 - **Video saving:** today it plays the take through once and compresses the
-  picture a second time at 720p. Instead, copy the camera's picture as it is and
+  picture a second time. Instead, copy the camera's picture as it is and
   add the mix as sound, using the `mediabunny` library (MPL-2.0; it reads and
   writes MP4 in the browser). Faster than playing, and no second loss of quality.
 - **Trimmed video:** a copied picture can only start at a key frame, so a trimmed
@@ -303,27 +302,26 @@ for each instrument (a screenshot of each is enough), and one raw take of each.
 **Done when:** the same raw take through GarageBand and through this, at matched
 loudness, sounds close enough that the owner would use either.
 
-## 8. Mac folder and library
+## 8. Mac folder and library (built)
 
-Asked for on 2026-12-25: videos kept in a folder on the Mac, found and watched in the
-app. Today they are in the browser's own storage (`learn-bass-recordings`), which is
-tied to one browser, can be cleared, and can't be opened from Finder.
+Built on 2026-12-25. Takes are normal files in a folder the player chose, found and
+watched at `/progress/recordings`. Before, they were only in the browser's own storage
+(`learn-bass-recordings`), which is tied to one browser, can be cleared, and can't be
+opened from Finder.
 
 **How it reaches the folder.** The browser's File System Access API:
 `showDirectoryPicker` once, with the folder's handle kept in IndexedDB. No helper app
 and no upload. What comes with that:
 
 - **Desktop Chrome and Edge only.** Safari, Firefox and phones keep using the
-  browser's storage, as now.
+  browser's storage.
 - **Permission can lapse** when the browser restarts, unless "Allow on every visit"
-  was chosen. Asking again needs a press, so the library shows an Open folder button.
+  was chosen. Asking again needs a press: Open folder in the library, Open in the menu
+  beside Record.
 - **The choice belongs to one address.** The live site and localhost each ask once.
-- **Chrome refuses some folders,** such as the home folder, or Documents itself. A
-  folder inside Movies is the suggestion.
+- **Chrome refuses some folders,** such as the home folder, or Documents itself.
 - **A web page can't open Finder or see the full path,** so the app shows
   "Fretly › Focus Riff" and the file's name.
-
-**What is in it**
 
 ```
 Fretly/
@@ -333,41 +331,63 @@ Fretly/
     2026-12-24 Take 5.json   everything else in `Recording`, plus song id and part
 ```
 
-Rules:
+| File | Job |
+| --- | --- |
+| `folderFiles.ts` | Names, the `.json`, and putting takes back together from what is in the folder (pure, tested) |
+| `folderLibrary.ts` | `FolderLibrary`: choosing, reading, moving takes in, renaming, deleting. Takes its browser parts as `FolderDeps`, so tests run it on a folder in memory |
+| `folder.ts` | The page's one `FolderLibrary`, wired to Chrome; `useFolder` |
+| `folderDb.ts` | IndexedDB `learn-bass-folder`: the folder's handle, and small pictures of videos |
+| `folderVideo.ts` | Writes the clip again with the bass in it (`mediabunny`, loaded only then) |
+| `takeStore.ts` | What the player and library save, load and delete through: the browser's store or the folder |
+| `cameraQuality.ts` | 1080p or 720p, an iPhone's best, and the bits for each |
+| `slowDown.ts` | A take slower at the same pitch, for 50% and 75% in the viewer (pure, tested) |
+| `RecordingsBrowser.tsx`, `TakePreview.tsx`, `TakeViewer.tsx` | The library, the take beside it, and one take on the whole screen |
+| `FolderSettings.tsx`, `FolderCard.tsx` | `/progress/recordings/folder`, and what to do when the folder isn't ready |
+| `SharePanel.tsx`, `shareTakes.ts` | Takes from a phone to the Mac by AirDrop |
 
-- **The `.json` says which take it is,** never the file's name, so files can be
-  renamed or moved between folders in Finder.
-- **A video or WAV with no `.json` still shows,** under the folder's song: phone
-  videos and old GarageBand bounces. It plays, but has no bars or scores.
-- **Only a press of Delete deletes a file.** The limits on unpinned takes
-  (`MAX_RECORDINGS`, `MAX_RECORDING_MIN`) don't apply in the folder, and deleting a
-  song (`removeSong`) leaves its files.
-- **A take is saved in the browser first,** and dropped from there only once all its
-  files are written and read back. An unplugged drive or lapsed permission leaves it
-  in the browser, with "Move to folder" in the library.
+Rules the code depends on:
 
-**Built as**
+- **"Save every take here" is on by default.** Off, a take moves when it is pinned
+  (`FolderSave`). Unpinning never moves one back. Turning it on moves the takes already
+  in the browser too.
+- **The browser first, then the folder.** Files are written, read back (the WAV byte
+  for byte, the video's length), the `.json` last, and only then does the browser's
+  copy go. Anything that fails leaves the take in the browser and removes the half
+  files. Nothing moves while recording (`hold`), and one tab moves at a time.
+- **A take is song, part and `recordedAt`,** not its number: two browsers can both make
+  a Take 5. The last numbers are kept in localStorage (`learn-bass.folder-numbers`), so
+  a closed folder doesn't make numbers repeat.
+- **The `.json` says which take it is,** never the file's name. It holds its files'
+  names and sizes, so one renamed or moved in Finder is found by size and type.
+  A renamed song folder stays in use.
+- **A video or sound with no `.json` still shows,** under the song whose folder it is
+  in: phone videos and old bounces. It plays in the browser's own player and can be
+  deleted. AIFF can't be played by Chrome, so it isn't listed.
+- **Only a press of Delete deletes a file.** The limits on unpinned takes take them
+  off the player's list (`drop`), never out of the folder, and deleting a song leaves
+  its files. A take waiting for a closed folder isn't dropped either, so those can
+  pile up in the browser until it is opened.
+- **The player's panel loads the newest 10 or 20 minutes** from the folder. The library
+  lists all of them, reading only the `.json` files.
+- **A folder with other things in it gets a "Fretly" folder inside.** An empty one, one
+  called Fretly, or one with takes in it is used as it is.
+- **The video's picture is copied, not compressed again,** and its clock is kept, so
+  `startSec` still holds. The sound is AAC where the browser can make it, else Opus,
+  which QuickTime may not play. If adding sound fails, the clip is saved silent.
+  The last second is the note ringing out over the last frame.
+- **On an iPhone the camera is asked for 4K at 60** and gives its nearest. Up to
+  50 Mbit/s, so as much as 375 MB a minute. The coach's camera stays at 720p.
 
-- **New `folderBackend.ts`:** a `RecordingBackend` (list, put, remove), so
-  `RecordingStore` and the player don't change. `recordingKeys` and `readRecording`
-  go straight to IndexedDB today and need the same treatment.
-- **New `folderAccess.ts`:** picking, remembering, asking again, and the states "none",
-  "ask", "missing", "ready" and "unsupported".
-- **New `folderFiles.ts` (pure):** safe file names, names already taken, and the
-  `.json` to and from `Recording`.
-- **`recordingIndex.ts`** keeps what the library shows, plus the file's name, size and
-  date, so opening the page reads only files that changed. Thumbnails are cached too.
-- **`RecordingsBrowser.tsx`** becomes the library: search, sort, songs at the side,
-  pictures or list, preview, and the viewer. The page's own address stays the same.
+**Tested:** names, the `.json`, WAV there and back, files renamed and moved, failed
+writes, a full disk, a lapsed permission, a missing folder, a rename or delete during a
+move, limits (`folderFiles.test.ts`, `folderLibrary.test.ts`). In Chromium, with its
+private file system standing in for the folder and a made-up bass and camera: takes
+moved after choosing, both settings of the switch, reload, playing at full and half
+speed with the picture in time, renaming, deleting, dropped-in files, the closed and
+missing folder, and an iPhone-sized screen with sharing replaced by a stand-in.
 
-**Prove first:** the camera's clip has no sound today (`CAMERA_TYPES`), so copied as it
-is, it would be silent in Finder. Add the bass with `mediabunny`, the library step 4
-needs too, copying the picture without compressing it again.
-
-**Tests:** names with slashes, accents and repeats; a take written and read back the
-same; a loose video; a file renamed or deleted in Finder; a write that fails halfway
-leaves the take in the browser. Chrome's private file system can stand in for a real
-folder in automated checks.
+**Not checked:** a real folder on a Mac, sound in QuickTime (that Chromium wrote Opus),
+a real iPhone, its camera, AirDrop, and Safari.
 
 **Done when:** on the owner's Mac, a take with video lands in the folder, plays with
 sound in QuickTime, and still opens in the library after Chrome restarts and after the

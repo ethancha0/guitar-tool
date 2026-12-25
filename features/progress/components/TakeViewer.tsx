@@ -68,7 +68,7 @@ export function TakeViewer(props: ViewerProps) {
                           t.key === meta.key && "ring-[3px] ring-ink",
                         )}
                       >
-                        <TakePicture take={t} className="h-[54px] w-24 shrink-0 rounded-xl" />
+                        <TakePicture take={t} className="h-[54px] w-24 shrink-0 rounded-md" />
                         <span className="min-w-0">
                           <span className="block truncate text-[15px] font-semibold leading-5">{recordingName(t)}</span>
                           <span className="block truncate text-[13px] leading-[18px] text-ink-muted">

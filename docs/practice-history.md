@@ -8,7 +8,7 @@ and `/progress/recordings` lists every kept take by song.
 | `features/progress/data/practiceTime.ts` | All the counting rules and date maths (pure, tested) |
 | `features/progress/data/practiceLog.ts` | `usePracticeTime` counts, `usePracticeDays` reads; localStorage and the account |
 | `features/progress/components/PracticeHeatmap.tsx` | The calendar, the chosen day, and the table view |
-| `features/progress/components/RecordingsBrowser.tsx` | Takes by song, and the dialog one opens in |
+| `features/progress/components/RecordingsBrowser.tsx` | The library: search, songs, sorting, and the take open beside it |
 | `features/progress/data/useRecordingList.ts` | The list, and loading one take whole |
 | `features/player/data/playAlong/recordingIndex.ts` | A short description of every take (pure parts tested) |
 | `features/player/data/playAlong/useRecordingPlayer.ts` | Playing, cleaning, renaming and saving a take, shared with the player |
@@ -63,22 +63,23 @@ so the longest day stands out from the background in both.
 
 ## Recordings page
 
-Planned next: takes as files in a folder on the Mac, and a fuller library. See step 8
-of [recording-studio-plan.md](recording-studio-plan.md).
+Since 2026-12-25 it also shows takes kept in a folder on the Mac. The folder, the
+library's screens and their rules are in step 8 of
+[recording-studio-plan.md](recording-studio-plan.md).
 
 - **The list never loads the takes.** Sound is several MB a minute, plus video.
   `recordingIndex` keeps names, lengths and sizes, and is rebuilt from the
   recordings whenever it doesn't match them, so losing it loses nothing.
-- **One take is loaded when it is opened.** Its card is the player's own
-  (`TakeCard`), so anything added there appears in both places.
+- **One take is loaded when it is picked** (`useOpenTake.ts`).
 - **A song deleted or missing on this device** plays bass only.
 - `Recording.recordedAt` is when a take was made. Takes from before it show when
   they were last saved, so an old take renamed later shows the later date.
-- **One song at a time:** the song picker, or `?song=<id>`, which the player's
-  Recordings panel links to ("All recordings of this song"). The panel itself lists
-  only the part on screen.
-- `/progress/recordings?take=<key>` opens one take; the heatmap's day links there.
-- **Recordings live only in the browser they were made in,** so this page is
+- **The address says what is open:** `?song=<id>`, which the player's panel links to
+  ("All recordings of this song"), and `?take=<key>`, which the heatmap's day links to.
+  A take's key changes when it moves to the folder; `findTake` still finds it.
+- **Search** matches the start of each word in the song, name, file and date
+  (`recordingSearch.ts`), so "take 6" doesn't match 2026.
+- **Recordings live only in the browser or folder they were made in,** so this page is
   empty on another device even when the heatmap isn't.
 
 ## Checked

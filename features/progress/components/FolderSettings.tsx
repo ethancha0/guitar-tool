@@ -70,7 +70,7 @@ export function FolderSettings() {
               </div>
               {!chosen && (
                 <p className="mt-3 text-[15px] leading-[22px] text-ink-muted">
-                  Your Movies folder is a good place: pick it, and Fretly makes a folder of its own inside.
+                  A new folder called Fretly in Movies is a good place. You can make it right in the chooser.
                 </p>
               )}
               {folder.error && (
@@ -139,7 +139,7 @@ function Inside({ name, takes }: { name: string; takes: readonly RecordingMeta[]
     dirs.set(dir, [...(dirs.get(dir) ?? []), t]);
   }
   const songs = [...dirs].sort(([a], [b]) => a.localeCompare(b));
-  const example = takes[0]?.folder;
+  const example = (takes.find((t) => !t.loose) ?? takes[0])?.folder;
   const row = "flex min-h-11 items-center gap-2.5 py-1.5 text-[15px] leading-5";
   return (
     <section aria-labelledby="inside" className="rounded-lg bg-paper p-5 md:px-[22px]">

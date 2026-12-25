@@ -92,8 +92,9 @@ export async function writeClipWithSound(
       sec = Math.max(sec, packet.timestamp + packet.duration);
     }
     if (first) throw new Error("The clip is empty.");
-    // Not past the picture: a player would hold its last frame.
-    await soundUpTo(sec);
+    // The camera stops a second before the sound does; the last note rings out
+    // over its last frame.
+    await soundUpTo(Infinity);
     await output.finalize();
     return { sec };
   } catch (err) {

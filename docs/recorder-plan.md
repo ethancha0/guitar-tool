@@ -101,7 +101,8 @@ back "Take 4"). The pin by Delete pins it.
 - **Pinned takes are never dropped to make room and don't count toward the
   limits:** `addRecording` keeps 10 unpinned takes and 20 unpinned minutes, plus
   every pinned one. So pinned takes can grow without limit; that is the
-  player's choice.
+  player's choice. Takes in the player's folder leave the list but are never deleted
+  (recording-studio-plan.md, step 8).
 - **Delete is off while a take is pinned.** Unpin it first.
 - **Saved files use the name** (`Song - Best groove (clean).wav`) when it has one.
 - Names are tidied and cut to 60 characters (`cleanRecordingName`).
@@ -117,7 +118,7 @@ off by default; in the menu beside Record since 2026-12-23) films the player wit
 | File | Job |
 | --- | --- |
 | `videoTake.ts` | `VideoTakeRecorder` (one `MediaRecorder` per take), formats, and lining a clip up with its take (pure parts tested) |
-| `useCamera.ts` | Opens the camera (picture only, front-facing, 720p) while wanted; plain-words errors |
+| `useCamera.ts` | Opens the camera (picture only, front-facing) while wanted, at the quality in `cameraQuality.ts`; plain-words errors |
 | `videoExport.ts` | Save video, and `followTake`, which keeps a `<video>` at the take's playhead |
 | `usePlayAlong.ts` | `cameraRef`: both take effects start a clip with each recorded take and stop it at the take's end |
 | `useTakePlayer.ts` | `tap`: everything a playback sounds also goes to a node, for Save video |
@@ -136,8 +137,8 @@ Rules the code depends on:
   take's pre-roll. Camera delay isn't measured; in the browser test playback kept
   within 20 ms of the sound.
 - **MP4 first** (`video/mp4;codecs=avc1`, then WebM): Chrome's WebM blobs from
-  `MediaRecorder` have no duration and seek badly. 2.5 Mbit/s, about 19 MB a
-  minute, kept on the device with the take.
+  `MediaRecorder` have no duration and seek badly. 1080p at 10 Mbit/s since 2026-12-25,
+  about 75 MB a minute (720p at 2.5 before), kept on the device with the take.
 - **The camera is open while recording and while the menu beside Record is open,**
   so you can frame yourself, and for 1.5 s after. Record waits for it to be live before starting the song.
   The live preview is mirrored; the take's video is not.

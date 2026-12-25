@@ -15,7 +15,7 @@ import { Select } from "@/components/ui/Select";
 import { useAllSongs } from "@/features/library/data/songStore";
 import { folderLibrary, useFolder } from "@/features/player/data/playAlong/folder";
 import type { FolderState } from "@/features/player/data/playAlong/folderLibrary";
-import { formatBytes, type RecordingMeta } from "@/features/player/data/playAlong/recordingIndex";
+import { formatBytes, groupBySong, type RecordingMeta } from "@/features/player/data/playAlong/recordingIndex";
 import { formatSec, recordingName } from "@/features/player/data/playAlong/recordings";
 import { cn } from "@/lib/cn";
 import { thisDevice } from "@/lib/device";
@@ -173,7 +173,8 @@ export function RecordingsBrowser() {
       )}
 
       {!takes.length ? (
-        !failed && <NothingYet />
+        // A folder that isn’t open may well hold some.
+        !failed && folder.status !== "ask" && folder.status !== "missing" && <NothingYet />
       ) : (
         <div className="flex items-start gap-7">
           <nav aria-label="Songs" className="hidden w-[210px] shrink-0 flex-col gap-0.5 lg:flex">
@@ -272,18 +273,18 @@ export function RecordingsBrowser() {
               <TakeTable takes={shown} titleOf={titleOf} picked={sharing ?? (wide && picked ? new Set([picked.key]) : null)} onTap={tapped} />
             ) : view.sort === "song" && songId === ALL_SONGS ? (
               <div className="flex flex-col gap-7">
-                {bySong(shown).map((g) => (
-                  <section key={g[0].songId} aria-label={titleOf(g[0].songId)}>
+                {groupBySong(shown).map((g) => (
+                  <section key={g.songId} aria-label={titleOf(g.songId)}>
                     <h2 className="mb-2.5 truncate px-1 text-xl font-bold tracking-[-0.02em]">
-                      {titles.has(g[0].songId) ? (
-                        <Link href={`/player/${g[0].songId}`} className="hover:underline">
-                          {titleOf(g[0].songId)}
+                      {titles.has(g.songId) ? (
+                        <Link href={`/player/${g.songId}`} className="hover:underline">
+                          {titleOf(g.songId)}
                         </Link>
                       ) : (
-                        titleOf(g[0].songId)
+                        titleOf(g.songId)
                       )}
                     </h2>
-                    <TakeGrid takes={g} sharing={sharing} picked={wide ? picked : null} onTap={tapped} />
+                    <TakeGrid takes={g.takes} sharing={sharing} picked={wide ? picked : null} onTap={tapped} />
                   </section>
                 ))}
               </div>
@@ -362,7 +363,7 @@ function Place({ folder, takes }: { folder: FolderState; takes: readonly Recordi
   const inFolder = takes.filter((t) => t.folder);
   const here = thisDevice();
   const total = (list: readonly RecordingMeta[]) =>
-    `${takesText(list.length)}, ${formatBytes(list.reduce((s, t) => s + t.bytes, 0))}`;
+    list.length ? `${takesText(list.length)}, ${formatBytes(list.reduce((s, t) => s + t.bytes, 0))}` : "";
   return (
     <Link
       href="/progress/recordings/folder"
@@ -373,6 +374,11 @@ function Place({ folder, takes }: { folder: FolderState; takes: readonly Recordi
         <span>
           <strong className="font-semibold">{folder.name}</strong> folder on {here}{" "}
           <span className="ml-1 text-ink-muted">{total(inFolder)}</span>
+        </span>
+      ) : folder.status === "ask" || folder.status === "missing" ? (
+        <span>
+          <strong className="font-semibold">{folder.name}</strong> folder{" "}
+          <span className="ml-1 text-ink-muted">Not connected</span>
         </span>
       ) : (
         <span>
@@ -420,12 +426,6 @@ function NothingYet() {
       </Link>
     </div>
   );
-}
-
-function bySong(sorted: readonly RecordingMeta[]): RecordingMeta[][] {
-  const groups = new Map<string, RecordingMeta[]>();
-  for (const t of sorted) groups.set(t.songId, [...(groups.get(t.songId) ?? []), t]);
-  return [...groups.values()];
 }
 
 function TakeGrid({
