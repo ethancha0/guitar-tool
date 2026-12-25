@@ -98,18 +98,24 @@ SR = 22050
 #:   2  threshold_rec 1e6
 #:   3  beat-level refinement (refine.py) and ambiguity-based confidence
 #:   4  judged on the finished map's match, not the first pass. The bass register by
-#:      itself, recordings in another key, swing, and endings that keep their pace
+#:      itself, recordings in another key, swing, endings that keep their pace, and
+#:      recordings with a part cut out
 ALIGNER_VERSION = 4
 #: The finished map is judged on `refineMatch`, how well the tab and the recording match
 #: along it. Under this they aren't the same music, or the map is in the wrong place, and
 #: there is no map. Of 234 pairings the 106 right ones scored 0.176 or more, and the 128
-#: wrong ones 0.105 or less. The closest were two songs with the same tempo.
+#: wrong ones 0.109 or less. The closest were two songs with the same tempo.
 MATCH_LIMIT = 0.13
 #: Under this the map comes with a warning. None of those pairings fell in between.
 SURE_MATCH = 0.16
 #: Share of beats that would match better some beats earlier or later
 #: (`refineElsewhereShare`). Up to 5% in a right map.
 ELSEWHERE_LIMIT = 0.1
+#: Over this there is no map either: it lost its way.
+LOST_LIMIT = 0.25
+#: Where the recording leaves out part of the tab, that part gets this much of the
+#: recording, seconds. The player jumps over it (`SyncMap.holds`).
+CUT_SEC = 0.005
 DEFAULT_FEATURE_RATE = 50  # Hz, SyncToolbox's working rate
 #: Feature rate used above FAST_BPM — 10 ms frames instead of 20.
 FAST_FEATURE_RATE = 100
@@ -679,16 +685,38 @@ def apply_refine(points, method, ref_audio, rec_audio, bars_doc, tempo, anchor_p
     if result is None:
         return points, method, {"refineSkipped": "too few beats inside the recording"}
     beat_s, beat_a, _evidence, report = result
-    refined = with_anchors(
-        [{"scoreTime": round(float(s), 4), "audioTime": round(float(a), 4)}
-         for s, a in zip(beat_s, beat_a)],
-        anchors,
-    )
+    refined = [{"scoreTime": round(float(s), 4), "audioTime": round(float(a), 4)}
+               for s, a in zip(beat_s, beat_a)]
+    refined = with_cuts(refined, 60 / (tempo or 120.0), report["refineTempoRatio"])
+    refined = with_anchors(refined, anchors)
     if score_end:
         refined = clip_to_score_end(refined, score_end, rec_len)
     if len(refined) < 2:
         return points, method, {"refineSkipped": "refinement left < 2 points"}
     return refined, method + "+refine", report
+
+
+def with_cuts(points: list[dict], beat_sec: float, ratio: float) -> list[dict]:
+    """`points`, one per beat, with one more right before each place where the recording
+    leaves out part of the tab, so that the tab keeps its pace up to there. Without it,
+    all that the recording leaves out would rush by between two beats."""
+    out = points[:1]
+    for p in points[1:]:
+        tab = p["scoreTime"] - out[-1]["scoreTime"]
+        played = (p["audioTime"] - out[-1]["audioTime"]) / ratio
+        if tab > 1.5 * beat_sec and tab - played > beat_sec / 2:
+            # The first beat left out can land on the one that takes its place.
+            if played < beat_sec / 2 and len(out) > 1:
+                out.pop()
+            last = out[-1]
+            cut = p["audioTime"] - CUT_SEC
+            if cut > last["audioTime"] + CUT_SEC:
+                out.append({
+                    "scoreTime": round(last["scoreTime"] + (cut - last["audioTime"]) / ratio, 4),
+                    "audioTime": round(cut, 4),
+                })
+        out.append(p)
+    return out
 
 
 def with_anchors(points: list[dict], anchors: list[dict]) -> list[dict]:
@@ -762,6 +790,10 @@ def apply_swing(points, ref_audio, rec_audio, bars_doc, midi_path: str):
     a = np.array([p["audioTime"] for p in points])
     beats = np.array(bars_doc.get("beats") or [], float)
     beats = beats[(beats >= s[0]) & (beats <= s[-1])]
+    # Without the ones that the recording leaves out (`with_cuts`).
+    to = np.clip(np.searchsorted(s, beats), 1, s.size - 1)
+    cut = (np.diff(a)[to - 1] < 2 * CUT_SEC) & (beats < s[to] - 1e-3)
+    beats = beats[~cut]
     onsets = midi_onset_times(midi_path)
     late, report = measure(ref_audio, rec_audio, SR, beats, np.interp(beats, s, a), onsets)
     return bend(points, beats, onsets, late), report
@@ -960,6 +992,10 @@ def main() -> None:
 
         diag = diagnose(points, method)
         misplaced = refine_report.pop("refineElsewhereRegions", [])
+        # A good match overall can hide a stretch between two jumps that is in the wrong
+        # place, so each has to be sure by itself.
+        stretches = refine_report.pop("refineStretches", [])
+        weak = [s for s in stretches if s["match"] < SURE_MATCH] if len(stretches) > 1 else []
         diag.update(refine_report)
         diag["recordingSemitones"] = semitones
         diag["referenceRender"] = reference_render
@@ -969,10 +1005,11 @@ def main() -> None:
         # Judge the finished map, not the first pass: the second one repairs most of
         # what goes wrong there, and its match tells a wrong song from a bad start.
         match = diag.get("refineMatch")
+        elsewhere = diag.get("refineElsewhereShare", 0)
         if match is None:
             refused = not usable or unreliable(diag)
         else:
-            refused = match < MATCH_LIMIT
+            refused = match < MATCH_LIMIT or elsewhere > LOST_LIMIT
 
         # Swing is measured around the beats, so only a map that puts them in the right
         # place can show it.
@@ -995,13 +1032,20 @@ def main() -> None:
                 f"The tab ({clock(score_end or ref_len)}) and the recording "
                 f"({clock(rec_len)}) don't match. They may be different versions."
             )
-        elif diag.get("refineElsewhereShare", 0) > ELSEWHERE_LIMIT:
+        elif elsewhere > ELSEWHERE_LIMIT:
             status = "low-confidence"
             diag["suspectRegions"] = [
                 dict(r, reason="matches better some beats away") for r in misplaced
             ]
-            share = round(diag["refineElsewhereShare"] * 100)
-            message = f"Aligned, but {share}% of beats would match better some beats away."
+            message = f"Aligned, but {elsewhere:.0%} of beats would match better some beats away."
+        elif weak:
+            status = "low-confidence"
+            diag["suspectRegions"] = [
+                {"scoreStart": s["scoreStart"], "scoreEnd": s["scoreEnd"],
+                 "reason": f"matches weakly ({s['match']})"}
+                for s in weak
+            ]
+            message = "Aligned, but part of the tab matches the recording only weakly."
         elif match is None or match < SURE_MATCH:
             status = "low-confidence"
             found = "wasn't checked" if match is None else f"is weak ({match})"

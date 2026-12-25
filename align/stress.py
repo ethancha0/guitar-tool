@@ -6,14 +6,17 @@ See what the aligner does with recordings that aren't a clean match.
         [--cases full,intro20,wrong] [--work DIR]
 
 People import what they find: a video with a spoken intro, a rip that misses the
-first bars, a band tuned a semitone down. `bench.py` scores a clean recording;
+first bars, a band tuned a semitone down, an opening cut to TV size. `bench.py`
+scores a clean recording;
 this script damages the same recording in known ways, runs the real `align.py`
 on each one, and compares every beat with where it truly is.
 
 What should happen:
 
 - every damaged recording of the **right** song gets a map, about as accurate as
-  the one for `full` (`fast1.4` and `semitone-1` also change its speed or key)
+  the one for `full` (`fast1.4` and `semitone-1` also change its speed or key).
+  Where the music repeats, a cut (`tvsize`, `radio`) can end up a few bars off: that
+  shows as beats out, but the notes on screen are still the ones that sound
 - `wrong` (another fixture's recording) is refused: status `failed`
 
 Each fixture needs a `truth.json` (the format is in `bench.py`). `intro20`,
@@ -41,14 +44,26 @@ from bench import prepare, score  # noqa: E402
 # A map whose beats are typically further out than this is in the wrong place.
 MISPLACED_MS = 60
 
-CASES = ("full", "cutend12", "cutstart8", "intro20", "outro20", "fast1.4", "semitone-1", "wrong")
+CASES = ("full", "cutend12", "cutstart8", "intro20", "outro20", "fast1.4", "semitone-1",
+         "tvsize", "radio", "wrong")
 
 
-def damage(case: str, y: np.ndarray, other: np.ndarray, truth: dict, sr: int):
+def damage(case: str, y: np.ndarray, other: np.ndarray, truth: dict, sr: int, bars: dict):
     """One damaged recording: (audio, its truth, seconds of it that hold the song)."""
     ratio = 1 + truth["tempoPpm"] * 1e-6
     offset = truth["offsetSec"]
     borrowed = other[60 * sr : 80 * sr]
+    if case in ("tvsize", "radio"):
+        # The first 40% of the song and its last 12%, or all but 16 bars in the middle.
+        starts = [b["startSec"] for b in bars["bars"]]
+        eights = len(starts) / 8
+        middle = round(eights / 2) * 8
+        first, after = ((round(eights * 0.4) * 8, len(starts) - round(eights * 0.12) * 8)
+                        if case == "tvsize" else (middle, middle + 16))
+        left_out = [starts[first], starts[min(after, len(starts) - 1)]]
+        a, b = (int((t * ratio + offset) * sr) for t in left_out)
+        y = np.r_[y[:a], y[b:]]
+        return y, {**truth, "leftOut": left_out}, y.size / sr
     if case == "cutend12":
         y = y[: -12 * sr]
     elif case == "cutstart8":
@@ -127,7 +142,7 @@ def main() -> None:
     def run(job) -> tuple[str, str]:
         i, case = job
         name, work, audio, midi, bars, truth = songs[i]
-        y, moved, song_sec = damage(case, audio, songs[(i + 1) % len(songs)][2], truth, SR)
+        y, moved, song_sec = damage(case, audio, songs[(i + 1) % len(songs)][2], truth, SR, bars)
         wav = work / f"{case}.wav"
         sf.write(wav, y, SR)
         doc = align(wav, midi, work / "bars.json", bars, args.soundfont)

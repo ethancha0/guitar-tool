@@ -21,7 +21,8 @@ type Status =
   | { kind: "improving" }
   | { kind: "approximate"; reason: string; action: "retry" | "by-hand" | null }
   | { kind: "low-confidence" }
-  | { kind: "other-key"; semitones: number };
+  | { kind: "other-key"; semitones: number }
+  | { kind: "left-out" };
 
 /** The settings this reads, as a string so the snapshot compares by value. */
 function readSettings(songId: string): string {
@@ -33,6 +34,7 @@ function readSettings(songId: string): string {
     s?.syncMap?.status,
     s?.syncMap?.anchors?.length,
     s?.syncMap?.diagnostics?.recordingSemitones,
+    s?.syncMap?.diagnostics?.refineBeatsLeftOut,
   ]);
 }
 
@@ -75,8 +77,8 @@ export function AlignmentStatus({
     () => readSettings(songId),
     () => "[]",
   );
-  const [dtwStatus, dtwMessage, dtwReason, mapStatus, places, semitones] =
-    JSON.parse(settings) as [string?, string?, string?, string?, number?, number?];
+  const [dtwStatus, dtwMessage, dtwReason, mapStatus, places, semitones, leftOut] =
+    JSON.parse(settings) as [string?, string?, string?, string?, number?, number?, number?];
   const job = useAlignmentJob(songId);
   const capability = useAlignCapability();
   const account = useAccount();
@@ -117,6 +119,8 @@ export function AlignmentStatus({
     status = { kind: "low-confidence" };
   } else if (syncSource === "dtw" && semitones) {
     status = { kind: "other-key", semitones };
+  } else if (syncSource === "dtw" && leftOut) {
+    status = { kind: "left-out" };
   }
 
   // Hiding one message should not hide the next, different one.
@@ -161,6 +165,13 @@ export function AlignmentStatus({
               : `To match it, tune up ${interval(status.semitones)}.`}{" "}
             Play Along can then only check your timing, not your notes.
           </span>
+        </span>
+      ) : status.kind === "left-out" ? (
+        <span className="min-w-0">
+          <span className="font-semibold">
+            This recording leaves out part of the tab.
+          </span>{" "}
+          <span className="text-ink-muted">The cursor jumps over it.</span>
         </span>
       ) : (
         <span className="line-clamp-2 min-w-0" title={status.reason}>

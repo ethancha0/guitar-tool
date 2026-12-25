@@ -60,8 +60,8 @@ const EPS = 1e-9;
 /** Keep the terminal sync point this far inside the media duration (seconds). */
 const TERMINAL_EPS = 0.005;
 /**
- * A last segment this much steeper than the rest is no music: it is the part of the
- * tab that the recording doesn't have, folded into its last milliseconds.
+ * A segment with this little of the recording for its length in the tab is no music: it
+ * is a part of the tab that the recording doesn't have, folded into a few milliseconds.
  */
 const FOLDED_SLOPE = 0.2;
 /** The typical slope is measured over this much at a time: within a beat, swing bends it. */
@@ -194,30 +194,34 @@ export class SyncMap {
 
   /**
    * Whether the recording has this moment of the tab. A recording can start later or
-   * stop earlier than the tab does. What it leaves out all maps to its first or last
-   * moment, so nothing should sound or be scored there.
+   * stop earlier than the tab does, or leave out a part in the middle, like a TV-size
+   * opening. What it leaves out all maps to one moment, so nothing should sound or be
+   * scored there.
    */
   holds(scoreTime: number): boolean {
-    this.held ??= this.heldRange();
-    return scoreTime >= this.held.from && scoreTime <= this.held.until;
+    this.missing ??= this.missingSpans();
+    return this.missing.every(({ from, to }) => scoreTime <= from || scoreTime >= to);
   }
 
-  private held?: { from: number; until: number };
+  private missing?: Array<{ from: number; to: number }>;
 
-  private heldRange(): { from: number; until: number } {
+  private missingSpans(): Array<{ from: number; to: number }> {
     const pts = this.points;
     const first = pts[0];
-    const last = pts[pts.length - 1];
-    const lastStart = pts[pts.length - 2];
-    const lastSlope =
-      (last.audioTime - lastStart.audioTime) / (last.scoreTime - lastStart.scoreTime);
-    const folded = pts.length > 2 && lastSlope < this.medianSlope() * FOLDED_SLOPE;
-    return {
-      from:
-        first.scoreTime -
-        (first.audioTime + START_SLACK_SEC) / this.slopeAtScoreTime(first.scoreTime),
-      until: folded ? lastStart.scoreTime + SAME_TIME_SEC : Infinity,
-    };
+    const start =
+      first.scoreTime -
+      (first.audioTime + START_SLACK_SEC) / this.slopeAtScoreTime(first.scoreTime);
+    const spans = [{ from: -Infinity, to: start }];
+    const folded = this.medianSlope() * FOLDED_SLOPE;
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      if (b.audioTime - a.audioTime >= (b.scoreTime - a.scoreTime) * folded) continue;
+      spans.push({
+        from: a.scoreTime + SAME_TIME_SEC,
+        to: i === pts.length - 1 ? Infinity : b.scoreTime - SAME_TIME_SEC,
+      });
+    }
+    return spans;
   }
 
   /** Local playback-rate ratio d(audioTime)/d(scoreTime) at a score position. */
@@ -832,8 +836,8 @@ const BEND_SEC = 0.01;
 
 /**
  * The map's own points between `times`, wherever a straight line from one time to the
- * next would miss them: the late sixteenths of a song that swings, and the moment a
- * recording stops before the tab does.
+ * next would miss them: the late sixteenths of a song that swings, and the moment from
+ * which a recording leaves out part of the tab.
  */
 function bendsBetween(map: SyncMap, times: readonly number[]): number[] {
   const out: number[] = [];

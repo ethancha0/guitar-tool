@@ -1329,6 +1329,7 @@ export function AlphaTabPlayer({
       toAudioTime: syncMap
         ? (t: number) => syncMap.scoreTimeToAudioTime(t)
         : undefined,
+      holds: syncMap ? (t: number) => syncMap.holds(t) : undefined,
       playbackRate: backingAudioRef.current?.playbackRate || speed,
     });
     if (!plan) return false;

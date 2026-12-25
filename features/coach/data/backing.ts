@@ -105,8 +105,13 @@ export class SongBacking {
         if (over) return false;
         const want = musicAt(map, startSec, ratio, t);
         // The song's first bar: the recording hasn't begun yet while the count-in runs. Or
-        // it stopped before the tab does.
-        if (want.at <= 0 || !(want.rate > 0)) return false;
+        // it doesn't have this part of the tab.
+        if (want.at <= 0 || !(want.rate > 0)) {
+          if (playing) el.pause();
+          playing = heard = false;
+          el.muted = true;
+          return false;
+        }
         if (!playing) {
           playing = true;
           el.currentTime = want.at;

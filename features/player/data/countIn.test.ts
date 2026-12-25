@@ -42,6 +42,22 @@ describe("buildCountInPlan", () => {
     expect(plan.clicks.map((c) => c.leadSec)).toEqual([4, 3, 2, 1]);
   });
 
+  // Like a TV-size opening: the recording goes from beat 1.5 straight to beat 2. What it
+  // leaves out all maps to one moment.
+  it("counts at the same tempo into the first bar after a part the recording leaves out", () => {
+    const at = (t: number) => (t < 1 ? t * 1.2 : t < 2 ? 1.2 : 1.2 + (t - 2) * 1.2);
+    const plan = buildCountInPlan({
+      beatSec: BEATS,
+      barStartSec: BAR_STARTS,
+      startScoreSec: 2,
+      beats: 4,
+      toAudioTime: at,
+      holds: (t) => t <= 1 || t >= 2,
+    })!;
+    plan.clicks.forEach((c, i) => expect(c.leadSec).toBeCloseTo([2.4, 1.8, 1.2, 0.6][i]));
+    expect(plan.clicks.map((c) => c.accent)).toEqual([true, false, false, false]);
+  });
+
   it("stretches the count-in when playing back slowly", () => {
     // Lead times are wall-clock: at 0.5× the same four recording beats take
     // twice as long to play, so the count-in has to last twice as long too.
