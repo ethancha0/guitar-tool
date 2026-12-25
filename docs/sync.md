@@ -54,12 +54,12 @@ and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 
 | Songsterr tabs lose repeats and endings, and notes after a grace note come late | 1.1 |
 | Songsterr very likely refuses the live site's server | 1.2 |
 | yt-dlp runs without the JavaScript runtime YouTube needs, and goes stale | 1.3 |
-| Reference synth 25-88 ms early | 2.3 |
 | More than about 8 tracks: the aligner hears the wrong instruments | 3.2 |
 | Recording in another key: refused or misplaced | 3.3 |
 | Swing the tab doesn't show: the tab is early between beats | 3.4 |
 | Refused songs are never retried after an aligner update | 3.7 |
 | "May be a beat off" and unreliable bars shown on good songs | 4.1 |
+| A song's very first play: synth and clicks up to 0.1 s early for a third of a second, until the start delay is measured | not planned |
 
 Not checked: Safari, Firefox, Bluetooth, live recordings, tabs with repeats.
 

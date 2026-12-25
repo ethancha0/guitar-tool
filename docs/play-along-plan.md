@@ -23,6 +23,11 @@ Built differently from the plan below:
   how well: [ai-coach.md](ai-coach.md#the-ears-how-good-they-are).
 - **1.5:** two more false misses turned up and are fixed: each pass counted the
   note just before the loop, and the first note of the bar after it.
+- **2.1b and 2.2 (Dec 2026), built:** the synth follows a settled `AudioClock`
+  (`TrackSynth.attach`). In the player, two songs: within 3 ms once settled. A
+  loop's first note was 0-3 ms off in the middle case and 40 ms at worst nine
+  times in ten; it was missing on 4 of 60 wraps, on a test machine that reports
+  jumps up to 0.17 s late.
 
 ## Phase 1: make scoring trustworthy
 

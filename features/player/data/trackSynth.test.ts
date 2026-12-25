@@ -1,6 +1,15 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { buildTempoMap, extractTrackTab, readScoreTempo, tickToSec } from "./trackSynth";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SyncMap } from "./syncMap";
+import { FakeAudio, FakeContext } from "./testing/fakePlayback";
+import {
+  buildTempoMap,
+  extractTrackTab,
+  readScoreTempo,
+  tickToSec,
+  TrackSynth,
+  type SynthNote,
+} from "./trackSynth";
 
 const DIVISION = 960; // ticks per quarter note (alphaTab default)
 
@@ -178,5 +187,162 @@ describe("extractTrackTab on small tabs", () => {
     const { notes } = await extractTrackTab(await gp(`${BASS} :4 3.4 x.4 3.4 x.4 |`), 0);
     expect(notes.map((n) => n.dead ?? false)).toEqual([false, true, false, true]);
     expect(notes.map((n) => n.scoreTime)).toEqual([0, 0.5, 1, 1.5]);
+  });
+});
+
+describe("TrackSynth with the recording", () => {
+  let ctx: FakeContext;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    ctx = new FakeContext();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** The recording runs 2 s behind the tab, at the same speed. */
+  const map = SyncMap.fromConstantOffset(2, 300);
+  const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
+  /** Notes by where they are heard in the recording, a different pitch each. */
+  const notesAt = (...audioTimes: number[]): SynthNote[] =>
+    audioTimes.map((t, i) => ({
+      scoreTime: t - 2,
+      scoreDuration: 0.3,
+      midi: 50 + i,
+      velocity: 0.8,
+      meta: { beatInBar: 0, durationBeats: 1, timeSig: [4, 4], occurrence: 1, bpm: 120 },
+    }));
+
+  const play = (times: number[], lag = 0.06) => {
+    const synth = new TrackSynth(ctx.real);
+    synth.setSyncMap(map);
+    synth.setNotes(notesAt(...times));
+    const audio = new FakeAudio(ctx, lag);
+    const detach = synth.attach(audio.real);
+    /** Which notes sounded, and how far from the recording's own, in ms. */
+    const heard = () =>
+      ctx.heard().map((h) => {
+        const i = times.findIndex((_, k) => Math.abs(hz(50 + k) - h.hz) < 0.01);
+        return { note: times[i], late: Math.round((h.at - audio.heardAt(times[i])) * 1000), ...h };
+      });
+    return { synth, audio, detach, heard };
+  };
+
+  it("sounds each note with the recording, at any speed", () => {
+    for (const rate of [1, 0.6]) {
+      ctx = new FakeContext();
+      const { audio, heard, detach } = play([10.5, 11, 11.5]);
+      audio.playbackRate = rate;
+      audio.start(10);
+      ctx.run(3);
+      expect(heard().map((h) => h.note)).toEqual([10.5, 11, 11.5]);
+      for (const h of heard()) expect(Math.abs(h.late)).toBeLessThanOrEqual(1);
+      detach();
+    }
+  });
+
+  it("knows the start delay by the second play, so even the first note is on time", () => {
+    const { audio, heard } = play([10, 20, 20.2]);
+    audio.start(11);
+    ctx.run(1);
+    audio.pause();
+    ctx.run(1);
+    audio.start(20);
+    ctx.run(1);
+    expect(heard().map((h) => [h.note, h.late])).toEqual([[20, 0], [20.2, 0]]);
+  });
+
+  it("never sounds a note twice when the position is corrected", () => {
+    // The very first start: the delay isn't known, so these come early, once.
+    const { audio, heard } = play([10.1, 10.32, 10.36, 10.5]);
+    audio.start(10);
+    ctx.run(1);
+    expect(heard().map((h) => h.note)).toEqual([10.1, 10.32, 10.36, 10.5]);
+    expect(heard().at(-1)!.late).toBe(0);
+  });
+
+  it("lets a loop's first note ring when the browser says playing again after the jump", () => {
+    const { audio, heard } = play([20, 21]);
+    audio.start(19);
+    ctx.run(0.6);
+    audio.start(20, ["seeked"]);
+    ctx.run(0.08);
+    audio.dispatchEvent(new Event("playing"));
+    ctx.run(0.5);
+    expect(heard().map((h) => h.note)).toEqual([20]);
+    expect(heard()[0].until - heard()[0].at).toBeGreaterThan(0.3);
+  });
+
+  it("still sounds a note the jump landed just past, and none further back", () => {
+    const { audio, heard } = play([19.9, 19.98, 20.5], 0);
+    audio.start(20);
+    ctx.run(1);
+    expect(heard().map((h) => h.note)).toEqual([19.98, 20.5]);
+  });
+
+  it("plays nothing from before the place it jumped to", () => {
+    // Once the start delay is known, the clock reads a little before that place.
+    const { audio, heard } = play([19.9, 20], 0.09);
+    audio.start(11);
+    ctx.run(0.6);
+    audio.start(20, ["seeked", "playing"]);
+    ctx.run(0.5);
+    expect(heard().map((h) => [h.note, h.late])).toEqual([[20, 0]]);
+  });
+
+  it("sounds a loop's first note on time, though news of the jump comes late", () => {
+    const { audio, heard } = play([20, 20.5], 0.08);
+    audio.start(18);
+    ctx.run(0.6);
+    // The first time round, how long a jump takes isn't known yet.
+    for (const late of [20, 0, 0]) {
+      const before = heard().length;
+      audio.jump(20, (sec) => ctx.run(sec), 0.02, 0.05);
+      ctx.run(0.8);
+      expect(heard().slice(before).map((h) => [h.note, h.late])).toEqual([[20, 0 - late], [20.5, 0]]);
+    }
+  });
+
+  it("stops at once on pause, and on letting go", () => {
+    const { audio, heard, detach } = play([10.5, 10.9, 12.1], 0);
+    audio.start(10);
+    ctx.run(0.6);
+    audio.pause();
+    ctx.run(1);
+    expect(heard().map((h) => h.note)).toEqual([10.5]);
+    expect(heard()[0].until - heard()[0].at).toBeLessThan(0.16);
+    audio.start(12);
+    detach();
+    ctx.run(1);
+    expect(heard()).toHaveLength(1);
+  });
+
+  it("plays nothing past the end of a loop, until the loop is off", () => {
+    const { synth, audio, heard } = play([10.5, 11, 11.5], 0);
+    synth.setStopAt(11);
+    audio.start(10);
+    ctx.run(0.9);
+    expect(heard().map((h) => h.note)).toEqual([10.5]);
+    synth.setStopAt(null);
+    ctx.run(1);
+    expect(heard().map((h) => [h.note, h.late])).toEqual([[10.5, 0], [11, 0], [11.5, 0]]);
+  });
+
+  it("moves what is queued when the map changes, and keeps what sounds", () => {
+    const { synth, audio, heard } = play([10.5, 10.8], 0);
+    audio.start(10);
+    ctx.run(0.6);
+    synth.setSyncMap(SyncMap.fromConstantOffset(2.1, 300));
+    ctx.run(1);
+    expect(heard().map((h) => [h.note, h.late])).toEqual([[10.5, 0], [10.8, 100]]);
+    expect(heard()[0].until - heard()[0].at).toBeGreaterThan(0.3);
+  });
+
+  it("joins a recording that is already playing", () => {
+    const { synth, audio, detach, heard } = play([10.5, 11.5], 0);
+    detach();
+    audio.start(10);
+    ctx.run(1);
+    synth.attach(audio.real);
+    ctx.run(1);
+    expect(heard().map((h) => [h.note, h.late])).toEqual([[11.5, 0]]);
   });
 });

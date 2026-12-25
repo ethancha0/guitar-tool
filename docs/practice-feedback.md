@@ -23,9 +23,8 @@ Rules the code depends on:
 - **Beats come from the score, time from the recording.** `buildClickGrid` uses
   `BarTimeline.beatSec`; `SongMetronome` maps each beat through the sync map, so
   the clicks follow the band's real tempo, like the cursor and the synth.
-- **Position from a settled `AudioClock`**, the one scoring uses. The synth still
-  anchors on the position read at play, which runs ~50 ms ahead (open bug 2.1b in
-  play-along-plan.md). The metronome must not copy that.
+- **Position from a settled `AudioClock`**, the one scoring and the synth use. A
+  position read as playback starts runs 50 ms or more ahead.
 - **Scheduled on the audio clock, topped up by a timer.** The timer never decides
   when a click sounds. The queue runs 1 s ahead so a throttled background tab still
   clicks, and every seek, pause, speed change or refined position cancels the queue

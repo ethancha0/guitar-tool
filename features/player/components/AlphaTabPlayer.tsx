@@ -546,18 +546,6 @@ export function AlphaTabPlayer({
     onScoreMetaRef.current?.({ tuning: nextTuning || undefined });
   }, []);
 
-  const syncSynthPlayback = useCallback((forcePlaying = false) => {
-    const synth = synthRef.current;
-    const audio = backingAudioRef.current;
-    if (!synth || !audio) return;
-    const shouldPlay = forcePlaying || (!audio.paused && !audio.ended);
-    if (shouldPlay) {
-      synth.start(audio.currentTime, audio.playbackRate || 1);
-    } else {
-      synth.stop();
-    }
-  }, []);
-
   useEffect(() => {
     let disposed = false;
     let api: any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -675,7 +663,6 @@ export function AlphaTabPlayer({
           const isPlaying = e.state === 1;
           setPlaying(isPlaying);
           onStateChanged(isPlaying);
-          syncSynthPlayback(isPlaying);
         });
         api.playerPositionChanged.on(
           (e: { currentTime: number; endTime: number; isSeek: boolean }) => {
@@ -1095,14 +1082,7 @@ export function AlphaTabPlayer({
     const synth = new TrackSynth(ctx);
     synthRef.current = synth;
     if (IS_DEV) {
-      // Debug handles: the live instance, plus the class so the engine can be
-      // rendered offline (see docs/sync-audit-2.md "verifying the synth").
-      const w = window as unknown as {
-        __trackSynth?: unknown;
-        __TrackSynth?: unknown;
-      };
-      w.__trackSynth = synth;
-      w.__TrackSynth = TrackSynth;
+      (window as unknown as { __trackSynth?: TrackSynth }).__trackSynth = synth;
     }
     const click = new SongMetronome(ctx);
     metronomeRef.current = click;
@@ -1135,9 +1115,12 @@ export function AlphaTabPlayer({
   }, [metronome.on, metronome.volume]);
   useEffect(() => {
     const audio = backingAudioRef.current;
-    const click = metronomeRef.current;
-    if (!audio || !click || !hasBacking) return;
-    return click.attach(audio);
+    if (!audio || !hasBacking) return;
+    const letGo = [
+      metronomeRef.current?.attach(audio),
+      synthRef.current?.attach(audio),
+    ];
+    return () => letGo.forEach((f) => f?.());
   }, [hasBacking]);
 
   // Notes follow whichever track is on screen.
@@ -1148,7 +1131,6 @@ export function AlphaTabPlayer({
         if (cancelled) return;
         synthRef.current?.setNotes(notes);
         setSynthNoteCount(notes.length);
-        syncSynthPlayback();
       })
       .catch((err) => {
         console.error("[AlphaTabPlayer] track notes failed", err);
@@ -1157,13 +1139,12 @@ export function AlphaTabPlayer({
     return () => {
       cancelled = true;
     };
-  }, [tabData, selectedTrack, syncSynthPlayback]);
+  }, [tabData, selectedTrack]);
 
   // The synth is positioned by the same mapping as the cursor.
   useEffect(() => {
     synthRef.current?.setSyncMap(syncMap);
-    syncSynthPlayback();
-  }, [syncMap, syncSynthPlayback]);
+  }, [syncMap]);
 
   useEffect(() => {
     synthRef.current?.setVolume(synthMuted ? 0 : synthVol);
@@ -1172,37 +1153,6 @@ export function AlphaTabPlayer({
       persistSync({ synthVol, synthMuted });
     }, PERSIST_DEBOUNCE_MS);
   }, [synthVol, synthMuted, persistSync]);
-
-  // Re-anchor on every transport event so seeks, loop wraps and speed changes
-  // never leave the synth running against a stale time reference.
-  useEffect(() => {
-    const audio = backingAudioRef.current;
-    if (!audio) return;
-    const sync = () => syncSynthPlayback();
-    for (const ev of [
-      "play",
-      "playing",
-      "pause",
-      "seeked",
-      "ratechange",
-      "ended",
-    ]) {
-      audio.addEventListener(ev, sync);
-    }
-    sync();
-    return () => {
-      for (const ev of [
-        "play",
-        "playing",
-        "pause",
-        "seeked",
-        "ratechange",
-        "ended",
-      ]) {
-        audio.removeEventListener(ev, sync);
-      }
-    };
-  }, [hasBacking, syncSynthPlayback]);
 
   // Bar/tempo timeline straight from the GP file. Needed to place sync points on
   // (barIndex, barPosition) and to know the score length before playback starts.
@@ -1436,7 +1386,6 @@ export function AlphaTabPlayer({
     cancelCountIn();
     const api = apiRef.current;
     api?.stop();
-    synthRef.current?.stop();
     const audio = backingAudioRef.current;
     if (audio) {
       audio.pause();
@@ -1587,13 +1536,14 @@ export function AlphaTabPlayer({
   const loopEndScoreSec = barTimeline
     ? barRangeEndSec(barTimeline.bars, barTimeline.endSec, loopRange)
     : null;
-  // No clicks past the end of a loop: the rewind comes a moment after it.
+  // No clicks or notes past the end of a loop: the rewind comes a moment after it.
   useEffect(() => {
-    metronomeRef.current?.setStopAt(
+    const end =
       looping && loopEndScoreSec !== null && syncMap
         ? syncMap.scoreTimeToAudioTime(loopEndScoreSec)
-        : null,
-    );
+        : null;
+    metronomeRef.current?.setStopAt(end);
+    synthRef.current?.setStopAt(end);
   }, [looping, loopEndScoreSec, syncMap]);
   /** The camera's stream for Record video, read when a take starts. */
   const cameraRef = useRef<MediaStream | null>(null);

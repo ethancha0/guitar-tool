@@ -10,12 +10,14 @@
  * 1.8.4 has no mode that renders instruments *and* plays a backing track, so the
  * reference tone has to come from outside it.
  *
- * Sync comes for free: note positions are score times, mapped through the same
- * `SyncMap` the cursor uses, then scheduled against `AudioContext.currentTime`.
- * That makes the synth sample-accurate against the recording rather than
- * chasing it.
+ * Note positions are score times, mapped through the same `SyncMap` the cursor
+ * uses, then scheduled against `AudioContext.currentTime`. Where the recording is
+ * on that clock comes from an `AudioClock`, as it does for scoring and the
+ * metronome: the position read as playback starts runs 25-88 ms ahead of the
+ * sound, so the clock measures it again a moment later and the synth moves with it.
  */
 
+import { AudioClock, projectMediaTime, type Anchor } from "./audioClock";
 import type { SyncMap } from "./syncMap";
 import { getAudioContext, unlockAudio } from "./audioEngine";
 
@@ -347,19 +349,27 @@ export async function readScoreTempo(gpBytes: Uint8Array): Promise<number | null
 
 const LOOKAHEAD_SEC = 0.25;
 const TICK_MS = 40;
+/** A note this late still sounds, so a busy moment doesn't swallow it. */
+const LATE_SEC = 0.05;
+/** A position this close to the expected one is the same play measured again, not a move. */
+const SAME_PLAY_SEC = 0.12;
 
 /** What a voice needs to know about a note. */
 type Voiced = Pick<SynthNote, "midi" | "velocity" | "dead">;
 
-interface Anchor {
-  ctxTime: number;
-  audioTime: number;
-  rate: number;
+interface Voice {
+  osc: OscillatorNode[];
+  gain: GainNode;
+  /** When it starts, in context time. */
+  when: number;
+  /** Which of the song's notes it is; -1 when sounded on its own. */
+  index: number;
 }
 
 /**
  * Schedules `SynthNote`s onto a Web Audio graph, positioned via a `SyncMap` so
- * they land on the recording. Re-anchor on play/seek/rate change.
+ * they land on the recording. `attach` it to the recording and it follows every
+ * play, pause, jump, loop and speed change.
  */
 export class TrackSynth {
   private ctx: AudioContext;
@@ -368,10 +378,15 @@ export class TrackSynth {
   private trim: GainNode;
   private notes: SynthNote[] = [];
   private map: SyncMap | null = null;
-  private anchor: Anchor | null = null;
+  private clock: AudioClock | null = null;
+  /** Where the recording is while it plays; null while it doesn't. */
+  private anchor: Readonly<Anchor> | null = null;
   private nextIndex = 0;
+  /** The last note known to have sounded since then. */
+  private played = -1;
+  private stopAt: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
-  private voices: Array<{ osc: OscillatorNode[]; gain: GainNode }> = [];
+  private voices: Voice[] = [];
 
   constructor(ctx: AudioContext, destination?: AudioNode) {
     this.ctx = ctx;
@@ -440,30 +455,66 @@ export class TrackSynth {
 
   setNotes(notes: SynthNote[]): void {
     this.notes = notes;
-    this.resyncPointer();
+    this.restart();
   }
 
   setSyncMap(map: SyncMap | null): void {
     this.map = map;
-    this.resyncPointer();
+    this.requeue();
   }
 
-  /** Called on play and on every seek / rate change. */
-  anchorAt(audioTimeSec: number, rate: number): void {
-    this.resume();
-    this.anchor = { ctxTime: this.ctx.currentTime, audioTime: audioTimeSec, rate };
-    this.stopVoices();
-    this.resyncPointer();
+  /** Recording time past which nothing sounds: the end of a loop. */
+  setStopAt(audioTime: number | null): void {
+    if (audioTime === this.stopAt) return;
+    this.stopAt = audioTime;
+    this.requeue();
   }
 
-  start(audioTimeSec: number, rate: number): void {
-    this.anchorAt(audioTimeSec, rate);
-    if (this.timer == null) {
-      this.timer = setInterval(() => this.pump(), TICK_MS);
+  /** Play along with `audio`. Returns a function that lets go of it. */
+  attach(audio: HTMLAudioElement): () => void {
+    this.detach();
+    const clock = new AudioClock(audio, {
+      context: this.ctx,
+      onAnchor: (at, refined) => this.follow(at, refined),
+    });
+    this.clock = clock;
+    this.follow(clock.position, false);
+    return () => {
+      if (this.clock === clock) this.detach();
+    };
+  }
+
+  private detach(): void {
+    this.clock?.dispose();
+    this.clock = null;
+    this.stop();
+  }
+
+  /** The recording is at `at`. `refined`: a better reading of the last position, not a move. */
+  private follow(at: Readonly<Anchor>, refined: boolean): void {
+    if (!at.running) {
+      this.stop();
+      return;
     }
-    this.pump();
+    const was = this.anchor;
+    this.anchor = { ...at };
+    const now = this.ctx.currentTime;
+    // Browsers say "playing" once more after a jump, which must not cut off the
+    // first note of a loop just as it starts.
+    const samePlay =
+      was !== null &&
+      was.rate === at.rate &&
+      (refined ||
+        Math.abs(projectMediaTime(at, now) - projectMediaTime(was, now)) < SAME_PLAY_SEC);
+    if (samePlay) {
+      this.requeue();
+      return;
+    }
+    this.resume();
+    this.restart();
   }
 
+  /** Stop the notes, sounding or queued. */
   stop(): void {
     if (this.timer != null) {
       clearInterval(this.timer);
@@ -474,7 +525,7 @@ export class TrackSynth {
   }
 
   dispose(): void {
-    this.stop();
+    this.detach();
     try {
       this.out.disconnect();
       this.limiter.disconnect();
@@ -490,56 +541,62 @@ export class TrackSynth {
     this.playNote({ ...note, velocity: 1 }, when, durationSec);
   }
 
-  /** Current recording position implied by the anchor, seconds. */
-  private audioNow(): number {
-    if (!this.anchor) return 0;
-    return (
-      this.anchor.audioTime +
-      (this.ctx.currentTime - this.anchor.ctxTime) * this.anchor.rate
-    );
+  /** From here on afresh, after a jump. */
+  private restart(): void {
+    this.stopVoices();
+    this.played = -1;
+    this.requeue();
   }
 
-  /** Skip notes already behind the playhead so a seek doesn't dump a burst. */
-  private resyncPointer(): void {
-    if (!this.anchor || !this.map) {
-      this.nextIndex = 0;
-      return;
-    }
-    const now = this.audioNow();
-    let i = 0;
-    while (
-      i < this.notes.length &&
-      this.map.scoreTimeToAudioTime(this.notes[i].scoreTime) < now
-    ) {
-      i++;
-    }
+  /** Schedule again whatever hasn't started. What already sounds is left alone. */
+  private requeue(): void {
+    const now = this.ctx.currentTime;
+    this.voices = this.voices.filter((v) => {
+      if (v.index < 0) return true;
+      if (v.when <= now) {
+        this.played = Math.max(this.played, v.index);
+        return true;
+      }
+      try {
+        v.gain.disconnect();
+        for (const o of v.osc) o.stop();
+      } catch {
+        /* already stopped */
+      }
+      return false;
+    });
+    const { anchor, map } = this;
+    if (!anchor || !map) return;
+    // While the sound gets going, the position is a moment before the place it starts from.
+    const position = Math.max(this.clock?.startedAt ?? 0, projectMediaTime(anchor, now));
+    const from = position - LATE_SEC * anchor.rate;
+    let i = this.played + 1;
+    while (i < this.notes.length && map.scoreTimeToAudioTime(this.notes[i].scoreTime) < from) i++;
     this.nextIndex = i;
+    if (this.timer == null) this.timer = setInterval(() => this.pump(), TICK_MS);
+    this.pump();
   }
 
   private pump(): void {
-    const map = this.map;
-    const anchor = this.anchor;
+    const { anchor, map } = this;
     if (!map || !anchor) return;
 
-    const horizon = this.audioNow() + LOOKAHEAD_SEC;
+    const now = this.ctx.currentTime;
+    const horizon = projectMediaTime(anchor, now + LOOKAHEAD_SEC);
     while (this.nextIndex < this.notes.length) {
-      const note = this.notes[this.nextIndex];
+      const index = this.nextIndex;
+      const note = this.notes[index];
       const audioTime = map.scoreTimeToAudioTime(note.scoreTime);
       if (audioTime > horizon) break;
       this.nextIndex++;
+      if (this.stopAt !== null && audioTime > this.stopAt - 0.01) continue;
 
-      const when =
-        anchor.ctxTime + (audioTime - anchor.audioTime) / anchor.rate;
-      if (when < this.ctx.currentTime - 0.05) continue; // missed it
+      const when = anchor.ctxTime + (audioTime - anchor.mediaTime) / anchor.rate;
+      if (when < now - LATE_SEC) continue; // missed it
 
-      const audioEnd = map.scoreTimeToAudioTime(
-        note.scoreTime + note.scoreDuration,
-      );
-      const durationSec = Math.max(
-        0.05,
-        (audioEnd - audioTime) / anchor.rate,
-      );
-      this.playNote(note, Math.max(when, this.ctx.currentTime), durationSec);
+      const audioEnd = map.scoreTimeToAudioTime(note.scoreTime + note.scoreDuration);
+      const durationSec = Math.max(0.05, (audioEnd - audioTime) / anchor.rate);
+      this.playNote(note, Math.max(when, now), durationSec, index);
     }
   }
 
@@ -548,9 +605,9 @@ export class TrackSynth {
    * envelope. Reads as a plausible bass/guitar reference tone without shipping a
    * soundfont.
    */
-  private playNote(note: Voiced, when: number, durationSec: number): void {
+  private playNote(note: Voiced, when: number, durationSec: number, index = -1): void {
     if (note.dead) {
-      this.playThud(note, when);
+      this.playThud(note, when, index);
       return;
     }
     const ctx = this.ctx;
@@ -619,14 +676,20 @@ export class TrackSynth {
       osc.stop(stopAt);
     }
 
-    const voice = { osc: oscillators, gain };
+    this.addVoice({ osc: oscillators, gain, when, index }, cleanupNodes);
+  }
+
+  private addVoice(voice: Voice, alsoDisconnect: AudioNode[] = []): void {
     this.voices.push(voice);
-    osc1.onended = () => {
+    voice.osc[0].onended = () => {
       const i = this.voices.indexOf(voice);
-      if (i >= 0) this.voices.splice(i, 1);
+      if (i >= 0) {
+        this.voices.splice(i, 1);
+        this.played = Math.max(this.played, voice.index);
+      }
       try {
-        gain.disconnect();
-        for (const node of cleanupNodes) node.disconnect();
+        voice.gain.disconnect();
+        for (const node of alsoDisconnect) node.disconnect();
       } catch {
         /* noop */
       }
@@ -637,7 +700,7 @@ export class TrackSynth {
    * A muted (x) note: a short thump that drops in pitch, so it marks the rhythm
    * without sounding like a note to find on the neck.
    */
-  private playThud(note: Voiced, when: number): void {
+  private playThud(note: Voiced, when: number, index: number): void {
     const ctx = this.ctx;
     const osc = ctx.createOscillator();
     osc.type = "triangle";
@@ -652,17 +715,7 @@ export class TrackSynth {
     osc.start(when);
     osc.stop(when + 0.08);
 
-    const voice = { osc: [osc], gain };
-    this.voices.push(voice);
-    osc.onended = () => {
-      const i = this.voices.indexOf(voice);
-      if (i >= 0) this.voices.splice(i, 1);
-      try {
-        gain.disconnect();
-      } catch {
-        /* noop */
-      }
-    };
+    this.addVoice({ osc: [osc], gain, when, index });
   }
 
   private stopVoices(): void {

@@ -443,18 +443,6 @@ export function PracticeStage({
     refSynthRef.current?.setVolume(refLevelRef.current);
   }, [synthVol, synthMuted]);
 
-  /** Start or stop the reference synth to match the recording's transport. */
-  const syncRefPlayback = useCallback(() => {
-    const synth = refSynthRef.current;
-    const audio = audioRef.current;
-    if (!synth || !audio) return;
-    if (!audio.paused && !audio.ended) {
-      synth.start(audio.currentTime, audio.playbackRate || 1);
-    } else {
-      synth.stop();
-    }
-  }, []);
-
   useEffect(() => {
     if (bassTrackIndex === null) return;
     let cancelled = false;
@@ -463,7 +451,6 @@ export function PracticeStage({
         if (cancelled) return;
         // The chart leaves muted (x) notes out, so the reference tone does too.
         refSynthRef.current?.setNotes(notes.filter((n) => !n.dead));
-        syncRefPlayback();
       })
       .catch((err) => {
         console.error("[PracticeStage] reference track notes failed", err);
@@ -471,34 +458,17 @@ export function PracticeStage({
     return () => {
       cancelled = true;
     };
-  }, [tabData, bassTrackIndex, syncRefPlayback]);
+  }, [tabData, bassTrackIndex]);
 
   useEffect(() => {
     refSynthRef.current?.setSyncMap(syncMap);
-    syncRefPlayback();
-  }, [syncMap, syncRefPlayback]);
+  }, [syncMap]);
 
-  // Re-anchor on every transport event, so a seek (which is how a run starts
-  // and restarts), a pause or a speed change never leaves the reference
-  // playing against a stale time reference.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !hasBacking) return;
-    const events = [
-      "play",
-      "playing",
-      "pause",
-      "seeked",
-      "ratechange",
-      "ended",
-    ];
-    for (const ev of events) audio.addEventListener(ev, syncRefPlayback);
-    syncRefPlayback();
-    return () => {
-      for (const ev of events) audio.removeEventListener(ev, syncRefPlayback);
-      refSynthRef.current?.stop();
-    };
-  }, [hasBacking, syncRefPlayback]);
+    return refSynthRef.current?.attach(audio);
+  }, [hasBacking]);
 
   // A song whose DTW mapping is still being solved isn't ready to practice
   // against — the highway would track a straight-line guess and then jump

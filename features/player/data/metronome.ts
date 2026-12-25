@@ -9,9 +9,9 @@
  * synth do. Clicks are scheduled ahead on the Web Audio clock, not fired from
  * a timer, so they never drift; the timer only tops up the queue.
  *
- * Position comes from a settled `AudioClock`, the one scoring uses. A position
- * read the moment playback starts runs about 50 ms ahead (see
- * `take-recording-plan.md`), which is the synth's open bug 2.1b.
+ * Position comes from a settled `AudioClock`, the one scoring and the synth use.
+ * A position read the moment playback starts runs about 50 ms ahead (see
+ * `take-recording-plan.md`).
  */
 
 import { AudioClock, type Anchor } from "./audioClock";
