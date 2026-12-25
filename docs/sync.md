@@ -24,7 +24,7 @@ tab   Songsterr -> lib/songsterr, in the browser (JSON to .gp), or an uploaded f
 sound YouTube   -> services/yt-dlp-worker (on Fly, deployed by hand) -> lib/youtube,
                    or an uploaded file
 align alignmentQueue.ts -> /api/align (dev), or GitHub Actions align-song.yml (live site)
-        gp-to-midi.mjs   tab -> score.mid + bars.json
+        gp-to-midi.mjs   tab -> score.mid + bars.json, a MIDI channel per instrument
         align.py         renders the tab, finds a rough path (first pass)
         refine.py        re-decides every beat near that path (second pass)
 map   points (tab time, recording time) -> songs.sync_map -> buildPlaybackSyncMap
@@ -44,8 +44,8 @@ Three real songs, against bass notes timed without the aligner:
 
 | | MIRROR | あの夢をなぞって | KICK BACK |
 | --- | --- | --- | --- |
-| Map at beats: median, 90% within (ms) | 1.3, 3.9 | 4.8, 11 | 3.6, 78 |
-| At bass notes: median, 90% within (ms) | 11.6, 54 | 15.5, 34 | 10.2, 48 |
+| Map at beats: median, 90% within (ms) | 1.3, 3.9 | 5.5, 12 | 4.9, 30 |
+| At bass notes: median, 90% within (ms) | 11.6, 54 | 15.5, 34 | 13.4, 45 |
 
 Targets at bass notes: median 10, 90% within 25. alphaTab follows the map within 0.5 ms,
 and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60 loose.
@@ -56,7 +56,6 @@ and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 
 | --- | --- |
 | Good recordings refused: an intro, a missing start or end | 3.1 |
 | Songs imported from Songsterr before 2026-12-26 lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
-| More than about 8 tracks: the aligner hears the wrong instruments | 3.2 |
 | Recording in another key: refused or misplaced | 3.3 |
 | Swing the tab doesn't show: the tab is early between beats | 3.4 |
 | Refused songs are never retried after an aligner update | 3.7 |

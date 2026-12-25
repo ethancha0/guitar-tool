@@ -18,6 +18,7 @@
 import * as at from "@coderline/alphatab";
 import fs from "node:fs";
 import path from "node:path";
+import { separateInstruments } from "./channels.mjs";
 
 function fail(msg) {
   console.error(JSON.stringify({ status: "failed", stage: "gp-to-midi", message: msg }));
@@ -40,6 +41,8 @@ try {
   fail(`could not parse Guitar Pro file: ${err?.message ?? err}`);
 }
 if (!score || score.masterBars.length === 0) fail("score has no bars");
+
+separateInstruments(score.tracks);
 
 const settings = new at.Settings();
 const midi = new at.midi.MidiFile();

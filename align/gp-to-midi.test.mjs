@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import * as at from "@coderline/alphatab";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { separateInstruments } from "./channels.mjs";
 
 let dir;
 beforeAll(() => {
@@ -28,7 +29,7 @@ function convert(tex) {
   };
 }
 
-/** When every note in a MIDI file starts. */
+/** Every note in a MIDI file: when it starts, and the instrument it is played with. */
 function readMidi(file) {
   const division = file.readUInt16BE(12);
   const events = [];
@@ -56,18 +57,23 @@ function readMidi(file) {
         p += length;
         continue;
       }
-      if (kind === 9 && file[p + 1] > 0) events.push({ tick, key: file[p] });
+      const [a, b] = [file[p], file[p + 1]];
       p += kind === 12 || kind === 13 ? 1 : 2;
+      const channel = status & 15;
+      if (kind === 12) events.push({ tick, channel, program: a });
+      if (kind === 9 && b > 0) events.push({ tick, channel, key: a });
     }
     at = end;
   }
+  const programs = new Map();
   const notes = [];
   let [sec, last, tempo] = [0, 0, 500000];
   for (const e of events.sort((x, y) => x.tick - y.tick || ("key" in x) - ("key" in y))) {
     sec += ((e.tick - last) / division) * (tempo / 1e6);
     last = e.tick;
     if (e.tempo) tempo = e.tempo;
-    else notes.push({ sec, key: e.key });
+    else if ("program" in e) programs.set(e.channel, e.program);
+    else notes.push({ sec, key: e.key, plays: e.channel === 9 ? "drums" : programs.get(e.channel) });
   }
   return notes;
 }
@@ -96,4 +102,71 @@ describe("beats", () => {
 \\ac 3.3.4 | 3.3.4 3.3.4 3.3.4 3.3.4 | 3.3.4 3.3.4 3.3.4 3.3.4 |`);
     near(beats, notes.map((n) => n.sec));
   });
+});
+
+/** Tracks numbered the way alphaTab does it: two channels each, drums on 9. */
+function band(programs) {
+  let next = 0;
+  const channel = () => (next === 9 ? (next += 2) - 1 : next++);
+  return programs.map((program) => ({
+    isPercussion: program === "drums",
+    playbackInfo:
+      program === "drums"
+        ? { program: 0, primaryChannel: 9, secondaryChannel: 9 }
+        : { program, primaryChannel: channel(), secondaryChannel: channel() },
+  }));
+}
+const channels = (tracks) => tracks.map((t) => t.playbackInfo.primaryChannel % 16);
+
+describe("separateInstruments", () => {
+  it("leaves a tab without a clash as it is", () => {
+    const tracks = band([33, 27, 29, "drums"]);
+    expect(separateInstruments(tracks)).toBe(false);
+    expect(tracks).toEqual(band([33, 27, 29, "drums"]));
+  });
+
+  // Track 9 and up shared a channel with an earlier one: another instrument was heard.
+  it("gives each of 13 instruments its own channel, and drums theirs", () => {
+    const tracks = band([27, 29, 30, "drums", 48, 52, 61, 73, 80, 4, 25, 33, 119]);
+    expect(separateInstruments(tracks)).toBe(true);
+    expect(new Set(channels(tracks)).size).toBe(13);
+    expect(channels(tracks)[3]).toBe(9);
+    for (const t of tracks) {
+      expect(t.playbackInfo.secondaryChannel).toBe(t.playbackInfo.primaryChannel);
+    }
+  });
+
+  it("lets only the same instrument share when there are more tracks than channels", () => {
+    const programs = [...Array(12).keys()].flatMap((p) => [p + 40, p + 40]);
+    programs.push(33, "drums");
+    const tracks = band(programs);
+    separateInstruments(tracks);
+    const plays = new Map();
+    channels(tracks).forEach((channel, i) => {
+      if (!plays.has(channel)) plays.set(channel, programs[i]);
+      expect(plays.get(channel)).toBe(programs[i]);
+    });
+  });
+
+  it("never puts another instrument on the bass's channel", () => {
+    // Two from every family of instruments but the basses, then a bass.
+    const others = [...Array(16).keys()].flatMap((f) => (f === 4 ? [] : [f * 8, f * 8 + 1]));
+    const tracks = band([...others, 33]);
+    separateInstruments(tracks);
+    const used = channels(tracks);
+    const bass = used.pop();
+    expect(used).not.toContain(bass);
+    expect([...used, bass]).not.toContain(9);
+  });
+});
+
+it("plays every track of a big tab with its own instrument", () => {
+  const programs = [27, 29, 30, 48, 52, 61, 73, 80, 4, 25, 105, 33];
+  const tex = `\\tempo 120\n.\n${programs
+    .map((p, i) => `\\track "${i}"\n\\instrument ${p}\n\\tuning (E4 B3 G3)\n${i + 1}.3.1 |`)
+    .join("\n")}`;
+  const { notes } = convert(tex);
+  // The fret says which track a note is from.
+  const byKey = [...notes].sort((a, b) => a.key - b.key);
+  expect(byKey.map((n) => n.plays)).toEqual(programs);
 });
