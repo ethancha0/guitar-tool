@@ -800,7 +800,7 @@ export function ImportSongDialog({ replaces, trigger, onOpenChange }: ImportSong
     setSongAwaitingTab({ id, title });
     const query = artist && artist !== NO_ARTIST ? `${artist} ${title}` : title;
     setSongsterrQuery(query);
-    searchSongsterr(query);
+    searchSongsterr(query, true);
   }
 
   function addAsNewSong() {
@@ -879,11 +879,14 @@ export function ImportSongDialog({ replaces, trigger, onOpenChange }: ImportSong
         setSongsterrResults([]);
         startSong(song, ref);
       },
-      // Finding the recording doesn't need Songsterr.
-      () => {
-        if (!target) startYoutubeSearch(name);
-      },
+      () => findRecordingAnyway(name),
     );
+  }
+
+  /** Songsterr didn't answer, but finding the recording doesn't need it. */
+  function findRecordingAnyway(query: string, hasRecording = target !== null) {
+    if (hasRecording || audioFiles.length || youtubeDownloadingId) return;
+    startYoutubeSearch(query);
   }
 
   function handleSongsterrLookup() {
@@ -894,7 +897,7 @@ export function ImportSongDialog({ replaces, trigger, onOpenChange }: ImportSong
     else searchSongsterr(q);
   }
 
-  function searchSongsterr(q: string) {
+  function searchSongsterr(q: string, hasRecording = target !== null) {
     void askSongsterr(
       songsterrPageFor(q),
       () => findSongs(q),
@@ -904,6 +907,7 @@ export function ImportSongDialog({ replaces, trigger, onOpenChange }: ImportSong
         setSongsterrResults(results);
         if (!results.length) setSongsterrError("No Songsterr results found.");
       },
+      () => findRecordingAnyway(q, hasRecording),
     );
   }
 

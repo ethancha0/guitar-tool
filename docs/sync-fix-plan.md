@@ -27,9 +27,9 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | --- | --- |
 | 1.1 Repeats, endings, grace notes | A repeated section plays as often as Songsterr says, each ending on its own time round, also with three or more of them. Grace notes take no time from the bar. Every bar of the five sample tabs adds up. For a song imported earlier, the player says when its tab is damaged and offers "Get it again": the song keeps its recording, gets the new tab and is lined up again. It works through the bookmark too |
 | 1.2 Songsterr from the browser | Search, track downloads and conversion run in the browser. The search uses the address Songsterr documents for other apps. Our server is only asked for lookups when the browser can't read the answer, and never after a clear no. Then the dialog offers the bookmark, and says that a Guitar Pro file from Songsterr Plus works too. Links that name a revision (`…-tab-s14t5/r77`) are read, and difficulty goes up to 8, not 5. Tried in a real browser, with Songsterr's answers played back from saved files or made after its own description. **Not tried against Songsterr itself**: it refuses the machine this was built on. Its rules also leave [a question for you](#songsterrs-rules) |
-| 1.3 YouTube on the live site | Every call gives yt-dlp Node to work with. The worker logs its warnings, names its version with each error, and has it update itself once a day. Tried with a real yt-dlp, but not against YouTube, and its self-update only with a stand-in. **Live once you deploy the worker** |
-| 1.4 YouTube on a development machine | A search takes the results as listed, so one bad video no longer fails it, and keeps them when yt-dlp ends with an error. An installed yt-dlp comes before the bundled one. The year next to a result is gone, because the list doesn't have it |
-| 1.5 Say what went wrong | The dialog names parts that didn't download, with "Try again", and above all the part you picked. It also names bars of that part that don't add up. A link to one revision gets that revision. A failed Songsterr lookup no longer stops the YouTube search. "Blocked" and "out of date" are two messages |
+| 1.3 YouTube on the live site | Every call gives yt-dlp Node to work with. The worker logs its warnings, names its version with each error, and has it update itself once a day. Its self-update is tried only with a stand-in. **Searching works against the real YouTube**: from the app's dialog, through the worker, 8 results in under 3 s. A download couldn't be tried, because YouTube took the machine this was built on for a robot, whichever version asked. The worker can meet the same ([5.10](#phase-5-suspected-not-proven)). **Live once you deploy the worker** |
+| 1.4 YouTube on a development machine | A search takes the results as listed, so one bad video no longer fails it, and keeps them when yt-dlp ends with an error. Against the real YouTube that takes under 2 s. It took 9.6, because every video was opened. An installed yt-dlp comes before the bundled one. The year next to a result is gone, because the list doesn't have it |
+| 1.5 Say what went wrong | The dialog names parts that didn't download, with "Try again", and above all the part you picked. It also names bars of that part that don't add up. A link to one revision gets that revision. When Songsterr doesn't answer, YouTube is searched for the same words anyway. "Blocked" and "out of date" are two messages |
 | 2.1 Jumps in mp3s | 40 jumps and 12 loop passes while playing, in two variable-bitrate songs: all within 1 ms. It was up to 1.1 s |
 | 2.2 Practice view clock | Within 2 ms after each of 20 starts. Without the fix it ran 67-91 ms ahead in the same test |
 | 2.3 Reference synth | 23 starts and jumps in the player, and 25 more with the string sounds that came with `main`. From a third of a second in, notes are typically 1 ms from the recording, 95% within 6. Before that, typically 8 to 16 ms, and up to 90, on the slow test machine |
@@ -57,7 +57,7 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | | What | Decides |
 | --- | --- | --- |
 | j | Decide if the app may take tabs from Songsterr without a Plus plan. [What its rules say](#songsterrs-rules) | Whether the download and the bookmark stay |
-| a | Merge the branch, and deploy the YouTube worker (the command is under 1.3). Then, on the live site, search Songsterr once, search YouTube once and import from YouTube once. If one fails, note exactly what it says, and open the worker's `/health` page | Whether 1.2 and 1.3 work against the real sites. The machine this was built on can't use either |
+| a | Merge the branch, and deploy the YouTube worker (the command is under 1.3). Then, on the live site, search Songsterr once, search YouTube once and import from YouTube once. If one fails, note exactly what it says, and open the worker's health page (`https://learn-guitar-ytdlp.fly.dev/health`, going by `fly.toml`) | Whether 1.2 and 1.3 work on the live site. From the machine this was built on, only YouTube's search could be tried |
 | b | Only if the Songsterr search fails: with the app open, run the line below in the browser console and note what it prints | Whether Songsterr turns browsers away too |
 | c | ~~Send BRB: the tab and the recording~~ Sent, and it lines up | Whether 3.1 can ship |
 | d | Send the older test songs from `align/fixtures/` on your computer, or run `bench.py` there before and after | That phase 3 breaks nothing |
@@ -137,6 +137,11 @@ from the page you have open. Both were built before these rules could be read. S
   and send the yt-dlp version along with each error. Let the worker update yt-dlp once a
   day (`yt-dlp -U`), so it doesn't go stale again. That isn't tried yet, and the worker's
   user needs permission to replace the file.
+- **What the real YouTube showed (2026-12-25):** a search needs neither of the two. The
+  worker as it is on `main`, with a yt-dlp from August, found 8 songs in 1.4 s. So if the
+  *search* fails on the live site, most likely the worker doesn't answer (open `/health`),
+  or Songsterr failed first and YouTube was never asked (1.5). Opening a video is another
+  matter: this machine was refused with every version, while searches went on working.
 - **Where:** `commonYtDlpArgs` in `services/yt-dlp-worker/ytdlp.mjs`, its `Dockerfile`,
   `lib/youtube/download.ts`, `lib/youtube/search.ts`.
 - **Then you deploy it**, from `services/yt-dlp-worker`:
@@ -341,6 +346,7 @@ Find out first, then decide.
 | 5.7 | ~~**Several songs at once.**~~ One of three had failed with "Failed to fetch", cause unknown. It didn't come back: five songs imported in five tabs and lined up at the same time came out as they do one by one. If a connection does drop, the song is tried again the next time it is opened (4.3) | Done, 2026-12-25 | |
 | 5.8 | **The match limit in 3.1.** It rests on seven real songs and a few made-up ones. Right maps match 0.189 or more, wrong ones 0.111 or less, and the limit is 0.14 | Put every new song through `stress.py` | Move the limit, or add a second sign |
 | 5.9 | **My note marks.** Nobody has checked them by ear | The three clips (f) | Score the bass notes again. The beat scores don't depend on them |
+| 5.10 | **YouTube takes the worker for a robot,** as it did the machine this was built on: "Sign in to confirm you're not a bot" for every video | Import one song from YouTube on the live site. If it's so, the dialog says that YouTube takes this address for a robot | Open a video once per import, not twice (yt-dlp's `--load-info-json`). Then cookies, as the [worker's README](../services/yt-dlp-worker/README.md) says. Choosing a file always works |
 
 ## Housekeeping
 

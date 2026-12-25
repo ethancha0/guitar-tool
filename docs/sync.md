@@ -70,7 +70,7 @@ seven still lined up, two of them with about 4% of the beats out.
 | An uploaded Guitar Pro file where two or more endings close the repeat plays them in the wrong order, because alphaTab does. Songsterr imports get around it (`closeEndingsOnce` in `gp7.ts`) | not planned |
 | A song's very first play: synth and clicks up to 0.1 s early for a third of a second, until the start delay is measured | not planned |
 
-Not checked: Safari, Firefox, Bluetooth, live recordings, searching the real Songsterr.
+Not checked: Safari, Firefox, Bluetooth, live recordings, Songsterr, YouTube downloads.
 
 ## Don't break these
 
@@ -84,8 +84,8 @@ Not checked: Safari, Firefox, Bluetooth, live recordings, searching the real Son
 - **Ask Songsterr from the browser, and take its no** (`client.ts`). It refuses servers and
   automated tools. [Its rules](sync-fix-plan.md#songsterrs-rules) allow the search, but not
   our download or the bookmark. Ask the owner before building on those.
-- **yt-dlp needs Node** (`--js-runtimes`) and a version from the last few weeks, or
-  YouTube refuses it. Cookies and proxies only help once it has both.
+- **A YouTube download needs Node** (`--js-runtimes`) and a yt-dlp from the last few weeks.
+  A search needs neither. YouTube still refuses some cloud machines: then try cookies.
 - **Take the position from an `AudioClock`, and leave `settle` on.** `currentTime` read as
   playback starts runs 25-88 ms ahead of the sound, and stays there.
 - **Sync points go through `compensateFlatSyncPoints`.** alphaTab cuts each gap to whole
