@@ -14,15 +14,25 @@ export function isTimeoutError(err: unknown): boolean {
 }
 
 /**
+ * Songsterr asks apps to say which app they are. Only our server does: a browser has a
+ * name of its own, and needs the other site's permission to send another.
+ */
+function requestHeaders(): Record<string, string> {
+  const headers = { Accept: "application/json" };
+  return typeof window === "undefined"
+    ? { ...headers, "User-Agent": "bass-practice-app/1.0" }
+    : headers;
+}
+
+/**
  * GET a path on songsterr.com as JSON, or throw a SongsterrError. Runs in the browser
- * as well as on our server, so it sends no header beyond `Accept`: a browser asks the
- * other site's permission before it sends any other.
+ * as well as on our server.
  */
 export async function getSongsterrJson<T>(path: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${SONGSTERR_ORIGIN}${path}`, {
-      headers: { Accept: "application/json" },
+      headers: requestHeaders(),
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
     });
   } catch (err) {
@@ -36,12 +46,10 @@ export async function getSongsterrJson<T>(path: string): Promise<T> {
   if (response.status === 404) {
     throw new SongsterrError("NOT_FOUND", "That song is not on Songsterr.");
   }
-  // Since November 2026 Songsterr sends servers a "Quick check" page with a 429.
+  // Since November 2026 Songsterr sends servers a "Quick check" page with a 429, or a 403
+  // that says automated tools may not ask, and to not look for another way in.
   if (response.status === 429 || response.status === 403) {
-    throw new SongsterrError(
-      "UPSTREAM_FAILED",
-      `Songsterr turned this app away (${response.status}).`,
-    );
+    throw new SongsterrError("REFUSED", `Songsterr turned this app away (${response.status}).`);
   }
   if (!response.ok) {
     throw new SongsterrError(

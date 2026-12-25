@@ -65,13 +65,12 @@ seven still lined up, two of them with about 4% of the beats out.
 | --- | --- |
 | A recording that leaves out part of the song (a TV size, a radio edit) lines up when the tab has the whole band. With a bass-only tab of a song made of loops, 6 of 16 were refused, and 8 partly show another time round of the loop, 4 of them with a warning. Two places set by hand in each part of the recording got 9 of those 14 right | not planned |
 | A recording that plays a part once more than the tab does: up to a fifth of the beats show the wrong time round | not planned |
-| Songs imported from Songsterr before 2026-12-26 lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
+| Songs that the old converter imported from Songsterr (until December 2026) lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
 | Swing is one delay for the whole song. A song that swings in parts, or in triplets, isn't followed | 5.5 |
 | An uploaded Guitar Pro file where two or more endings close the repeat plays them in the wrong order, because alphaTab does. Songsterr imports get around it (`closeEndingsOnce` in `gp7.ts`) | not planned |
 | A song's very first play: synth and clicks up to 0.1 s early for a third of a second, until the start delay is measured | not planned |
 
-Not checked: Safari, Firefox, Bluetooth, live recordings. Also whether Songsterr lets
-another site's pages search it. If not, the import dialog offers a bookmark.
+Not checked: Safari, Firefox, Bluetooth, live recordings, searching the real Songsterr.
 
 ## Don't break these
 
@@ -82,8 +81,9 @@ another site's pages search it. If not, the import dialog offers a bookmark.
   it is opened, refused ones too.
 - **Load recordings for playback through `toPlaybackAudio`.** An mp3 played as it is lands
   up to 1.1 s from where the browser says after a jump. Its WAV copy lands within 1 ms.
-- **Ask Songsterr from the browser** (`lib/songsterr/client.ts`). Since November 2026 it
-  turns servers away. Our routes are a second try, and get through on a dev machine.
+- **Ask Songsterr from the browser, and take its no** (`client.ts`). It refuses servers and
+  automated tools. [Its rules](sync-fix-plan.md#songsterrs-rules) allow the search, but not
+  our download or the bookmark. Ask the owner before building on those.
 - **yt-dlp needs Node** (`--js-runtimes`) and a version from the last few weeks, or
   YouTube refuses it. Cookies and proxies only help once it has both.
 - **Take the position from an `AudioClock`, and leave `settle` on.** `currentTime` read as

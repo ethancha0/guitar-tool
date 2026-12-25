@@ -4,8 +4,8 @@
  * Songsterr turns servers away since November 2026, ours included, so everything the
  * browser may ask for itself, it does. Our server is the second try, for lookups only:
  * browsers can't read an answer that doesn't allow other sites, and a server on a
- * development machine still gets through. When both fail, the dialog explains the
- * bookmark in `bookmark.ts`.
+ * development machine still gets through. A clear no from Songsterr is not tried again.
+ * When nothing works, the dialog says what the player can do on Songsterr itself.
  */
 
 import { resolveSongsterrSong, searchSongsterr } from "./api";
@@ -18,9 +18,13 @@ const CODE_BY_STATUS: Record<number, SongsterrErrorCode> = {
   404: "NOT_FOUND",
 };
 
-/** True when Songsterr itself could not be asked, so another way may still work. */
+function failedWith(err: unknown, ...codes: SongsterrErrorCode[]): boolean {
+  return err instanceof SongsterrError && codes.includes(err.code);
+}
+
+/** True when the song may well be there, but only the player can get to it. */
 export function isUnreachable(err: unknown): boolean {
-  return err instanceof SongsterrError && err.code === "UPSTREAM_FAILED";
+  return failedWith(err, "UPSTREAM_FAILED", "REFUSED");
 }
 
 async function askServer<T>(path: string): Promise<T> {
@@ -39,7 +43,7 @@ export async function findSongs(query: string): Promise<SongsterrSong[]> {
   try {
     return await searchSongsterr(query);
   } catch (err) {
-    if (!isUnreachable(err)) throw err;
+    if (!failedWith(err, "UPSTREAM_FAILED")) throw err;
   }
   const { results } = await askServer<{ results: SongsterrSong[] }>(
     `/api/songsterr/search?q=${encodeURIComponent(query)}`,
@@ -54,7 +58,7 @@ export async function lookUpSong(
   try {
     return await resolveSongsterrSong(input);
   } catch (err) {
-    if (!isUnreachable(err)) throw err;
+    if (!failedWith(err, "UPSTREAM_FAILED")) throw err;
   }
   const { song } = await askServer<{ song: SongsterrSong }>(
     `/api/songsterr/song?url=${encodeURIComponent(input)}`,

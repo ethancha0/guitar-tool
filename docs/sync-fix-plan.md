@@ -26,7 +26,7 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | Item | Result |
 | --- | --- |
 | 1.1 Repeats, endings, grace notes | A repeated section plays as often as Songsterr says, each ending on its own time round, also with three or more of them. Grace notes take no time from the bar. Every bar of the five sample tabs adds up. For a song imported earlier, the player says when its tab is damaged and offers "Get it again": the song keeps its recording, gets the new tab and is lined up again. It works through the bookmark too |
-| 1.2 Songsterr from the browser | Search, track downloads and conversion run in the browser. Our server is only asked for lookups when the browser can't, and when both fail the dialog offers the bookmark. Tried in a real browser, with Songsterr's answers played back from saved files: searching brings the tab in with its bass part picked, and so does the bookmark, up to the song playing. Not tried against Songsterr itself |
+| 1.2 Songsterr from the browser | Search, track downloads and conversion run in the browser. The search uses the address Songsterr documents for other apps. Our server is only asked for lookups when the browser can't read the answer, and never after a clear no. Then the dialog offers the bookmark, and says that a Guitar Pro file from Songsterr Plus works too. Links that name a revision (`…-tab-s14t5/r77`) are read, and difficulty goes up to 8, not 5. Tried in a real browser, with Songsterr's answers played back from saved files or made after its own description. **Not tried against Songsterr itself**: it refuses the machine this was built on. Its rules also leave [a question for you](#songsterrs-rules) |
 | 1.3 YouTube on the live site | Every call gives yt-dlp Node to work with. The worker logs its warnings, names its version with each error, and has it update itself once a day. Tried with a real yt-dlp, but not against YouTube, and its self-update only with a stand-in. **Live once you deploy the worker** |
 | 1.4 YouTube on a development machine | A search takes the results as listed, so one bad video no longer fails it, and keeps them when yt-dlp ends with an error. An installed yt-dlp comes before the bundled one. The year next to a result is gone, because the list doesn't have it |
 | 1.5 Say what went wrong | The dialog names parts that didn't download, with "Try again", and above all the part you picked. It also names bars of that part that don't add up. A link to one revision gets that revision. A failed Songsterr lookup no longer stops the YouTube search. "Blocked" and "out of date" are two messages |
@@ -40,7 +40,7 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | 3.5 Tempo changes inside a bar | Every beat lands within 1 ms of where alphaTab plays it, in the aligner and in the player's own beat grid. A pickup bar no longer counts beats it doesn't have, which came a second time in the next bar |
 | 3.6 Squeezed endings | When the recording stops before the tab does, the map keeps the song's pace to its last moment. It used to squeeze the rest of the tab in there. Clicks, synth, Play Along, the practice view and the coach's backing track leave out what the recording doesn't have. Tried in the app with the last 12 s of MIRROR and KICK BACK cut off, and the first 8 s of MIRROR and あの夢をなぞって: playing into the edge, starting beyond it and looping across it. No clicks or notes piled up |
 | 3.7 Version 4 | Every song is lined up again the first time it's opened on the new version. A song that an older version refused is tried once more too, also when it was lined up by hand since: that work is kept, and the aligner starts from it |
-| 3.8 Tabs with only a bass | The four new songs are right from start to end, 90% of beats within 3-16 ms. The other three got better too: KICK BACK from 30 to 9. The tab can be quite wrong: with a fifth of the notes at a wrong pitch, a fifth moved and a fifth missing, all seven songs still line up |
+| 3.8 Tabs with only a bass | The four new songs are right from start to end, 90% of beats within 3-8 ms. The other three got better too: KICK BACK from 30 to 7. The tab can be quite wrong: with a fifth of the notes at a wrong pitch, a fifth moved and a fifth missing, all seven songs still line up |
 | 3.9 Recordings with a part cut out | When the usual search isn't clearly right, the aligner looks for every beat in the whole recording, and may leave a stretch of the tab out. MIRROR, KICK BACK and あの夢をなぞって line up as a made-up TV size, as a radio edit and as either half, 90% of beats within 5-11 ms. The four songs with a bass-only tab are made of loops, and there only 2 of 16 cuts are right all the way: 6 are refused, and 8 partly show another time round of the loop, where much the same notes are played. Two places set by hand in each part of the recording got 9 of those 14 right, and none refused. No wrong song got through (128 tried). In the app the cursor jumps over what is missing, and the clicks, the synth, the count-in and the coach's music leave it out. Tried there with the TV sizes of MIRROR and KICK BACK |
 | 4.1 Warn only when it's true | A warning now means a weak match, or beats that would match better somewhere else. None of the seven real songs gets one, and neither did any of the 106 pairings that line up right. It says "Timing may be off in places" and links to checking it. Bars are only marked when they match better somewhere else |
 | 4.2 A refused song | The player gives the reason with both lengths ("The tab (2:57) and the recording (3:14) don't match") and links to lining it up by hand. That page didn't work for a song with no map: a place set by hand moved only two seconds either side of it, and never reached the account. Now the tab runs straight from one place to the next. In the app, on MIRROR, two clicks took it from 1.3 s out to within 45 ms, and running the aligner from there to within 5 |
@@ -50,14 +50,15 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | Review: waiting, and places set by hand | On the live site, one place set by hand on a refused song started a run on every open, and held the player for it. Places set by hand before an update were lost. A run that never reported back held the player for 20 minutes on every open, and kept other songs from being lined up. Two places that contradict each other crashed the player. A place set just as a run finished undid that run. All fixed, with tests that play the live site from end to end |
 | Review: imports | Independent reviewers went through the finished work. A song with a third ending, or endings that take turns, played them in the wrong order. Opening a second tab of the same song while the first was downloading could bring in the first. A YouTube download that finished late replaced the file you had dropped in meanwhile. After an import through the bookmark, Back did nothing. All fixed, and tried in a real browser with stand-ins for both sites |
 | Review: the aligner and its job | A bass that rests for long stretches counted against the match, so a right map got a warning. Rests don't count now, which also sets right and wrong songs further apart: 0.189 and up against 0.111 and down (it was 0.176 and 0.109). The guess of another key was wrong on seven of seven made-up recordings and is right on all of them, and on 44 real cases. Places set by hand on a recording that leaves out part of the song got it refused. They now help to find the rest. Two places closer than 20 ms crashed the aligner. A GitHub run that got stuck never told the app. All tried again on the same 234 pairings and 50 cut recordings: the same maps as before, or better ones |
-| Housekeeping: tests | The three tests that needed `monster.gp` build a small tab themselves. All 1285 tests pass on a fresh checkout, and the production build works. `bench.py`, `stress.py` and `sweep.py` no longer reuse a tab that an older converter made |
+| Housekeeping: tests | The three tests that needed `monster.gp` build a small tab themselves. All 1292 tests pass, and the production build works. `bench.py`, `stress.py` and `sweep.py` no longer reuse a tab that an older converter made |
 
 ## What only you can do
 
 | | What | Decides |
 | --- | --- | --- |
-| a | Merge the branch, and deploy the YouTube worker (the command is under 1.3). Then, on the live site, search Songsterr once, search YouTube once and import from YouTube once. If one fails, note exactly what it says, and open the worker's `/health` page | Whether 1.2 and 1.3 work against the real sites, which can't be reached from where they were built |
-| b | Only if the Songsterr search fails: with the app open, run the line below in the browser console and note what it prints | Whether Songsterr turns browsers away too. The app then offers the bookmark |
+| j | Decide if the app may take tabs from Songsterr without a Plus plan. [What its rules say](#songsterrs-rules) | Whether the download and the bookmark stay |
+| a | Merge the branch, and deploy the YouTube worker (the command is under 1.3). Then, on the live site, search Songsterr once, search YouTube once and import from YouTube once. If one fails, note exactly what it says, and open the worker's `/health` page | Whether 1.2 and 1.3 work against the real sites. The machine this was built on can't use either |
+| b | Only if the Songsterr search fails: with the app open, run the line below in the browser console and note what it prints | Whether Songsterr turns browsers away too |
 | c | ~~Send BRB: the tab and the recording~~ Sent, and it lines up | Whether 3.1 can ship |
 | d | Send the older test songs from `align/fixtures/` on your computer, or run `bench.py` there before and after | That phase 3 breaks nothing |
 | e | Send 2-3 more songs: a live take without a click, a strong swing or shuffle, a real TV-size opening. Tempo changes or slapping in one of them would help too | 5.4, 5.5, 5.8 |
@@ -67,7 +68,7 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | i | Say whether the 19 stray copies can go | Housekeeping |
 
 ```js
-fetch("https://www.songsterr.com/api/songs?pattern=muse&size=1").then((r) => r.json()).then(console.log, console.error)
+fetch("https://www.songsterr.com/api/search?pattern=muse&size=1").then((r) => r.json()).then(console.log, console.error)
 ```
 
 ## Phase 1: imports
@@ -105,6 +106,28 @@ and falls back to the bookmark by itself.
   because anyone could make such a link. Their `tab-meta.ts` does this. A phone can't
   easily use the bookmark, so uploading a `.gp` file stays the way in there.
 - **Done when:** three songs import on the live site.
+
+#### Songsterr's rules
+
+Songsterr could be asked from here for the first time on 2026-12-25. It answered both the
+old search address and the documented one with a 403, `ERR_ACCESS_POLICY`: automated tools
+may not fetch tabs, and shouldn't look for another way in. That is most likely what the
+live site's server gets too. Its [rules for tools](https://www.songsterr.com/ai.txt),
+updated the day before, say:
+
+- Looking a song up through [`/api/search`](https://www.songsterr.com/openapi.json) is
+  fine, with a link to its page.
+- Downloading a tab as a Guitar Pro file belongs to Songsterr Plus, which is paid. Tools
+  are asked not to give people the same thing without it, and not to read raw tab data.
+- Going around Plus breaks its terms, and can cost you your access.
+
+The app's search keeps to that. The download reads raw tab data, and so does the bookmark,
+from the page you have open. Both were built before these rules could be read. So either:
+
+- **Take them out.** The dialog would find the song and open its page. You download the
+  Guitar Pro file there, with Plus, and choose it in the app. Choosing a file works today,
+  and it skips our converter, where most of the import faults were.
+- **Keep them** for your own practice, knowing the above.
 
 ### 1.3 YouTube on the live site
 

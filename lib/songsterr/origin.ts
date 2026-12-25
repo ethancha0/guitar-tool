@@ -18,7 +18,7 @@ const MADE_FROM_SONGSTERR = ["Songsterr", "Songsterr Downloader"];
  * it, which is how they are told apart.
  */
 export function sourceNote({ songId, revisionId }: SongsterrRevisionMeta): string {
-  return `${songsterrSongUrl(songId)}&revision=${revisionId}`;
+  return `${songsterrSongUrl(songId)}?revision=${revisionId}`;
 }
 
 /**

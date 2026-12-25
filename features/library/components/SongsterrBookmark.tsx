@@ -45,7 +45,10 @@ export function SongsterrBookmark({ page }: { page: string }) {
         </li>
         <li>Click the bookmark there. The song opens here.</li>
       </ol>
-      <p className="text-ink-muted">On a phone, choose a Guitar Pro file instead.</p>
+      <p className="text-ink-muted">
+        With Songsterr Plus you can also download the Guitar Pro file there and choose it here.
+        On a phone, only that works.
+      </p>
     </div>
   );
 }
