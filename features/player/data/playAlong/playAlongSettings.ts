@@ -4,6 +4,7 @@
  * testable without a browser.
  */
 
+import { DEFAULT_VIDEO_QUALITY, VIDEO_QUALITIES, type VideoQuality } from "./cameraQuality";
 import { DEFAULT_TIMING_WINDOW, TIMING_WINDOWS, type TimingWindow } from "./playAlongSession";
 import { DEFAULT_STOP_MODE, STOP_MODES, type StopMode } from "./stability";
 
@@ -78,6 +79,8 @@ export interface PlayAlongSettings {
   recordingSongLevel: number;
   /** Record films the player with the camera too. */
   recordVideo: boolean;
+  /** Not used on an iPhone, which records the best it can. */
+  videoQuality: VideoQuality;
   /** Names of inputs that went through setup, newest first. See `recordSetup.ts`. */
   recordInputs: string[];
 }
@@ -99,6 +102,7 @@ export const DEFAULT_PLAY_ALONG_SETTINGS: PlayAlongSettings = {
   cleanBass: true,
   recordingSongLevel: 0.55,
   recordVideo: false,
+  videoQuality: DEFAULT_VIDEO_QUALITY,
   recordInputs: [],
 };
 
@@ -153,6 +157,9 @@ export function sanitizePlayAlongSettings(
         : DEFAULT_PLAY_ALONG_SETTINGS.recordingSongLevel,
     recordVideo:
       typeof value?.recordVideo === "boolean" ? value.recordVideo : DEFAULT_PLAY_ALONG_SETTINGS.recordVideo,
+    videoQuality: VIDEO_QUALITIES.includes(value?.videoQuality as VideoQuality)
+      ? (value!.videoQuality as VideoQuality)
+      : DEFAULT_VIDEO_QUALITY,
     recordInputs: Array.isArray(value?.recordInputs)
       ? value.recordInputs.filter((n): n is string => typeof n === "string" && n !== "").slice(0, 8)
       : [],

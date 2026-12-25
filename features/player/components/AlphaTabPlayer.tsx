@@ -124,6 +124,7 @@ import {
   recordState,
   type Recording,
 } from "@/features/player/data/playAlong/recordings";
+import { folderLibrary } from "@/features/player/data/playAlong/folder";
 import { useRecordingPlayer } from "@/features/player/data/playAlong/useRecordingPlayer";
 import { SongSoundPanel } from "./playAlong/SongSoundPanel";
 import { useTakeAnalyses } from "@/features/player/data/playAlong/useTakeAnalyses";
@@ -1588,6 +1589,9 @@ export function AlphaTabPlayer({
   }, [looping, loopEndScoreSec, syncMap]);
   /** The camera's stream for Record video, read when a take starts. */
   const cameraRef = useRef<MediaStream | null>(null);
+  // Names the song's folder when takes are kept in one.
+  const takeTitle = songInfo?.title ?? heading.title;
+  useEffect(() => folderLibrary()?.knowTitles([{ id: songId, title: takeTitle }]), [songId, takeTitle]);
   const pa = usePlayAlong({
     enabled: playAlongOn,
     recording: recordArmed,
@@ -1766,7 +1770,7 @@ export function AlphaTabPlayer({
     const t = setTimeout(() => setCameraLinger(false), 1500);
     return () => clearTimeout(t);
   }, [cameraWanted]);
-  const camera = useCamera(videoOn && (cameraWanted || cameraLinger));
+  const camera = useCamera(videoOn && (cameraWanted || cameraLinger), pa.settings.videoQuality);
   cameraRef.current = camera.stream;
 
   useWakeLock(playing || countingIn || recordArmed);

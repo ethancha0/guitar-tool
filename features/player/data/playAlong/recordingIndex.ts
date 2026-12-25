@@ -25,6 +25,10 @@ export interface RecordingMeta {
   video: boolean;
   /** Room it takes on this device. */
   bytes: number;
+  /** Where it is in the player's own folder; missing when it is in the browser. */
+  folder?: { dir: string; file: string };
+  /** A file from that folder that this app didn't make: it only plays. */
+  loose?: boolean;
 }
 
 const KEY = "learn-bass.recording-index";
@@ -72,6 +76,15 @@ function write(index: Index): void {
   } catch {
     /* full or blocked: it is made again next time */
   }
+}
+
+/** The highest take number the index knows of for a song part. */
+export function knownNumber(songId: string, track: number): number {
+  if (typeof window === "undefined") return 0;
+  return Object.values(read()).reduce(
+    (n, m) => (m.songId === songId && m.track === track ? Math.max(n, m.number) : n),
+    0,
+  );
 }
 
 export function indexPut(row: StoredRecording): void {

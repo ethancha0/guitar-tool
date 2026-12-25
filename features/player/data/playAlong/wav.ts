@@ -45,3 +45,34 @@ export function encodeWav(
   });
   return bytes;
 }
+
+/**
+ * The first channel of a 24-bit WAV, as `encodeWav` writes them, back as float.
+ * Null for anything else. Other programs may add chunks, so it looks for "data".
+ */
+export function decodeWav24(bytes: Uint8Array): { samples: Float32Array; sampleRate: number } | null {
+  if (bytes.length < 44) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const id = (o: number) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+  if (id(0) !== "RIFF" || id(8) !== "WAVE") return null;
+  let fmt: { channels: number; rate: number; frame: number } | null = null;
+  for (let o = 12; o + 8 <= bytes.length; ) {
+    const size = view.getUint32(o + 4, true);
+    if (id(o) === "fmt ") {
+      if (view.getUint16(o + 22, true) !== 24) return null;
+      fmt = { channels: view.getUint16(o + 10, true), rate: view.getUint32(o + 12, true), frame: view.getUint16(o + 20, true) };
+    } else if (id(o) === "data") {
+      if (!fmt || !fmt.channels || !fmt.rate || fmt.frame < 3) return null;
+      const n = Math.floor(Math.min(size, bytes.length - o - 8) / fmt.frame);
+      const samples = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const at = o + 8 + i * fmt.frame;
+        // The top byte carries the sign.
+        samples[i] = (((bytes[at] << 8) | (bytes[at + 1] << 16) | (bytes[at + 2] << 24)) >> 8) / 0x7fffff;
+      }
+      return { samples, sampleRate: fmt.rate };
+    }
+    o += 8 + size + (size % 2);
+  }
+  return null;
+}

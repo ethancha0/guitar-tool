@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { cameraSize, type CameraSize, type VideoQuality } from "./cameraQuality";
 
 export type CameraStatus = "off" | "starting" | "live" | "error";
 
@@ -32,7 +33,11 @@ function cameraError(err: unknown): string {
   }
 }
 
-export function useCamera(want: boolean): CameraState {
+/** Enough to see hands, for a camera that is watched and not kept (the coach). */
+const WATCH: CameraSize = { width: 1280, height: 720, fps: 30 };
+
+/** `quality` is for a camera whose picture is kept; without it the picture is smaller. */
+export function useCamera(want: boolean, quality?: VideoQuality): CameraState {
   const [state, setState] = useState<CameraState>({ stream: null, status: "off", error: null });
 
   useEffect(() => {
@@ -47,10 +52,16 @@ export function useCamera(want: boolean): CameraState {
     let cancelled = false;
     let stream: MediaStream | null = null;
     setState({ stream: null, status: "starting", error: null });
+    const size = quality ? cameraSize(quality, navigator.userAgent) : WATCH;
     navigator.mediaDevices
       .getUserMedia({
         audio: false,
-        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+        video: {
+          facingMode: "user",
+          width: { ideal: size.width },
+          height: { ideal: size.height },
+          frameRate: { ideal: size.fps },
+        },
       })
       .then((s) => {
         if (cancelled) return s.getTracks().forEach((t) => t.stop());
@@ -67,7 +78,7 @@ export function useCamera(want: boolean): CameraState {
       cancelled = true;
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [want]);
+  }, [want, quality]);
 
   return state;
 }
