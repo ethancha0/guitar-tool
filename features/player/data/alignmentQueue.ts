@@ -340,8 +340,8 @@ async function align(req: AlignmentRequest): Promise<AlignmentJob> {
     return setJob(req.songId, {
       state: "done",
       message:
-        result.status === "low-confidence"
-          ? `Aligned with low confidence — review suspicious sections. ${result.message ?? ""}`
+        result.status === "low-confidence" && result.message
+          ? result.message
           : `Aligned: ${result.points.length} points via ${result.method}.`,
     });
   } catch (err) {
@@ -360,6 +360,8 @@ async function align(req: AlignmentRequest): Promise<AlignmentJob> {
  *   an anchor edited on one device reaches the others.
  * - **A map from an older aligner:** re-align once, playing the old map until
  *   the new one lands, so existing songs pick up improvements.
+ * - **A song an older aligner refused:** the same, whether it has no map or was
+ *   lined up by hand since.
  *
  * This deliberately takes no cancel signal. It used to live in a player effect
  * that cancelled it whenever a dependency changed, and the recording's duration
@@ -387,12 +389,12 @@ export async function recoverAlignment(
 
   const settings = getAudioSync(songId);
   const map = settings?.syncMap;
+  const asked = (settings?.realignedFor ?? 0) >= ALIGNER_VERSION;
   if (map && isPlayableMap(map)) {
-    const stale =
-      map.method.startsWith("dtw") &&
-      (map.alignerVersion ?? 1) < ALIGNER_VERSION &&
-      (settings?.realignedFor ?? 0) < ALIGNER_VERSION;
-    if (!stale) return;
+    const older = isSolvedMap(map)
+      ? map.method.startsWith("dtw") && (map.alignerVersion ?? 1) < ALIGNER_VERSION
+      : !!settings?.dtwMessage;
+    if (!older || asked) return;
     const audioBlob = await getBackingAudio(songId);
     if (!audioBlob) return;
     await queueAlignment({
@@ -412,11 +414,9 @@ export async function recoverAlignment(
     await resumeDispatchedAlignment(songId);
     return;
   }
-  // A genuine failure is not retried on every open; it costs a minute of CPU
-  // each time, and the status shows a Try again button. A `failed` with no
-  // reason predates reasons being kept, when a run that never started (an
-  // expired token) was recorded the same way, so it gets one more go.
-  if (settings?.dtwStatus === "failed" && settings.dtwMessage) return;
+  // A genuine failure is not retried on every open: it costs a minute of CPU each
+  // time, and this aligner would say the same again. A newer one may not.
+  if (settings?.dtwStatus === "failed" && asked) return;
 
   const audioBlob = await getBackingAudio(songId);
   if (!audioBlob) return;

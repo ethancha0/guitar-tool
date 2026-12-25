@@ -647,9 +647,44 @@ describe("recoverAlignment", () => {
     songStore.patchAudioSync("song", {
       dtwStatus: "failed",
       dtwMessage: "different songs",
+      realignedFor: ALIGNER_VERSION,
     });
     await queue.recoverAlignment("song", gp);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // Version 3 refused most recordings with an intro or a missing start. Nothing would
+  // ever have asked the one that can line them up.
+  it.each([
+    ["", undefined],
+    [" and was lined up by hand since", [4, 90].map((t) => ({ scoreTime: t, audioTime: t + 8 }))],
+  ])("asks a newer aligner once about a song that was refused%s", async (_what, anchors) => {
+    const { queue, songStore } = await load();
+    fetchSyncMapFromAccount.mockResolvedValue(null);
+    songStore.patchAudioSync("song", {
+      dtwStatus: "failed",
+      dtwMessage: "different songs",
+      dtwReason: "mismatch",
+      realignedFor: ALIGNER_VERSION - 1,
+    });
+    if (anchors) songStore.setSyncAnchors("song", anchors);
+    const refusal = { status: "failed", reason: "mismatch", message: "Still different." };
+    const { calls } = mockAlignEndpoint(refusal);
+
+    const done = queue.recoverAlignment("song", gp);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0].release();
+    await done;
+    expect(songStore.getAudioSync("song")).toMatchObject({
+      dtwStatus: anchors ? "ready" : "failed",
+      dtwMessage: "Still different.",
+    });
+    expect(songStore.getAudioSync("song")?.syncMap?.anchors).toEqual(
+      anchors?.map((a) => expect.objectContaining(a)),
+    );
+
+    await queue.recoverAlignment("song", gp);
+    expect(calls).toHaveLength(1);
   });
 
   // Before reasons were kept, an expired token marked songs failed too, and

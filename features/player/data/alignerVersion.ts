@@ -3,4 +3,4 @@
  * align/align.py (alignerVersion.test.ts keeps the two equal). A song whose map
  * is older is re-aligned when opened, so existing songs pick up improvements.
  */
-export const ALIGNER_VERSION = 3;
+export const ALIGNER_VERSION = 4;

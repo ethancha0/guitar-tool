@@ -97,7 +97,9 @@ SR = 22050
 #:   1  original release (threshold_rec 10000)
 #:   2  threshold_rec 1e6
 #:   3  beat-level refinement (refine.py) and ambiguity-based confidence
-ALIGNER_VERSION = 3
+#:   4  judged on the finished map's match, not the first pass. The bass register by
+#:      itself, recordings in another key, swing, and endings that keep their pace
+ALIGNER_VERSION = 4
 #: The finished map is judged on `refineMatch`, how well the tab and the recording match
 #: along it. Under this they aren't the same music, or the map is in the wrong place, and
 #: there is no map. Of 234 pairings the 106 right ones scored 0.176 or more, and the 128

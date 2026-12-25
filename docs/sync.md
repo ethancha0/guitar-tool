@@ -4,7 +4,7 @@ How a bass tab ends up in time with a recording, how well that works, and what i
 to be wrong. This is the short, current version. The audits behind it are evidence and
 stay as they were written.
 
-_Describes aligner version 3. Last checked 2026-12-25._
+_Describes aligner version 4. Last checked 2026-12-25._
 
 **Keep this file true.** In the same commit as a change: move a fixed fault out of the
 table, correct a number you measured again, add a dead end you tried. Replace lines
@@ -71,8 +71,6 @@ fifth missing, all seven still lined up, two of them with 4-5% of the beats out.
 | A recording with a part of the song cut out (a TV-size opening, a radio edit) is refused, or gets a map that is partly off | 3.9 |
 | Songs imported from Songsterr before 2026-12-26 lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
 | Swing is one delay for the whole song. A song that swings in parts, or in triplets, isn't followed | 5.5 |
-| Refused songs are never retried after an aligner update | 3.7 |
-| "May be a beat off" and unreliable bars shown on good songs | 4.1 |
 | A song's very first play: synth and clicks up to 0.1 s early for a third of a second, until the start delay is measured | not planned |
 
 Not checked: Safari, Firefox, Bluetooth, live recordings, tabs with repeats. Also whether
@@ -83,7 +81,8 @@ Songsterr lets another site's pages search it. If not, the import dialog offers 
 - **Songs never go in the repo.** It is public. They stay in `align/fixtures/`
   (gitignored). Only numbers are committed.
 - **Raise `ALIGNER_VERSION`** (`align.py` and `alignerVersion.ts`) with any change to what
-  the aligner puts out, once per release. Every song is lined up again when it goes up.
+  the aligner puts out, once per release. Every song is then lined up again the next time
+  it is opened, refused ones too.
 - **Load recordings for playback through `toPlaybackAudio`.** An mp3 played as it is lands
   up to 1.1 s from where the browser says after a jump. Its WAV copy lands within 1 ms.
 - **Ask Songsterr from the browser** (`lib/songsterr/client.ts`). Since November 2026 it

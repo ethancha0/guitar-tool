@@ -292,7 +292,8 @@ once the new token is deployed.
 (`align/align.py`, mirrored in `features/player/data/alignerVersion.ts`). Bump
 it when a change makes maps measurably better: each song with an older map is
 re-aligned once per device when opened, and plays on its old map until the new
-one lands. Manual anchors are passed to the re-run.
+one lands. A song an older aligner refused is asked about once more too. Manual
+anchors are passed to the re-run.
 
 **Worth knowing.** GitHub scopes Actions to building, testing and deploying the
 repository's own project. Using runners as a compute backend for app traffic is
