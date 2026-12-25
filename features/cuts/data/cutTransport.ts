@@ -165,7 +165,10 @@ export class CutTransport extends EventTarget {
   set currentTime(t: number) {
     const to = Math.max(0, Math.min(this.tl.duration, Number.isFinite(t) ? t : 0));
     // Outside a loop, the loop is over.
-    if (this.range && (to < this.range.from || to > this.range.to)) this.range = null;
+    if (this.range && (to < this.range.from || to > this.range.to)) {
+      this.range = null;
+      this.ownRate();
+    }
     this.emit("seeking");
     if (this.playing) this.jump(to);
     else this.at = to;
@@ -268,13 +271,18 @@ export class CutTransport extends EventTarget {
     this.stopRuns(this.ctx.currentTime);
     if (this.range) this.at = this.range.from;
     this.range = null;
-    if (this.rateBefore !== null && this.rateBefore !== this.rate) {
-      this.rate = this.rateBefore;
-      this.emit("ratechange");
-    }
-    this.rateBefore = null;
+    this.ownRate();
     this.emit("pause");
     this.emit("timeupdate");
+  }
+
+  /** Back to the speed from before a loop set its own. */
+  private ownRate(): void {
+    const before = this.rateBefore;
+    this.rateBefore = null;
+    if (before === null || before === this.rate) return;
+    this.rate = before;
+    this.emit("ratechange");
   }
 
   dispose(): void {
@@ -289,6 +297,8 @@ export class CutTransport extends EventTarget {
   private jump(to: number | null): void {
     const { range } = this;
     if (range?.pass) {
+      // Still waiting for the stretcher: `begin` starts the first pass.
+      if (!this.runs.length) return;
       this.stopRuns(this.ctx.currentTime);
       // The same pass again, from its top.
       this.passes = Math.max(0, this.passes - 1);

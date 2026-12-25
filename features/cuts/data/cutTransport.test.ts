@@ -176,6 +176,34 @@ describe("playing a cut", () => {
     expect(t.currentTime).toBe(4);
   });
 
+  it("goes back to the old speed when a seek leaves the loop, and keeps one set after that", async () => {
+    const { t } = setup();
+    await t.playRange({ from: 6, to: 10, pass: () => ({ rate: 0.6, leadSec: 0 }) });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(t.playbackRate).toBe(0.6);
+    t.seek(2);
+    expect([t.looping, t.playbackRate]).toEqual([false, 1]);
+    t.setRate(0.8);
+    await vi.advanceTimersByTimeAsync(500);
+    t.pause();
+    expect(t.playbackRate).toBe(0.8);
+  });
+
+  it("starts a loop once when a sound arrives while the stretcher loads", async () => {
+    const { ctx, t } = setup(slowStretcher());
+    const passes: number[] = [];
+    const started = t.playRange({
+      from: 6,
+      to: 10,
+      pass: (n) => (passes.push(n), { rate: 0.5, leadSec: 0 }),
+    });
+    t.setSound("noBass", { buffer: {} as AudioBuffer, offsetSec: 0, tail: null });
+    expect(ctx.sources).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(300);
+    await started;
+    expect(passes).toEqual([0]);
+  });
+
   it("changes speed without losing its place", async () => {
     const { t, live } = setup();
     await t.play();
