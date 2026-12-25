@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { putBackingAudio } from "@/features/player/data/audioStore";
+import { syncVersions } from "@/features/versions/data/versionStore";
 import { bytesToBase64 } from "./tabFile";
 import type { ImportedSong, StoredSyncMap } from "./songStore";
 import type { YouTubeSearchResult } from "@/lib/youtube/types";
@@ -436,6 +437,8 @@ export async function hydrateSupabaseSong(songId: string): Promise<ImportedSong 
   if (error || !data) return null;
 
   const song = toSong(data);
+  // Not waited for: an open player takes them in when they arrive.
+  void syncVersions(songId);
   const [tabBlob, audioBlob] = await Promise.all([
     downloadAccountSongBlob(data, "tab"),
     downloadAccountSongBlob(data, "audio"),

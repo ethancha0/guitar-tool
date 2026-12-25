@@ -3,7 +3,8 @@
 Two questions. Can the app make easy, medium, hard and solo versions of a song that already has a
 tab? And can it write the tab itself, from the recording, when there is none?
 
-**None of this is built.** The numbers come from trying it on real recordings. The test scripts are
+**Part 1 is being built** (`features/versions`, `lib/versions`); nothing of it shows in the app yet.
+Part 2 is not started. The numbers come from trying it on real recordings. The test scripts are
 not in the repo; the method and settings are at the end.
 
 ## Short answer
@@ -11,7 +12,7 @@ not in the repo; the method and settings are at the end.
 1. **Versions of an existing tab: yes, build this first.** Claude writes them, code checks every
    bar. It needs no audio work, and the app can already show and play them as extra parts.
 2. **A tab from a recording: yes, as a draft to correct.** Programs find the notes, then Claude
-   repairs the draft. On three whole songs 95%, 81% and 70% of the notes came out right. On the last
+   repairs the draft. On three whole songs 95%, 86% and 70% of the notes came out right. On the last
    two, most bars still had a mistake. Before building this, try [MuScriptor][mus], which may find
    the notes better than our own programs.
 3. **Claude does not listen.** Its [API][claude] takes text, images and documents, not audio. It
@@ -177,7 +178,7 @@ Each cell is the share of notes right, then how many bars came out exactly right
 | Straight eighths, sections repeat, 126 bpm | 85%, 55 of 130 | 89%, 79 | 95%, 108 |
 | The same, with doubtful notes | | 86%, 68 | 95%, 105 |
 | Busy sixteenths off the beat, 125 bpm | 73%, 28 of 136 | 73%, 28 | 79%, 29 |
-| The same, with doubtful notes | | 81%, 38 | not measured |
+| The same, with doubtful notes | | 81%, 38 | 86%, 48 |
 | Long notes, little repeats, 94 bpm, with doubtful notes | 71%, 8 of 78 | 70%, 4 | 70%, 4 |
 
 - **It works from repetition.** On the first song the bigger model added 121 notes and 120 were

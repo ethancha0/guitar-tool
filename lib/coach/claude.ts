@@ -105,7 +105,8 @@ export async function structuredCall<T>(
   return call.guard(parsed) ? { ok: true, value: parsed } : { ok: false, reason: "invalid" };
 }
 
-function failureOf(err: unknown): CallFailure {
+/** The reason behind an SDK error. */
+export function failureOf(err: unknown): CallFailure {
   if (err instanceof Anthropic.APIConnectionTimeoutError) return "timeout";
   if (err instanceof Anthropic.APIUserAbortError) return "timeout";
   if (err instanceof Anthropic.RateLimitError) return "rate_limited";

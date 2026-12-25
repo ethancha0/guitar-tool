@@ -6,6 +6,7 @@ import {
   putBackingAudio,
 } from "@/features/player/data/audioStore";
 import { queueAlignment } from "@/features/player/data/alignmentQueue";
+import { moveVersions } from "@/features/versions/data/versionStore";
 import {
   addImportedSong,
   getAudioSync,
@@ -81,6 +82,9 @@ export async function saveSongToAccount(songId: string): Promise<string> {
   }
   const track = getPreferredTrackIndex(songId);
   if (track !== undefined) setPreferredTrackIndex(id, track);
+  await moveVersions(songId, id).catch((err) =>
+    console.error("[saveSongToAccount] could not move the versions", err),
+  );
 
   removeImportedSong(songId);
   await deleteBackingAudio(songId).catch((err) =>
