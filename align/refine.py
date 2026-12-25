@@ -25,6 +25,10 @@ against the audio itself:
    wherever another place within 32 beats fits better, from there. Started from
    404 made-up bad paths on seven songs, it got all but two right: whole songs
    64 beats out, which is further than it looks.
+6. **Everywhere**: a recording that leaves out part of the song, like a TV-size
+   opening, gives a path that is wrong nearly everywhere. When the result so far
+   isn't clearly right, a coarse search puts every beat somewhere in the whole
+   recording, and steps 3 to 5 start from there too. The better match wins.
 
 It returns one point per beat plus how much the audio supports each one, which
 is what the alignment is judged on (`report`, `MATCH_LIMIT` in align.py).
@@ -71,6 +75,16 @@ ELSEWHERE_BEATS = 32
 #: that is out by whole beats.
 ELSEWHERE_WINDOW_BEATS = 64
 ELSEWHERE_GAIN = 0.02
+
+#: A result is clearly right when it matches this well, no more than this share of its
+#: beats would match better elsewhere, and it leaves out none of the tab. If not, the
+#: whole recording is searched.
+CLEAR_MATCH = 0.2
+CLEAR_ELSEWHERE = 0.05
+#: That search goes by this many frames at a time. The next one finds the exact place,
+#: this far either side of it, seconds.
+COARSE = 4
+COARSE_MARGIN_SEC = 0.6
 
 #: `features` stacks four kinds of rows: attacks in 40 mel bands, the 12 chroma, attacks
 #: per semitone of the bass register, and the chroma of the bass register.
@@ -284,17 +298,40 @@ class _Fit:
     audio: np.ndarray
     evidence: np.ndarray
     ratio: float
-    #: Beats that fall inside the recording, or that it leaves out in the middle.
-    inside: int
+    #: Beats of the tab that the recording leaves out, and goes on after.
+    left_out: int
+    #: Beats of the whole tab, and how many of them the recording is long enough for.
+    of: int
+    room: float
     #: Offsets searched around the reference line, seconds.
     searched: tuple[float, float]
 
     @property
+    def moves(self) -> np.ndarray:
+        """What each step from one beat to the next cost in the search."""
+        moved = np.abs(np.diff(self.audio - self.beats * self.ratio)) / DT
+        return np.minimum(moved * STEP_COST, JUMP_COST)
+
+    @property
     def total(self) -> float:
         """Match summed over the beats, less what moving between them costs."""
-        moved = np.abs(np.diff(self.audio - self.beats * self.ratio)) / DT
-        cost = np.minimum(moved * STEP_COST, JUMP_COST)
-        return float(self.evidence.sum() - MOVE_WEIGHT * cost.sum())
+        return float(self.evidence.sum() - MOVE_WEIGHT * self.moves.sum())
+
+    @property
+    def match(self) -> float:
+        """The total per beat that should be there: all that the recording has room for,
+        and at least half of the tab. A few beats match something in any recording."""
+        return self.total / max(self.beats.size, min(self.of, self.room), self.of / 2)
+
+    @property
+    def stretches(self) -> list[dict]:
+        """The parts of the map between its jumps, and how well each matches by itself."""
+        ends = np.flatnonzero(self.moves == JUMP_COST) + 1
+        return [
+            {"scoreStart": round(float(b[0]), 3), "scoreEnd": round(float(b[-1]), 3),
+             "match": round(float(e.mean()), 3)}
+            for b, e in zip(np.split(self.beats, ends), np.split(self.evidence, ends))
+        ]
 
 
 def refine(A: np.ndarray, B: np.ndarray, beats: np.ndarray, tempo_bpm: float,
@@ -316,24 +353,22 @@ def refine(A: np.ndarray, B: np.ndarray, beats: np.ndarray, tempo_bpm: float,
 
     beat_sec = 60.0 / max(tempo_bpm or 120.0, 1.0)
 
-    fit = _search(A, B, beats, beat_sec, gs, ga, anchors)
-    if fit is None:
+    best = _settle(A, B, beat_sec, gs, ga, lambda s, a: _search(
+        A, B, beats, beat_sec, s, a, anchors))
+    # Places set by hand already say where the music is.
+    if not anchors and not (best and _clear(*best)):
+        rough = _everywhere(A, B, beats, beat_sec)
+        other = _settle(A, B, beat_sec, *rough, lambda s, a: _search_along(
+            A, B, beats, beat_sec, s, a))
+        if other and (best is None or other[0].total > best[0].total):
+            best = other
+    if best is None:
         return None
-    for rounds in range(MAX_ROUNDS + 1):
-        gain, shift = _elsewhere(A, B, fit, beat_sec)
-        misplaced = gain > ELSEWHERE_GAIN
-        if rounds == MAX_ROUNDS:
-            break
-        again = _search(A, B, beats, beat_sec, fit.beats,
-                        fit.audio + np.where(misplaced, shift, 0), anchors)
-        if again is None or again.total < fit.total + ROUND_GAIN * beats.size:
-            break
-        fit = again
+    fit, misplaced, rounds = best
 
     disagree = np.abs(fit.audio - np.interp(fit.beats, beats, guide)) > beat_sec / 4
     report = {
-        # A recording with less than half of the tab says little about the rest.
-        "refineMatch": round(fit.total / max(fit.inside, beats.size / 2), 3),
+        "refineMatch": round(fit.match, 3),
         "refineEvidenceMedian": round(float(np.median(fit.evidence)), 3),
         "refineEvidenceP10": round(float(np.percentile(fit.evidence, 10)), 3),
         "refineElsewhereShare": round(float(misplaced.mean()), 3),
@@ -342,9 +377,35 @@ def refine(A: np.ndarray, B: np.ndarray, beats: np.ndarray, tempo_bpm: float,
         "refineTempoRatio": round(fit.ratio, 5),
         "refineSearchSec": [round(x, 2) for x in fit.searched],
         "refineBeats": int(fit.beats.size),
+        "refineBeatsLeftOut": fit.left_out,
+        "refineStretches": fit.stretches,
         "refineRounds": rounds,
     }
     return fit.beats, fit.audio, fit.evidence, report
+
+
+def _settle(A: np.ndarray, B: np.ndarray, beat_sec: float, gs: np.ndarray, ga: np.ndarray,
+            search):
+    """`search` from the guide ``gs -> ga``, then from its own result for as long as that
+    matches better. Returns ``(fit, which beats would match better elsewhere, rounds)``."""
+    fit = search(gs, ga)
+    if fit is None:
+        return None
+    for rounds in range(MAX_ROUNDS + 1):
+        gain, shift = _elsewhere(A, B, fit, beat_sec)
+        misplaced = gain > ELSEWHERE_GAIN
+        if rounds == MAX_ROUNDS:
+            break
+        again = search(fit.beats, fit.audio + np.where(misplaced, shift, 0))
+        if again is None or again.total < fit.total + ROUND_GAIN * fit.of:
+            break
+        fit = again
+    return fit, misplaced, rounds
+
+
+def _clear(fit: _Fit, misplaced: np.ndarray, _rounds: int) -> bool:
+    return (fit.match >= CLEAR_MATCH and misplaced.mean() <= CLEAR_ELSEWHERE
+            and not fit.left_out)
 
 
 def _stretched(ref: np.ndarray, ratio: float) -> np.ndarray:
@@ -382,8 +443,44 @@ def _search(A: np.ndarray, B: np.ndarray, beats: np.ndarray, beat_sec: float,
         if not far.all():
             held[k, far] = -1e3
 
+    return _follow(E, held, lags, beats, ratio, B.shape[1], (float(lo), float(hi)), wanted)
+
+
+def _search_along(A: np.ndarray, B: np.ndarray, beats: np.ndarray, beat_sec: float,
+                  gs: np.ndarray, ga: np.ndarray) -> _Fit | None:
+    """`_search`, near a guide that jumps around the recording. No line runs near all of
+    it, so each beat is only compared near its own place. One that the guide leaves out,
+    or that is next to a jump, may belong to either side of that jump."""
+    if gs.size < 4:
+        return None
+    ratio = _pace(gs, ga)
+    A = _stretched(A, ratio)
+    centers = beats * ratio
+    after = np.minimum(np.searchsorted(gs, beats), gs.size - 1)
+    before = np.maximum(after - 1, 0)
+    at = np.round((ga - gs * ratio) / DT).astype(int)
+    margin = int(COARSE_MARGIN_SEC / DT)
+    lags = np.arange(at.min() - margin, at.max() + margin + 1)
+    E = np.full((beats.size, lags.size), -1.0, np.float32)
+    for k in range(beats.size):
+        sides = {at[after[k]]}
+        if abs(at[before[k]] - at[after[k]]) > margin / 2:
+            sides.add(at[before[k]])
+        for side in sides:
+            j = side - margin - lags[0]
+            near = slice(j, j + 2 * margin + 1)
+            E[k, near] = surface(A, B, centers[k:k + 1], WINDOW_BEATS * beat_sec, lags[near])[0]
+    offset = float(np.median(ga - gs * ratio))
+    searched = (float(lags[0] * DT - offset), float(lags[-1] * DT - offset))
+    return _follow(E, E, lags, beats, ratio, B.shape[1], searched)
+
+
+def _follow(E: np.ndarray, held: np.ndarray, lags: np.ndarray, beats: np.ndarray,
+            ratio: float, frames: int, searched: tuple[float, float], needed=()) -> _Fit | None:
+    """The best path through `held`, with the match that `E` gives it."""
+    centers = beats * ratio
     gaps = np.round(np.diff(centers, prepend=centers[0]) / DT)
-    path = viterbi(held, gaps, STEP_COST, JUMP_COST, needed=wanted)
+    path = viterbi(held, gaps, STEP_COST, JUMP_COST, needed=needed)
     rows = np.flatnonzero(path >= 0)
     left_out = len(path) - rows.size
     path = path[rows]
@@ -397,13 +494,63 @@ def _search(A: np.ndarray, B: np.ndarray, beats: np.ndarray, beat_sec: float,
     frac = np.where(np.abs(curv) > 1e-9, 0.5 * (y0 - y2) / np.where(curv == 0, 1, curv), 0)
     audio = centers[rows] + (lags[path] + np.clip(frac, -0.5, 0.5)) * DT
 
-    inside = (audio >= 0) & (audio <= B.shape[1] * DT - 0.005)
+    inside = (audio >= 0) & (audio <= frames * DT - 0.005)
     # Two beats that share a frame can swap places in the last step.
     keep = inside & (audio > np.maximum.accumulate(np.r_[-1, audio[:-1]]) + 1e-3)
     if keep.sum() < 4:
         return None
-    return _Fit(beats[rows][keep], audio[keep], evidence[keep], ratio,
-                int(inside.sum()) + left_out, (float(lo), float(hi)))
+    room = beats.size * frames * DT / max((beats[-1] - beats[0]) * ratio, DT)
+    return _Fit(beats[rows][keep], audio[keep], evidence[keep], ratio, left_out,
+                beats.size, room, searched)
+
+
+def _everywhere(A: np.ndarray, B: np.ndarray, beats: np.ndarray,
+                beat_sec: float) -> tuple[np.ndarray, np.ndarray]:
+    """A rough place for every beat that the recording has, out of all of it: ``(beats,
+    times)``. The tab keeps its own tempo: a slightly different one hardly shows within
+    a window of 8 beats."""
+    n = COARSE
+    a, b = (f[:, :f.shape[1] // n * n].reshape(len(f), -1, n).mean(axis=2) for f in (A, B))
+    dt = DT * n
+    centers = beats / dt
+    w = max(int(WINDOW_BEATS * beat_sec / dt), 1)
+    starts = np.round(centers).astype(int) - w // 2
+    lags = np.arange(-starts[-1] - w, b.shape[1] - starts[0] + 1)
+
+    # What `surface` does, with one transform of the recording for all beats.
+    y = np.pad(b, ((0, 0), (w, w)))
+    nfft = 1 << int(np.ceil(np.log2(y.shape[1] + w)))
+    spectrum = np.fft.rfft(y, nfft)
+    energy = np.r_[0, np.cumsum((y ** 2).sum(axis=0))]
+    loud = np.sqrt(np.maximum(energy[w:] - energy[:-w], 0))
+    E = np.zeros((beats.size, lags.size), np.float32)
+    for k, start in enumerate(starts):
+        x = np.zeros((a.shape[0], w), np.float32)
+        i0, i1 = max(0, start), min(a.shape[1], start + w)
+        if i1 > i0:
+            x[:, i0 - start:i1 - start] = a[:, i0:i1]
+        corr = np.fft.irfft((spectrum * np.conj(np.fft.rfft(x, nfft))).sum(axis=0), nfft)
+        at = start + lags + w
+        ok = (at >= 0) & (at < loud.size)
+        at = at[ok]
+        E[k, ok] = corr[at] / (np.sqrt((x ** 2).sum()) * loud[at] + 1e-3 * w)
+
+    gaps = np.round(np.diff(centers, prepend=centers[0]))
+    path = viterbi(E, gaps, STEP_COST * n, JUMP_COST)
+    rows = np.flatnonzero(path >= 0)
+    audio = (centers[rows] + lags[path[rows]]) * dt
+    keep = (audio >= 0) & (audio <= B.shape[1] * DT - 0.005)
+    keep &= np.diff(audio, prepend=-1.0) > 1e-3
+    return beats[rows][keep], audio[keep]
+
+
+def _pace(gs: np.ndarray, ga: np.ndarray) -> float:
+    """The recording's tempo against the tab's along a guide that may jump: its usual
+    slope over 32 beats, without the stretches that hold a jump."""
+    n = min(32, gs.size // 2)
+    slopes = (ga[n:] - ga[:-n]) / (gs[n:] - gs[:-n])
+    slopes = slopes[np.abs(slopes - 1) < 0.1]
+    return float(np.median(slopes)) if slopes.size >= 3 else 1.0
 
 
 def _elsewhere(A: np.ndarray, B: np.ndarray, fit: _Fit, beat_sec: float):

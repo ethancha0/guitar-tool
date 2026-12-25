@@ -1,8 +1,7 @@
 # Sync and imports: read this first
 
-How a bass tab ends up in time with a recording, how well that works, and what is known
-to be wrong. This is the short, current version. The audits behind it are evidence and
-stay as they were written.
+How a bass tab ends up in time with a recording, how well, and what is known to be wrong.
+The audits behind this are evidence and stay as they were written.
 
 _Describes aligner version 4. Last checked 2026-12-25._
 
@@ -20,15 +19,13 @@ instead of adding to them, and keep it under 130 lines.
 
 ```
 tab   Songsterr -> lib/songsterr, in the browser (JSON to .gp), or an uploaded file
-sound YouTube   -> services/yt-dlp-worker (on Fly, deployed by hand) -> lib/youtube,
-                   or an uploaded file
+sound YouTube   -> services/yt-dlp-worker (on Fly, deployed by hand), or an uploaded file
 align alignmentQueue.ts -> /api/align (dev), or GitHub Actions align-song.yml (live site)
-        gp-to-midi.mjs   tab -> score.mid + bars.json. A MIDI channel per instrument,
-                         and every bass a fretless one, because that starts on time
+        gp-to-midi.mjs   tab -> score.mid + bars.json, every bass fretless (starts on time)
         align.py         renders the tab, finds a rough path (first pass)
-        refine.py        re-decides every beat near that path (second pass), listening to
-                         the bass register by itself too. How well the result matches
-                         decides whether there is a map
+        refine.py        re-decides every beat near that path (second pass), or in the
+                         whole recording if that isn't clearly right. Listens to the bass
+                         register by itself too. The match decides if there is a map
         swing.py         finds sixteenths that the band plays late, and moves them
 map   points (tab time, recording time) -> songs.sync_map -> buildPlaybackSyncMap
 play  <audio> is the clock. alphaTab's cursor follows it through the map.
@@ -56,25 +53,25 @@ Seven real songs, against their own beat and against bass notes timed without th
 | If I Don't Text You First (bass-only tab) | 3.5, 8.3 | 14, 50 | 0.169, 980 |
 
 Targets at bass notes: median 10, 90% within 25. On Nemo and If I Don't Text You First,
-what is left there is the player's own timing, which the tab shouldn't follow. alphaTab
-follows the map within 0.5 ms, and the cursor is drawn 11-15 ms behind the sound. The coach
-calls 25 ms tight, 60 loose.
+what is left there is the player's own timing, which the tab shouldn't follow. The cursor
+is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60 loose.
 
-The tab can be quite wrong. With a fifth of its notes at a wrong pitch, a fifth moved and a
-fifth missing, all seven still lined up, two of them with 4-5% of the beats out. An intro of
-75 s doesn't matter either.
+With a fifth of the tab's notes at a wrong pitch, a fifth moved and a fifth missing, all
+seven still lined up, two of them with 4-5% of the beats out.
 
 ## Known faults
 
 | Fault | Plan |
 | --- | --- |
-| A recording with a part of the song cut out (a TV-size opening, a radio edit) is refused, or gets a map that is partly off | 3.9 |
+| A recording that leaves out part of the song (a TV size, a radio edit) lines up when the tab has the whole band. With a bass-only tab of a song made of loops, 6 of 16 were refused, and 8 partly show another time round of the loop, 5 of them with a warning | not planned |
+| A recording that plays a part once more than the tab does: up to a fifth of the beats show the wrong time round | not planned |
 | Songs imported from Songsterr before 2026-12-26 lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
 | Swing is one delay for the whole song. A song that swings in parts, or in triplets, isn't followed | 5.5 |
+| An uploaded Guitar Pro file where two or more endings close the repeat plays them in the wrong order, because alphaTab does. Songsterr imports get around it (`closeEndingsOnce` in `gp7.ts`) | not planned |
 | A song's very first play: synth and clicks up to 0.1 s early for a third of a second, until the start delay is measured | not planned |
 
-Not checked: Safari, Firefox, Bluetooth, live recordings, tabs with repeats. Also whether
-Songsterr lets another site's pages search it. If not, the import dialog offers a bookmark.
+Not checked: Safari, Firefox, Bluetooth, live recordings. Also whether Songsterr lets
+another site's pages search it. If not, the import dialog offers a bookmark.
 
 ## Don't break these
 
@@ -93,12 +90,17 @@ Songsterr lets another site's pages search it. If not, the import dialog offers 
   playback starts runs 25-88 ms ahead of the sound, and stays there.
 - **Sync points go through `compensateFlatSyncPoints`.** alphaTab cuts each gap to whole
   milliseconds, which adds up to half a second over a song ([why](sync-audit-3.md)).
-- **Ask `SyncMap.holds` before you sound or score a note.** What a recording leaves out at
-  its start or end is folded into its first or last milliseconds, all at once.
-- **The second pass looks near the first, then up to 32 beats from its own result.**
-  Searching the whole recording at once jumped one song 8 s to the wrong place.
+- **Ask `SyncMap.holds` before you sound or score a note.** What a recording leaves out, at
+  either end or in the middle, is folded into a few milliseconds, all at once.
+- **The second pass looks near the first, then up to 32 beats from its own result.** It
+  searches the whole recording only when that isn't clearly right (`CLEAR_MATCH`): doing
+  so from the start jumped one song 8 s to the wrong place.
 - **A run that was cut off is not a refusal** (`dtwReason`: `interrupted` or `mismatch`).
   The first is tried again on the next open. The second would only end the same way.
+- **Only a song's first map holds the player,** for ten minutes at most. Any later run goes
+  on while it plays.
+- **Seconds in one tab mean nothing in another.** A song can get a new tab on any device,
+  also while a run is out. So sync settings and saves name the tab they are for.
 - **A wrong map is worse than none.** Under `MATCH_LIMIT` (`align.py`) there is none. Right
   songs match 0.18 or more, wrong ones 0.11 or less. Before changing any of that, run
   `stress.py`, which also tries wrong songs.
@@ -124,5 +126,4 @@ python align/stress.py align/fixtures/*   # damaged and wrong recordings: refuse
 
 The Python ones need songs with a `truth.json`, which only exist where someone put them
 (values in [sync-audit-4.md](sync-audit-4.md#how-it-was-measured)). For playback, measure
-the sound that comes out of a real browser: unit tests can't hear a jump land in the
-wrong place. Say so if you didn't.
+the sound that comes out of a real browser. Say so if you didn't.

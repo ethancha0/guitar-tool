@@ -276,6 +276,11 @@ export async function uploadSongToAccount({
   return persisted;
 }
 
+/** Whether `replaceTabInAccount` put this tab there. It gives each a folder of its own. */
+export function isReplacementTab(tabPath: string): boolean {
+  return tabPath.split("/").length > 3;
+}
+
 /**
  * Puts another tab in an account song, and clears the map made for the old one.
  * The old tab stays in place until the row points at the new one, so a failure
@@ -292,7 +297,7 @@ export async function replaceTabInAccount(
   const { data: row, error: readError } = await selectSongRow(songId);
   if (!row) throw readError ?? new Error("That song was not found in your account.");
 
-  const tabPath = `${userId}/${songId}/${Date.now().toString(36)}-${safePathPart(tabFile.name)}`;
+  const tabPath = `${userId}/${songId}/${Date.now().toString(36)}/${safePathPart(tabFile.name)}`;
   const { error: uploadError } = await supabase.storage
     .from(BUCKET)
     .upload(tabPath, tabFile, { contentType: tabFile.type || undefined });
@@ -325,10 +330,13 @@ export async function replaceTabInAccount(
  * `null` clears the stored mapping. That case matters: without it, resetting a
  * song's alignment here would leave the old map on the account, and the next
  * open would helpfully restore the very thing the user just discarded.
+ *
+ * `tab` is the tab the map is for. Nothing is saved once the song has another.
  */
 export async function saveSyncMapToAccount(
   songId: string,
   map: StoredSyncMap | null,
+  tab?: string,
 ): Promise<void> {
   if (!isSupabaseConfigured()) return;
   const supabase = createClient();
@@ -337,10 +345,8 @@ export async function saveSyncMapToAccount(
   } = await supabase.auth.getUser();
   if (!user) return;
 
-  const { error } = await supabase
-    .from("songs")
-    .update({ sync_map: map })
-    .eq("id", songId);
+  const write = supabase.from("songs").update({ sync_map: map }).eq("id", songId);
+  const { error } = await (tab ? write.eq("tab_path", tab) : write);
 
   if (error && isMissingColumn(error, "sync_map")) {
     console.warn(
@@ -371,9 +377,13 @@ export interface AccountAlignment {
   lastRun: AlignmentRunRecord | null;
 }
 
-/** A song's alignment as the account has it: its map and its last failed run. */
+/**
+ * A song's alignment as the account has it: its map and its last failed run. Neither,
+ * if the song has another tab there than `tab`.
+ */
 export async function fetchAlignmentFromAccount(
   songId: string,
+  tab?: string,
 ): Promise<AccountAlignment> {
   const none = { map: null, lastRun: null };
   if (!isSupabaseConfigured()) return none;
@@ -384,7 +394,7 @@ export async function fetchAlignmentFromAccount(
   if (!user) return none;
 
   const { data, error } = await selectSongRow(songId);
-  if (error || !data?.sync_map) return none;
+  if (error || !data?.sync_map || (tab && data.tab_path !== tab)) return none;
   const { lastRun, ...map } = data.sync_map as StoredSyncMap & {
     lastRun?: AlignmentRunRecord;
   };
@@ -401,8 +411,9 @@ export async function fetchAlignmentFromAccount(
 /** The stored mapping for a song on the current account, if the row has one. */
 export async function fetchSyncMapFromAccount(
   songId: string,
+  tab?: string,
 ): Promise<StoredSyncMap | null> {
-  return (await fetchAlignmentFromAccount(songId)).map;
+  return (await fetchAlignmentFromAccount(songId, tab)).map;
 }
 
 /**

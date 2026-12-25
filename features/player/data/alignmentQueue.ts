@@ -10,8 +10,8 @@
  * with `patchAudioSync`, whose change event an already-open player picks up —
  * so the cursor snaps into place mid-session without a reload.
  *
- * Runs are serialized: `/api/align` spawns fluidsynth + Python per request, and
- * two of those competing for the dev machine is slower than doing them in turn.
+ * Runs on this machine take turns: `/api/align` spawns fluidsynth + Python per
+ * request, and two of those competing for it is slower than one after the other.
  */
 
 import { useSyncExternalStore } from "react";
@@ -31,7 +31,8 @@ import { getBackingAudio } from "./audioStore";
 import { ALIGNER_VERSION } from "./alignerVersion";
 import {
   fetchAlignmentFromAccount,
-  fetchSyncMapFromAccount,
+  saveSyncMapToAccount,
+  type AccountAlignment,
 } from "@/features/library/data/supabaseSongStore";
 import { applyRemoteSyncMap } from "@/features/library/data/songStore";
 
@@ -42,6 +43,8 @@ import { applyRemoteSyncMap } from "@/features/library/data/songStore";
  */
 const DISPATCH_POLL_MS = 10_000;
 const DISPATCH_TIMEOUT_MS = 20 * 60_000;
+/** How long the player waits for it. After that the song plays without a map meanwhile. */
+const HOLD_MS = 10 * 60_000;
 
 export interface AlignmentJob {
   songId: string;
@@ -64,8 +67,23 @@ export interface AlignmentRequest {
   anchors?: SyncAnchor[];
   /** Align even when the song already has a stored map. */
   force?: boolean;
-  /** Align even while a run is under way, as that one is for the song's old tab. */
+  /**
+   * Align even while a run is under way, as that one is for the song's old tab. What
+   * comes of it no longer counts.
+   */
   restart?: boolean;
+}
+
+/** Tells a run whether its outcome is still wanted. */
+type Wanted = () => boolean;
+
+/** Each song's latest run. */
+const latest = new Map<string, Wanted>();
+
+function newRun(songId: string): Wanted {
+  const wanted = () => latest.get(songId) === wanted;
+  latest.set(songId, wanted);
+  return wanted;
 }
 
 const jobs = new Map<string, AlignmentJob>();
@@ -78,23 +96,28 @@ function setJob(songId: string, job: Omit<AlignmentJob, "songId">): AlignmentJob
   return next;
 }
 
+function isBusy(songId: string): boolean {
+  const state = jobs.get(songId)?.state;
+  return state === "queued" || state === "running";
+}
+
 function hasUsableMap(songId: string): boolean {
   return isPlayableMap(getAudioSync(songId)?.syncMap);
 }
 
 /**
- * A run that never started (signed out, not an account song, the server's GitHub
- * token expired) or was cut off (the connection dropped) says nothing about the
- * song. Record why, but not `failed`, which is never retried on open, so the
- * song aligns once the cause is gone.
+ * A run that never started (signed out, not an account song, the server's GitHub token
+ * expired) says nothing about the song. Record why, but not as a failure, so the song is
+ * lined up once the cause is gone.
  */
 function noAnswer(
   songId: string,
   message: string,
   reason?: AlignFailure,
 ): AlignmentJob {
+  const failedBefore = getAudioSync(songId)?.dtwStatus === "failed";
   patchAudioSync(songId, {
-    dtwStatus: hasUsableMap(songId) ? "ready" : undefined,
+    dtwStatus: hasUsableMap(songId) ? "ready" : failedBefore ? "failed" : undefined,
     dtwMessage: message,
     dtwReason: reason,
     dtwQueuedAt: undefined,
@@ -103,21 +126,19 @@ function noAnswer(
   return setJob(songId, { state: "failed", message });
 }
 
-/** The aligner ran and could not produce a map. */
+/** A run ended without a map: the aligner found none, or it was cut off. */
 function failed(
   songId: string,
   message: string,
   reason?: AlignFailure,
 ): AlignmentJob {
-  const usable = hasUsableMap(songId);
   patchAudioSync(songId, {
-    dtwStatus: usable ? "ready" : "failed",
+    dtwStatus: hasUsableMap(songId) ? "ready" : "failed",
     dtwMessage: message,
     dtwReason: reason,
     dtwQueuedAt: undefined,
-    // A song that plays while it's lined up again loses nothing by another try. One
-    // that doesn't would be held up on every open, so that waits for "Try again".
-    realignedFor: usable && reason === "interrupted" ? undefined : ALIGNER_VERSION,
+    // Being cut off says nothing about the song, so that is tried again on the next open.
+    realignedFor: reason === "interrupted" ? undefined : ALIGNER_VERSION,
   });
   return setJob(songId, { state: "failed", message });
 }
@@ -135,25 +156,17 @@ export function queueAlignment(
   // Whether alignment is possible is the server's answer, not a build flag;
   // `align` asks and reports the reason if it is not. See `alignCapability`.
   if (typeof window === "undefined") return Promise.resolve(null);
-
-  const active = jobs.get(req.songId);
-  if (!req.restart && (active?.state === "queued" || active?.state === "running")) {
-    return Promise.resolve(null);
-  }
+  if (isBusy(req.songId) && !req.restart) return Promise.resolve(null);
   if (!req.force && hasUsableMap(req.songId)) return Promise.resolve(null);
 
-  // Hold the player only when there is nothing usable to fall back on. That is
-  // the real question, and it is not the same as `force`: a fresh import has no
-  // mapping and must wait for one, while a manual re-align of an already-synced
-  // song should keep playing on the map it has until the better one arrives.
-  if (!hasUsableMap(req.songId)) {
+  // Hold the player only for a song's first map: it is not worth practising against
+  // before that. A song that has one keeps playing on it until the better one arrives,
+  // and one without that failed before could be played, so it still can.
+  if (!hasUsableMap(req.songId) && getAudioSync(req.songId)?.dtwStatus !== "failed") {
     patchAudioSync(req.songId, { dtwStatus: "pending" });
   }
   setJob(req.songId, { state: "queued", message: "Alignment queued…" });
-  const run = chain.then(() => align(req));
-  // Keep the chain alive: one failed run must not cancel everything behind it.
-  chain = run.catch(() => undefined);
-  return run;
+  return align(req, newRun(req.songId));
 }
 
 function sleep(ms: number): Promise<void> {
@@ -167,12 +180,18 @@ function sleep(ms: number): Promise<void> {
  * Nothing is uploaded — the workflow pulls the files from storage itself — so
  * the recording never has to fit through a serverless request body.
  */
-async function alignByDispatch(req: AlignmentRequest): Promise<AlignmentJob> {
+async function alignByDispatch(
+  req: AlignmentRequest,
+  wanted: Wanted,
+): Promise<AlignmentJob | null> {
+  await shareCorrections(req.songId);
+  if (!wanted()) return null;
   const res = await fetch("/api/align/dispatch", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ songId: req.songId }),
   }).catch((err: Error) => err);
+  if (!wanted()) return null;
 
   if (res instanceof Error) {
     return noAnswer(
@@ -192,13 +211,11 @@ async function alignByDispatch(req: AlignmentRequest): Promise<AlignmentJob> {
     );
   }
 
-  // Handed off. `queued` blocks the player exactly as `pending` does — an
-  // unaligned song is not worth practising against — but says the wait is on
-  // CI, which the overlay reports so a multi-minute run does not read as a
-  // stall. A song that already has a usable map keeps playing on it.
+  // Handed off. `queued` holds the player exactly as `pending` does, but says the wait
+  // is on CI, which the overlay reports so a multi-minute run does not read as a stall.
   const since = body.dispatchedAt ?? Date.now();
   patchAudioSync(req.songId, {
-    ...(hasUsableMap(req.songId) ? {} : { dtwStatus: "queued" as const }),
+    ...(getAudioSync(req.songId)?.dtwStatus === "pending" && { dtwStatus: "queued" as const }),
     dtwQueuedAt: since,
     dtwMessage: undefined,
     dtwReason: undefined,
@@ -210,7 +227,34 @@ async function alignByDispatch(req: AlignmentRequest): Promise<AlignmentJob> {
     message: "Aligning on CI… the map will appear when the run finishes.",
   });
 
-  return pollForDispatchedMap(req.songId, since);
+  return pollForDispatchedMap(req.songId, since, wanted);
+}
+
+/** What the account has on the song as this device knows it. Nothing if it can't say. */
+function accountAlignment(songId: string): Promise<AccountAlignment> {
+  return fetchAlignmentFromAccount(songId, getAudioSync(songId)?.tab).catch(() => ({
+    map: null,
+    lastRun: null,
+  }));
+}
+
+/**
+ * The run reads the corrections from the account, so the newest have to be there. They
+ * stayed on the device until places lined up by hand counted without a map.
+ */
+async function shareCorrections(songId: string): Promise<void> {
+  const { syncMap, tab } = getAudioSync(songId) ?? {};
+  if (!syncMap?.anchors?.length) return;
+  const { map: theirs } = await accountAlignment(songId);
+  if (theirs && syncMapStamp(theirs) >= syncMapStamp(syncMap)) return;
+  await saveSyncMapToAccount(songId, syncMap, tab).catch((err) =>
+    console.error("[alignmentQueue] could not save the corrections to the account", err),
+  );
+}
+
+/** The places lined up by hand, as something to compare. */
+function places(map: StoredSyncMap | undefined): string {
+  return JSON.stringify((map?.anchors ?? []).map((a) => [a.scoreTime, a.audioTime]));
 }
 
 /**
@@ -224,20 +268,27 @@ async function alignByDispatch(req: AlignmentRequest): Promise<AlignmentJob> {
  * Split out because it has to be resumable: the player blocks on a `queued`
  * song, and a reload loses the in-memory job while the run carries on. Without
  * a way to pick the watch back up, that reload would leave the song blocked
- * with nobody looking for its map.
+ * with nobody looking for its map. `waited` is how long the run had been out by then.
  */
 async function pollForDispatchedMap(
   songId: string,
   since: number,
-): Promise<AlignmentJob> {
-  const deadline = Date.now() + DISPATCH_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    await sleep(DISPATCH_POLL_MS);
-    const { map, lastRun } = await fetchAlignmentFromAccount(songId).catch(
-      () => ({ map: null, lastRun: null }),
-    );
+  wanted: Wanted,
+  waited = 0,
+): Promise<AlignmentJob | null> {
+  // Counted on this device's clock, which may not agree with the server's.
+  const askedAt = Date.now() - waited;
+  const placesThen = places(getAudioSync(songId)?.syncMap);
+  for (;;) {
+    const { map, lastRun } = await accountAlignment(songId);
+    if (!wanted()) return null;
     if (map && isSolvedMap(map) && map.createdAt > since) {
+      const mine = getAudioSync(songId)?.syncMap;
       applyRemoteSyncMap(songId, map);
+      // The run may have read the places just before the last one was set here.
+      if (places(mine) !== placesThen && places(mine) !== places(map)) {
+        patchAudioSync(songId, { syncMap: { ...map, anchors: mine?.anchors } });
+      }
       return setJob(songId, {
         state: "done",
         message: `Aligned on CI: ${map.points.length} points via ${map.method}.`,
@@ -246,11 +297,23 @@ async function pollForDispatchedMap(
     if (lastRun && lastRun.at > since) {
       return failed(songId, lastRun.message, lastRun.reason);
     }
+    const out = Date.now() - askedAt;
+    if (out >= DISPATCH_TIMEOUT_MS) break;
+    if (out >= HOLD_MS && getAudioSync(songId)?.dtwStatus === "queued") {
+      patchAudioSync(songId, { dtwStatus: undefined });
+    }
+    await sleep(DISPATCH_POLL_MS);
   }
 
-  // By now the run was stopped too, or never got a machine. The next open checks the
-  // account for a late map first, and asks again if there is none.
-  return noAnswer(
+  return gaveUp(songId);
+}
+
+/**
+ * By now the run was stopped too, or never got a machine. The next open checks the
+ * account for a late map first, and asks again if there is none.
+ */
+function gaveUp(songId: string): AlignmentJob {
+  return failed(
     songId,
     "Lining this song up took too long. It tries again when you next open it.",
     "interrupted",
@@ -265,30 +328,38 @@ async function pollForDispatchedMap(
 export function resumeDispatchedAlignment(
   songId: string,
 ): Promise<AlignmentJob | null> {
-  if (typeof window === "undefined") return Promise.resolve(null);
-  const active = jobs.get(songId);
-  if (active?.state === "queued" || active?.state === "running") {
+  const since = getAudioSync(songId)?.dtwQueuedAt;
+  if (typeof window === "undefined" || isBusy(songId) || since === undefined) {
     return Promise.resolve(null);
   }
   setJob(songId, {
     state: "running",
     message: "Waiting for the alignment run to finish…",
   });
-  // Deliberately off `chain`: this is waiting, not working, and must not hold
-  // up a local alignment queued behind it.
-  return pollForDispatchedMap(songId, getAudioSync(songId)?.dtwQueuedAt ?? 0);
+  return pollForDispatchedMap(songId, since, newRun(songId), Math.max(0, Date.now() - since));
 }
 
-async function align(req: AlignmentRequest): Promise<AlignmentJob> {
+async function align(req: AlignmentRequest, wanted: Wanted): Promise<AlignmentJob | null> {
   const capability = await alignCapability();
+  if (!wanted()) return null;
   if (capability.mode === "unavailable") {
     return noAnswer(
       req.songId,
       capability.message ?? "Alignment is not available here.",
     );
   }
-  if (capability.mode === "dispatch") return alignByDispatch(req);
+  // Asking is quick and waiting is no work, so songs needn't take turns at it.
+  if (capability.mode === "dispatch") return alignByDispatch(req, wanted);
 
+  const run = chain.then(() => alignHere(req, wanted));
+  // Keep the chain alive: one failed run must not cancel everything behind it.
+  chain = run.catch(() => undefined);
+  return run;
+}
+
+/** Alignment by this server, or a worker behind it, in one long request. */
+async function alignHere(req: AlignmentRequest, wanted: Wanted): Promise<AlignmentJob | null> {
+  if (!wanted()) return null;
   setJob(req.songId, {
     state: "running",
     message: "Matching the tab to the recording. This can take a minute.",
@@ -306,12 +377,10 @@ async function align(req: AlignmentRequest): Promise<AlignmentJob> {
       audioDurationSec: req.audioDurationSec ?? 0,
       anchors,
     });
+    if (!wanted()) return null;
 
     if (result.status === "failed" || result.points.length < 2) {
-      const message = result.message ?? "DTW alignment failed.";
-      return result.reason === "interrupted"
-        ? noAnswer(req.songId, message, result.reason)
-        : failed(req.songId, message, result.reason);
+      return failed(req.songId, result.message ?? "DTW alignment failed.", result.reason);
     }
 
     // Manual corrections survive a re-run, those made while it ran too.
@@ -334,6 +403,7 @@ async function align(req: AlignmentRequest): Promise<AlignmentJob> {
       dtwStatus: "ready",
       dtwMessage: undefined,
       dtwReason: undefined,
+      dtwQueuedAt: undefined,
       realignedFor: ALIGNER_VERSION,
     });
 
@@ -345,6 +415,7 @@ async function align(req: AlignmentRequest): Promise<AlignmentJob> {
           : `Aligned: ${result.points.length} points via ${result.method}.`,
     });
   } catch (err) {
+    if (!wanted()) return null;
     return failed(req.songId, `DTW alignment error: ${(err as Error).message}`);
   }
 }
@@ -373,18 +444,31 @@ export async function recoverAlignment(
   songId: string,
   gpBytes: () => Uint8Array,
 ): Promise<void> {
-  if (typeof window === "undefined") return;
-  const active = jobs.get(songId)?.state;
-  if (active === "queued" || active === "running") return;
+  if (typeof window === "undefined" || isBusy(songId)) return;
 
-  const remote = await fetchSyncMapFromAccount(songId).catch(() => null);
+  const { map: remote, lastRun } = await accountAlignment(songId);
   // Read after the lookup: another run may have finished during it.
   const local = getAudioSync(songId)?.syncMap;
   if (
     remote &&
-    (!local || !isPlayableMap(local) || syncMapStamp(remote) > syncMapStamp(local))
+    (!local ||
+      (isPlayableMap(remote) && !isPlayableMap(local)) ||
+      syncMapStamp(remote) > syncMapStamp(local))
   ) {
     applyRemoteSyncMap(songId, remote);
+  }
+
+  // A run is already out there; re-dispatching would supersede it and, for
+  // someone who keeps reopening the song, it would never finish. Watch it instead,
+  // unless it ended while nobody was looking.
+  const askedAt = getAudioSync(songId)?.dtwQueuedAt;
+  if (askedAt !== undefined) {
+    if (lastRun && lastRun.at > askedAt) failed(songId, lastRun.message, lastRun.reason);
+    else if (Date.now() - askedAt >= DISPATCH_TIMEOUT_MS) gaveUp(songId);
+    else {
+      await resumeDispatchedAlignment(songId);
+      return;
+    }
   }
 
   const settings = getAudioSync(songId);
@@ -395,28 +479,10 @@ export async function recoverAlignment(
       ? map.method.startsWith("dtw") && (map.alignerVersion ?? 1) < ALIGNER_VERSION
       : !!settings?.dtwMessage;
     if (!older || asked) return;
-    const audioBlob = await getBackingAudio(songId);
-    if (!audioBlob) return;
-    await queueAlignment({
-      songId,
-      gpBytes: gpBytes(),
-      audioBlob,
-      anchors: map.anchors,
-      force: true,
-    });
-    return;
-  }
-
-  // A run is already out there; re-dispatching would supersede it and, for
-  // someone who keeps reopening the song, it would never finish. Watch it
-  // instead: the player is blocked on this song until the map lands.
-  if (settings?.dtwStatus === "queued") {
-    await resumeDispatchedAlignment(songId);
-    return;
   }
   // A genuine failure is not retried on every open: it costs a minute of CPU each
   // time, and this aligner would say the same again. A newer one may not.
-  if (settings?.dtwStatus === "failed" && asked) return;
+  else if (settings?.dtwStatus === "failed" && asked) return;
 
   const audioBlob = await getBackingAudio(songId);
   if (!audioBlob) return;

@@ -523,9 +523,28 @@ interface ImportSongDialogProps {
   replaces?: SongAwaitingTab & { artist: string };
   /** What opens the dialog. The library's own button by default. */
   trigger?: ReactElement;
+  onOpenChange?: (open: boolean) => void;
 }
 
-export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
+/**
+ * Tells a late answer from the latest. `start` is called for each request of one kind,
+ * and returns whether nothing newer was started, or everything called off, since.
+ */
+function useLatest() {
+  const count = useRef(0);
+  const [latest] = useState(() => ({
+    start() {
+      const id = ++count.current;
+      return () => count.current === id;
+    },
+    callOff() {
+      count.current += 1;
+    },
+  }));
+  return latest;
+}
+
+export function ImportSongDialog({ replaces, trigger, onOpenChange }: ImportSongDialogProps) {
   const account = useAccount();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -562,10 +581,10 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
   const [target, setTarget] = useState<SongAwaitingTab | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** Goes up with each question, so a late answer to an earlier one is ignored. */
-  const songsterrQuestionRef = useRef(0);
-  /** Ignore a download that finished after the user picked a different song. */
-  const songsterrDownloadIdRef = useRef<number | null>(null);
+  const songsterrQuestion = useLatest();
+  const songsterrDownload = useLatest();
+  const youtubeSearch = useLatest();
+  const youtubeDownload = useLatest();
 
   const ready =
     tabFiles.length > 0 && (target !== null || audioFiles.length > 0) && !tabDownloading;
@@ -598,8 +617,10 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
     setTabDownloading(false);
     setTabError(null);
     setSongsterrTab(null);
-    songsterrQuestionRef.current += 1;
-    songsterrDownloadIdRef.current = null;
+    songsterrQuestion.callOff();
+    songsterrDownload.callOff();
+    youtubeSearch.callOff();
+    youtubeDownload.callOff();
     setTarget(null);
     setBusy(false);
     setError(null);
@@ -654,6 +675,7 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
     }
     setSongAwaitingTab(null);
     setOpen(false);
+    onOpenChange?.(false);
     reset();
     if (!replaces) router.push(`/player/${song.id}`);
   }
@@ -794,7 +816,8 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
   }
 
   async function downloadSongsterrTab(song: SongsterrSong) {
-    songsterrDownloadIdRef.current = song.songId;
+    // Two tabs of one song share its id, so that doesn't tell their downloads apart.
+    const isLatest = songsterrDownload.start();
     setTabDownloading(true);
     setTabError(null);
     setTabFiles([]);
@@ -802,20 +825,17 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
 
     try {
       const tab = await downloadTab(song);
-      if (songsterrDownloadIdRef.current !== song.songId) return;
+      if (!isLatest()) return;
       setTabFiles([
         // Copied: as typed, the bytes could be shared memory, which a File can't take.
         new File([new Uint8Array(tab.data)], tab.fileName, { type: "application/gp" }),
       ]);
       setSongsterrTab(tab);
     } catch (err) {
-      if (songsterrDownloadIdRef.current !== song.songId) return;
+      if (!isLatest()) return;
       setTabError(errorText(err, "Songsterr tab download failed."));
-    } finally {
-      if (songsterrDownloadIdRef.current === song.songId) {
-        setTabDownloading(false);
-      }
     }
+    setTabDownloading(false);
   }
 
   /**
@@ -828,7 +848,7 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
     onAnswer: (answer: T) => void,
     onFail?: () => void,
   ) {
-    const id = ++songsterrQuestionRef.current;
+    const isLatest = songsterrQuestion.start();
     setSongsterrLoading(true);
     setSongsterrError(null);
     setSongsterrPage(null);
@@ -845,7 +865,7 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
       };
     }
     // Meanwhile the dialog was closed, or the bookmark brought a song.
-    if (songsterrQuestionRef.current !== id) return;
+    if (!isLatest()) return;
     setSongsterrLoading(false);
     finish();
   }
@@ -904,8 +924,10 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
     }
     if (!handedOver && !problem) return;
 
-    // Taken out of the address, or a reload would open it again.
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    // Taken out of the address, or a reload would open it again. The state is Next's own:
+    // without it, Back does nothing.
+    const { pathname, search } = window.location;
+    window.history.replaceState(window.history.state, "", pathname + search);
     reset();
     setOpen(true);
     setSongsterrError(problem);
@@ -932,6 +954,7 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
   async function runYoutubeSearch(query: string) {
     const q = query.trim();
     if (!q) return;
+    const isLatest = youtubeSearch.start();
     setYoutubeSearching(true);
     setYoutubeError(null);
     setSelectedYoutube(null);
@@ -944,6 +967,7 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
         results?: YouTubeSearchResult[];
         error?: string;
       };
+      if (!isLatest()) return;
       if (!response.ok) {
         throw new Error(body.error ?? "YouTube search failed.");
       }
@@ -952,17 +976,18 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
         setYoutubeError("No YouTube results found.");
       }
     } catch (err) {
+      if (!isLatest()) return;
       setYoutubeResults([]);
       setYoutubeError(
         err instanceof Error ? err.message : "YouTube search failed.",
       );
-    } finally {
-      setYoutubeSearching(false);
     }
+    setYoutubeSearching(false);
   }
 
   async function handleYoutubeSelect(result: YouTubeSearchResult) {
     if (youtubeDownloadingId) return;
+    const isLatest = youtubeDownload.start();
     setSelectedYoutube(result);
     setYoutubeError(null);
     setYoutubeDownloadingId(result.videoId);
@@ -986,6 +1011,8 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
       }
 
       const blob = await response.blob();
+      // Meanwhile the dialog was closed, or a file was dropped in.
+      if (!isLatest()) return;
       const fileName =
         fileNameFromContentDisposition(
           response.headers.get("Content-Disposition"),
@@ -997,12 +1024,12 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
         }),
       ]);
     } catch (err) {
+      if (!isLatest()) return;
       setYoutubeError(
         err instanceof Error ? err.message : "YouTube audio download failed.",
       );
-    } finally {
-      setYoutubeDownloadingId(null);
     }
+    setYoutubeDownloadingId(null);
   }
 
   // Not while the dialog is open: a session that ends mid-import should not
@@ -1017,6 +1044,7 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
       onOpenChange={(next) => {
         if (!next && stage !== "compose") return;
         setOpen(next);
+        onOpenChange?.(next);
         if (next && replaces) startReplacing(replaces);
         if (!next) {
           if (target) setSongAwaitingTab(null);
@@ -1122,7 +1150,7 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
                             allowed={TAB_EXTENSIONS}
                             files={tabFiles}
                             onFiles={(files) => {
-                              songsterrDownloadIdRef.current = null;
+                              songsterrDownload.callOff();
                               setTabDownloading(false);
                               setTabError(null);
                               setSongsterrTab(null);
@@ -1269,7 +1297,11 @@ export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
                               allowed={AUDIO_EXTENSIONS}
                               multiple
                               files={audioFiles}
-                              onFiles={setAudioFiles}
+                              onFiles={(files) => {
+                                youtubeDownload.callOff();
+                                setYoutubeDownloadingId(null);
+                                setAudioFiles(files);
+                              }}
                               busy={Boolean(youtubeDownloadingId)}
                               needed={
                                 audioFiles.length === 0 &&

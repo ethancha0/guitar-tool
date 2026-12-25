@@ -25,9 +25,12 @@ const MESSAGES: Record<TabDamage, { title: string; detail: string }> = {
 export function TabDamageNotice({
   damage,
   song,
+  onLooking,
 }: {
   damage: TabDamage;
   song: { id: string; title: string; artist: string };
+  /** The player opened or closed the search for the new tab, which lives in here. */
+  onLooking: (looking: boolean) => void;
 }) {
   const [hidden, setHidden] = useState(false);
   if (hidden) return null;
@@ -43,6 +46,7 @@ export function TabDamageNotice({
       </span>
       <ImportSongDialog
         replaces={song}
+        onOpenChange={onLooking}
         trigger={
           <Button variant="plain" size="sm" className="shrink-0">
             Get it again

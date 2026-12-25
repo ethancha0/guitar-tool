@@ -90,8 +90,14 @@ def score(points: list[dict], bars: dict, truth: dict, rec_len: float) -> dict:
     s = np.array([p["scoreTime"] for p in points])
     a = np.array([p["audioTime"] for p in points])
     beats = np.array(bars.get("beats") or [])
-    true = beats * (1 + truth["tempoPpm"] * 1e-6) + truth["offsetSec"]
-    inside = (true > 0.02) & (true < rec_len - 0.5) & (beats >= s[0]) & (beats <= s[-1])
+    ratio = 1 + truth["tempoPpm"] * 1e-6
+    true = beats * ratio + truth["offsetSec"]
+    inside = (beats >= s[0]) & (beats <= s[-1])
+    if "leftOut" in truth:  # a stretch of the tab that the recording doesn't have
+        start, end = truth["leftOut"]
+        inside &= (beats < start - 1e-3) | (beats >= end - 1e-3)
+        true[beats >= end - 1e-3] -= (end - start) * ratio
+    inside &= (true > 0.02) & (true < rec_len - 0.5)
     if not inside.any():
         return {}
     err = np.interp(beats[inside], s, a) - true[inside]

@@ -268,6 +268,41 @@ function applyTempoAutomations(
   }
 }
 
+/**
+ * alphaTab counts the times round at each closing bar by itself, so with one at the end of
+ * more than one ending it plays the endings in the wrong order. With one closing bar for all
+ * of them, the last, the order is right: it turns back every time round but the final one,
+ * also when its own ending is skipped.
+ */
+function closeEndingsOnce(bars: readonly alphaTab.model.MasterBar[]): void {
+  let ending = 0; // The times round of the ending this bar is in, as bits.
+  let turned = 0; // Those of the endings closed so far in this section.
+  let closings: alphaTab.model.MasterBar[] = [];
+
+  bars.forEach((bar, index) => {
+    if (bar.isRepeatStart) {
+      ending = turned = 0;
+      closings = [];
+    }
+    ending = bar.alternateEndings || ending;
+    if (!bar.repeatCount) return;
+
+    // Another closing of the same section, unless it is outside an ending or in one that
+    // was played before.
+    const follows = turned > 0 && ending > 0 && !(ending & turned);
+    closings = follows ? [...closings, bar] : [bar];
+    turned = follows ? turned | ending : ending;
+    ending = 0;
+
+    const next = bars[index + 1];
+    if (closings.length < 2) return;
+    const lastTime = 32 - Math.clz32(turned);
+    const goesOn = next && !next.isRepeatStart && next.alternateEndings > 0;
+    const times = goesOn ? lastTime + 1 : Math.max(lastTime, bar.repeatCount);
+    for (const closing of closings) closing.repeatCount = closing === bar ? times : 0;
+  });
+}
+
 function buildMasterBars({
   score,
   masterPart,
@@ -282,6 +317,7 @@ function buildMasterBars({
   // Songsterr only records a signature on bars where it changes.
   let numerator = 4;
   let denominator = 4;
+  const bars: alphaTab.model.MasterBar[] = [];
 
   for (let index = 0; index < masterBarCount; index += 1) {
     const measure = masterPart?.measures?.[index];
@@ -314,8 +350,11 @@ function buildMasterBars({
       masterBar.isDoubleBar = true;
     }
 
-    score.addMasterBar(masterBar);
+    bars.push(masterBar);
   }
+
+  closeEndingsOnce(bars);
+  for (const bar of bars) score.addMasterBar(bar);
 
   const tempo = masterPart?.automations?.tempo;
   applyTempoAutomations(score, Array.isArray(tempo) ? tempo : [], warnings);

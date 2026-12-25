@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { beatsOnly, musicAt, runwayBars, steer } from "./backing";
+import { beatsOnly, musicAt, runwayBars, SongBacking, steer } from "./backing";
 import { SyncMap } from "@/features/player/data/syncMap";
 import { parseIntent } from "./intents";
 import { goalNow, takeResult } from "./passing";
@@ -72,6 +72,28 @@ describe("the recording follows the click", () => {
     const short = SyncMap.fromConstantOffset(1, 30).withTerminalAnchor(60, 40);
     expect(musicAt(short, 30, 1, 5).rate).toBeCloseTo(1);
     expect(musicAt(short, 30, 1, 12).rate).toBe(0);
+  });
+  // Like a TV-size opening: 8 s to 40 s of the tab isn't in this one.
+  it("is silent for the bars a recording leaves out, and back in time after them", () => {
+    const map = SyncMap.fromPoints([
+      { scoreTime: 0, audioTime: 1 },
+      { scoreTime: 7.995, audioTime: 8.995 },
+      { scoreTime: 40, audioTime: 9 },
+      { scoreTime: 60, audioTime: 29 },
+    ]);
+    const el = { currentTime: 0, playbackRate: 1, muted: false, paused: true, seeking: false, play: async () => void (el.paused = false), pause: () => void (el.paused = true) };
+    const Backing = SongBacking as unknown as new (audio: typeof el, url: string, map: SyncMap) => SongBacking;
+    const run = new Backing(el, "", map).begin(4, 1);
+    /** Where the recording sounds, by seconds after the first beat, which is 4 s into the tab. */
+    const heard = new Map<number, number | null>();
+    for (let i = 0; i <= 400; i++) {
+      run.tick(i / 10);
+      heard.set(i / 10, el.paused || el.muted ? null : el.currentTime);
+      if (!el.paused) el.currentTime += 0.1 * el.playbackRate;
+    }
+    expect(heard.get(3)).toBeCloseTo(8, 1);
+    for (const t of [4.2, 20, 35.8]) expect(heard.get(t)).toBeNull();
+    expect(heard.get(37)).toBeCloseTo(10, 1);
   });
   it("keeps an even pace through a song that swings", () => {
     const points = [0, 0.25, 0.5, 0.75].flatMap((at) =>

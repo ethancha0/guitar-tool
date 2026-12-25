@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  isPlayableMap,
   isSolvedMap,
   type StoredSyncMap,
   type SyncAnchor,
@@ -73,13 +72,15 @@ export function buildPlaybackSyncMap(
   }
 
   if (anchors.length) {
-    const sanitized = mapThroughAnchors(anchors, scoreEndSec).sanitize({
+    const places = inOrder(anchors);
+    const sanitized = mapThroughAnchors(places, scoreEndSec).sanitize({
       scoreEndSec: scoreEndSec || undefined,
       audioDurationSec: audioDurationSec || undefined,
     });
     return {
       syncMap: sanitized.map,
-      syncSource: isPlayableMap(stored) ? "anchors" : "offset",
+      // One place says where the song starts, but not how fast the recording goes.
+      syncSource: places.length > 1 ? "anchors" : "offset",
       syncWarning: warning,
       repairs: sanitized.repairs,
       anchors,
@@ -99,6 +100,19 @@ export function buildPlaybackSyncMap(
   return { syncMap: null, syncSource: "none", syncWarning: warning, repairs, anchors };
 }
 
+/**
+ * The places in the order of the tab, without any that lies further back in the recording
+ * than the one before it. The editor says which those are.
+ */
+function inOrder(anchors: readonly SyncAnchor[]): SyncAnchor[] {
+  const places: SyncAnchor[] = [];
+  for (const a of [...anchors].sort((x, y) => x.scoreTime - y.scoreTime)) {
+    const before = places[places.length - 1];
+    if (!before || a.audioTime > before.audioTime) places.push(a);
+  }
+  return places;
+}
+
 /** Two places closer together than this say too little about how fast the recording goes. */
 const MIN_RATE_SPAN_SEC = 20;
 
@@ -111,17 +125,15 @@ const MIN_RATE_SPAN_SEC = 20;
  * moves two seconds either side of it. The rest of the song stayed where it was.
  */
 function mapThroughAnchors(
-  anchors: readonly SyncAnchor[],
+  places: readonly SyncAnchor[],
   scoreEndSec: number,
 ): SyncMap {
-  const placed: SyncPoint[] = [...anchors]
-    .sort((a, b) => a.scoreTime - b.scoreTime)
-    .map(({ scoreTime, audioTime }) => ({
-      scoreTime,
-      audioTime,
-      confidence: 1,
-      source: "anchor",
-    }));
+  const placed: SyncPoint[] = places.map(({ scoreTime, audioTime }) => ({
+    scoreTime,
+    audioTime,
+    confidence: 1,
+    source: "anchor",
+  }));
   const first = placed[0];
   const last = placed[placed.length - 1];
   const span = last.scoreTime - first.scoreTime;

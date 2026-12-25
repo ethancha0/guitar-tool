@@ -124,25 +124,30 @@ async function toAlignmentWav(inputPath, dir) {
   return wavPath;
 }
 
-async function saveSyncMap(map) {
-  const url = `${SUPABASE_URL}/rest/v1/songs?id=eq.${encodeURIComponent(songId)}`;
+/** Saves the map, unless the song was given another tab since. Returns whether it did. */
+async function saveSyncMap(map, tabPath) {
+  const url =
+    `${SUPABASE_URL}/rest/v1/songs?id=eq.${encodeURIComponent(songId)}` +
+    `&tab_path=eq.${encodeURIComponent(tabPath)}&select=id`;
   const res = await fetch(url, {
     method: "PATCH",
     headers: {
       ...authHeaders(),
       "Content-Type": "application/json",
-      Prefer: "return=minimal",
+      Prefer: "return=representation",
     },
     body: JSON.stringify({ sync_map: map }),
   });
   if (!res.ok) {
     throw new Error(`Could not save the map: ${res.status} ${await res.text()}`);
   }
+  return (await res.json()).length > 0;
 }
 
 const dir = await mkdtemp(path.join(tmpdir(), "align-"));
+let row;
 try {
-  const row = await fetchRow();
+  row = await fetchRow();
   console.log(`Aligning "${row.title}" (${songId})`);
 
   const [gpPath, downloadedAudio] = await Promise.all([
@@ -194,28 +199,35 @@ try {
     );
   }
 
-  await saveSyncMap({
-    points: doc.points,
-    // Manual corrections made in the app outlive a re-run. Read again, because more
-    // may have been made while this ran.
-    anchors: (await fetchRow()).sync_map?.anchors ?? undefined,
-    method: doc.method ?? "dtw:mrmsdtw",
-    status: doc.status === "low-confidence" ? "low-confidence" : "ok",
-    scoreEndSec: doc.scoreDurationSec ?? undefined,
-    audioDurationSec: doc.recordingDurationSec ?? undefined,
-    diagnostics: doc.diagnostics ?? undefined,
-    alignerVersion: doc.alignerVersion ?? undefined,
-    createdAt: Date.now(),
-  });
+  const saved = await saveSyncMap(
+    {
+      points: doc.points,
+      // Manual corrections made in the app outlive a re-run. Read again, because more
+      // may have been made while this ran.
+      anchors: (await fetchRow()).sync_map?.anchors ?? undefined,
+      method: doc.method ?? "dtw:mrmsdtw",
+      status: doc.status === "low-confidence" ? "low-confidence" : "ok",
+      scoreEndSec: doc.scoreDurationSec ?? undefined,
+      audioDurationSec: doc.recordingDurationSec ?? undefined,
+      diagnostics: doc.diagnostics ?? undefined,
+      alignerVersion: doc.alignerVersion ?? undefined,
+      createdAt: Date.now(),
+    },
+    row.tab_path,
+  );
 
-  console.log(`Saved ${doc.points.length} points via ${doc.method ?? "dtw"}.`);
+  console.log(
+    saved
+      ? `Saved ${doc.points.length} points via ${doc.method ?? "dtw"}.`
+      : "Nothing saved: the song has another tab by now, which gets a run of its own.",
+  );
 } catch (err) {
   console.error(`Alignment failed: ${err.message}`);
   // The workflow's failure step reports this to the app (align-report.mjs).
   if (process.env.ALIGN_ERROR_FILE) {
     await writeFile(
       process.env.ALIGN_ERROR_FILE,
-      JSON.stringify({ message: err.message, reason: err.reason }),
+      JSON.stringify({ message: err.message, reason: err.reason, tabPath: row?.tab_path }),
     ).catch(() => {});
   }
   process.exitCode = 1;

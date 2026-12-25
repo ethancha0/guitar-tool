@@ -81,7 +81,8 @@ export class SongBacking {
     const blob = await getBackingAudio(songId);
     if (!blob) return NO_RECORDING;
     // The map lives with the account; this device may not have opened the player yet.
-    const stored = getAudioSync(songId)?.syncMap ?? (await fetchSyncMapFromAccount(songId).catch(() => null));
+    const sync = getAudioSync(songId);
+    const stored = sync?.syncMap ?? (await fetchSyncMapFromAccount(songId, sync?.tab).catch(() => null));
     const { syncMap, syncSource } = buildPlaybackSyncMap({ stored: beatsOnly(stored ?? null), offsetMs: 0, scoreEndSec: stored?.scoreEndSec ?? 0, audioDurationSec: stored?.audioDurationSec ?? 0 });
     if (!syncMap || syncSource !== "dtw") return NOT_LINED_UP;
     const url = URL.createObjectURL((await toPlaybackAudio(blob)).blob);
@@ -105,8 +106,13 @@ export class SongBacking {
         if (over) return false;
         const want = musicAt(map, startSec, ratio, t);
         // The song's first bar: the recording hasn't begun yet while the count-in runs. Or
-        // it stopped before the tab does.
-        if (want.at <= 0 || !(want.rate > 0)) return false;
+        // it doesn't have this part of the tab.
+        if (want.at <= 0 || !(want.rate > 0)) {
+          if (playing) el.pause();
+          playing = heard = false;
+          el.muted = true;
+          return false;
+        }
         if (!playing) {
           playing = true;
           el.currentTime = want.at;

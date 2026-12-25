@@ -37,13 +37,19 @@ vi.mock("@/lib/supabase/client", () => ({
     },
     from: () => ({
       select: () => ({ eq: () => ({ single }) }),
-      update: (values: object) => ({ eq: () => update(values) }),
+      update: (values: object) => ({
+        eq: () => {
+          const written = update(values);
+          // A map is saved only where the row still has the tab it is for.
+          return Object.assign(written, { eq: () => written });
+        },
+      }),
     }),
   }),
 }));
 
 const OLD_TAB = "u/song/old.gp";
-const NEW_TAB = /^u\/song\/[a-z0-9]+-new\.gp$/;
+const NEW_TAB = /^u\/song\/[a-z0-9]+\/new\.gp$/;
 const song: ImportedSong = {
   id: "song",
   title: "Song",

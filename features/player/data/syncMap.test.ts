@@ -319,6 +319,18 @@ describe("SyncMap.holds", () => {
     expect([7.88, 8, 100].every((t) => map.holds(t))).toBe(true);
   });
 
+  // Like a TV-size opening. 8 s to 40 s of the tab isn't in this one.
+  it("leaves out a part that the recording skips", () => {
+    const map = SyncMap.fromPoints([
+      { scoreTime: 0, audioTime: 1 },
+      { scoreTime: 7.995, audioTime: 8.995 },
+      { scoreTime: 40, audioTime: 9 },
+      { scoreTime: 60, audioTime: 29 },
+    ]).withTerminalAnchor(80, 35);
+    expect([0, 7.9, 40, 41, 65.9].every((t) => map.holds(t))).toBe(true);
+    expect([8.1, 20, 39.9, 66.1, 80].some((t) => map.holds(t))).toBe(false);
+  });
+
   it("holds all of a song that fits its recording", () => {
     const [tab, recording] = [200, 230];
     const maps = [

@@ -525,6 +525,7 @@ describe("waiting on a CI run", () => {
 
   // A run may take 20 minutes: installing alone has taken nine. When nothing came by
   // then, nothing was learned about the song either.
+  // The player is held for the first ten of them.
   it("waits as long as the run may take, and then doesn't blame the song", async () => {
     const { queue, songStore } = await load();
     const { calls } = mockAlignEndpoint(
@@ -536,15 +537,17 @@ describe("waiting on a CI run", () => {
     const done = queue.queueAlignment(request("song"));
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     calls[0].release();
-    await vi.advanceTimersByTimeAsync(19.5 * 60_000);
-    expect(queue.getAlignmentJob("song")?.state).toBe("running");
+    await vi.advanceTimersByTimeAsync(9.5 * 60_000);
     expect(songStore.getAudioSync("song")?.dtwStatus).toBe("queued");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(queue.getAlignmentJob("song")?.state).toBe("running");
+    expect(songStore.getAudioSync("song")?.dtwStatus).toBeUndefined();
 
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await done).toMatchObject({ state: "failed" });
     const settings = songStore.getAudioSync("song");
-    expect(settings?.dtwStatus).toBeUndefined();
     expect(settings?.dtwReason).toBe("interrupted");
+    expect(settings?.realignedFor).toBeUndefined();
   });
 
   it("does not take places lined up by hand meanwhile for the map", async () => {
@@ -807,18 +810,22 @@ describe("a run that was cut off", () => {
       "the aligner is away",
       async () => Response.json({ message: "Align worker unreachable" }, { status: 502 }),
     ],
-  ])("tries again on the next open when %s", async (_what, cutOff) => {
+  ])("tries again on the next open when %s, and doesn't hold the player", async (_what, cutOff) => {
     const { queue, songStore } = await load();
-    const run = aligner(cutOff, answers);
+    let meanwhile: string | undefined;
+    const run = aligner(cutOff, () => {
+      meanwhile = songStore.getAudioSync("song")?.dtwStatus;
+      return answers();
+    });
 
     expect(await queue.queueAlignment(request("song"))).toMatchObject({ state: "failed" });
     const settings = songStore.getAudioSync("song");
-    expect(settings?.dtwStatus).toBeUndefined();
     expect(settings?.dtwReason).toBe("interrupted");
     expect(settings?.dtwMessage).toBeTruthy();
 
     await queue.recoverAlignment("song", gp);
     expect(run).toHaveBeenCalledTimes(2);
+    expect(meanwhile).toBe("failed");
     expect(songStore.getAudioSync("song")).toMatchObject({ dtwStatus: "ready" });
     expect(songStore.getAudioSync("song")?.dtwReason).toBeUndefined();
   });
@@ -900,8 +907,7 @@ describe("a run that was cut off", () => {
     expect(songStore.getAudioSync("song")?.realignedFor).toBeUndefined();
   });
 
-  // The player waits for a song with no map, so a broken CI would hold it up every time.
-  it("leaves a song with no map to Try again when CI broke", async () => {
+  it("asks again on the next open when CI broke, and doesn't hold the player", async () => {
     vi.useFakeTimers();
     const { queue, songStore } = await load();
     const dispatchedAt = Date.now();
@@ -924,8 +930,9 @@ describe("a run that was cut off", () => {
       dtwStatus: "failed",
       dtwReason: "interrupted",
     });
-    await queue.recoverAlignment("song", gp);
-    expect(calls).toHaveLength(1);
+    void queue.recoverAlignment("song", gp);
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(songStore.getAudioSync("song")?.dtwStatus).toBe("failed");
   });
 });
 

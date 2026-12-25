@@ -281,7 +281,7 @@ that, so an existing map is never mistaken for the new one. A failed run writes
 `sync_map.lastRun = { state: "failed", message, at, url }` from the workflow's
 `if: failure()` step (`scripts/align-report.mjs`, which needs no installed
 packages, so it still reports a failed `npm ci`). The player shows that message
-within one poll instead of waiting out its ten-minute limit.
+within one poll instead of waiting for 20 minutes.
 
 **Token expiry.** A fine-grained PAT expires (30 days unless you pick
 otherwise). When it does, GitHub answers 401 and the player says the token needs
@@ -363,7 +363,7 @@ A song with no map runs straight from one anchor to the next instead
 | field | meaning |
 | --- | --- |
 | `status` | `ok` / `low-confidence` / `failed` — `failed` emits **no** points |
-| `points` | `[{ scoreTime, audioTime }]` seconds, strictly monotone, on a 0.25 s grid unioned with every bar downbeat and beat. The **single source of truth** — the client derives alphaTab `FlatSyncPoint`s from it |
+| `points` | `[{ scoreTime, audioTime }]` seconds, strictly monotone, one per beat (with `--refine off` also every 0.25 s). The **single source of truth** — the client derives alphaTab `FlatSyncPoint`s from it |
 | `diagnostics.residualRmsMs` | how far the warp path bends away from a single-offset line. *Not* an accuracy measure — use `evaluate.py` |
 | `diagnostics.pathStability` | 1.0 = rock-steady local tempo; low = suspicious. Computed on a 1 s resampling so it stays comparable across `--grid-sec` settings |
 | `diagnostics.referenceRender` | `soundfont` or `sine-fallback` — check this first when accuracy is poor |
@@ -371,14 +371,15 @@ A song with no map runs straight from one anchor to the next instead
 | `diagnostics.refineMatch` | how well the tab and the recording match along the finished map. The status is decided on it |
 | `diagnostics.recordingSemitones` | how far the recording is above the tab, in semitones |
 | `diagnostics.swingMs25`, `swingMs75` | how late the second and fourth sixteenth of the beat sound, where that is clear. From 12 ms the map gets points there, marked `swing`. `--swing off` leaves them out |
-| `diagnostics.suspectRegions` | score-time spans that would match better some beats away. Only on a map with more than 10% of them |
+| `diagnostics.refineBeatsLeftOut` | beats of the tab that the recording leaves out in the middle, as a TV-size opening does. In `points` they share 5 ms of the recording, and the player jumps over them |
+| `diagnostics.suspectRegions` | score-time spans that may be in the wrong place: they would match better some beats away (only on a map with more than 10% of those), or they lie between two jumps and match less than 0.16 by themselves |
 
-`align.py` **refuses** to emit a mapping when `refineMatch` is under 0.13: a different
-song, or a very different version of it. It returns `status:"failed"` with
-`reason:"mismatch"`. The player keeps the previous map, or links to
-`/sync-debug/[songId]` for lining the song up by hand if there is none. Between 0.13
-and 0.16, and with suspect regions, the map is `low-confidence`. Of 234 pairings the
-right ones measured 0.176 or more, the wrong ones 0.105 or less.
+`align.py` **refuses** to emit a mapping when `refineMatch` is under 0.13, or
+`refineElsewhereShare` over 0.25: a different song, or a very different version of it. It
+returns `status:"failed"` with `reason:"mismatch"`. The player keeps the previous map, or
+links to `/sync-debug/[songId]` for lining the song up by hand if there is none. Between
+0.13 and 0.16, and with suspect regions, the map is `low-confidence`. Of 234 pairings the
+right ones measured 0.176 or more, the wrong ones 0.109 or less.
 
 ## Compare against the current method
 

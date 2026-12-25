@@ -24,10 +24,12 @@ export default function PracticePage({
 
   useEffect(() => setHydrated(true), []);
 
+  // Also when a tab that was here goes: the song got another one in a different browser tab.
+  const hasTab = Boolean(song?.tabData);
   useEffect(() => {
     setAccountChecked(false);
     setAccountLoadError(null);
-  }, [songId]);
+  }, [songId, hasTab]);
 
   useEffect(() => {
     if (!hydrated || song?.tabData || accountChecked) return;
@@ -87,5 +89,7 @@ export default function PracticePage({
     );
   }
 
-  return <PracticeStage songId={songId} song={song} tabData={song.tabData} />;
+  return (
+    <PracticeStage key={song.tabData} songId={songId} song={song} tabData={song.tabData} />
+  );
 }

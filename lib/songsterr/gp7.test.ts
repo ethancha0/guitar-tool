@@ -111,6 +111,68 @@ describe("repeats and endings", () => {
     expect(playedBars(score)).toEqual([0, 1, 0, 1, 0, 2]);
   });
 
+  // alphaTab counts the times round at each closing bar by itself. It played the first
+  // ending again before it got to the second.
+  describe("more than one ending with a closing bar", () => {
+    const start = measure({ repeatStart: true });
+    const ending = (times: number[], repeat?: number) =>
+      measure({ alternateEnding: times, ...(repeat && { repeat }) });
+    const order = (...measures: SongsterrMeasurePayload[]) =>
+      playedBars(convert(part(measures)).score).join(" ");
+
+    it.each([
+      [2, 2],
+      [3, 3],
+      [2, 3],
+    ])("plays three endings in turn, closed with ×%d and ×%d", (a, b) => {
+      expect(order(start, ending([1], a), ending([2], b), ending([3]), measure())).toBe(
+        "0 1 0 2 0 3 4",
+      );
+    });
+
+    it("plays four endings in turn", () => {
+      const four = [ending([1], 4), ending([2], 4), ending([3], 4), ending([4])];
+      expect(order(start, ...four, measure())).toBe("0 1 0 2 0 3 0 4 5");
+    });
+
+    it.each([2, 4])("goes back and forth between two endings, closed with ×%d", (times) => {
+      const two = [ending([1, 3], times), ending([2, 4], times)];
+      expect(order(start, ...two, measure())).toBe("0 1 0 2 0 1 0 2 3");
+    });
+
+    it("goes on after the last one when nothing is marked behind it", () => {
+      expect(order(start, ending([1], 2), ending([2], 2), measure())).toBe("0 1 0 2 3");
+      // Closed for a third time round, which has no ending of its own.
+      expect(order(start, ending([1], 2), ending([2], 3), measure())).toBe("0 1 0 2 0 3");
+    });
+
+    it("takes endings of more than one bar, marked on each bar or only the first", () => {
+      for (const rest of [undefined, "marked"]) {
+        const long = (time: number, repeat?: number) => [
+          measure({ alternateEnding: [time] }),
+          measure({ ...(rest && { alternateEnding: [time] }), ...(repeat && { repeat }) }),
+        ];
+        expect(order(start, ...long(1, 2), ...long(2, 2), ...long(3), measure())).toBe(
+          "0 1 2 0 3 4 0 5 6 7",
+        );
+      }
+    });
+
+    it("keeps one such section apart from the next", () => {
+      const section = [start, ending([1], 2), ending([2], 2), ending([3])];
+      expect(order(...section, ...section, measure())).toBe(
+        "0 1 0 2 0 3 4 5 4 6 4 7 8",
+      );
+    });
+
+    it("leaves closing bars outside endings to alphaTab", () => {
+      const { score } = convert(
+        part([start, measure({ repeat: 2 }), measure({ repeat: 2 }), measure()]),
+      );
+      expect(score.masterBars.map((bar) => bar.repeatCount)).toEqual([0, 2, 2, 0]);
+    });
+  });
+
   it("keeps a double bar line", () => {
     const { score } = convert(part([measure(), measure({ doubleBarline: true }), measure()]));
 
