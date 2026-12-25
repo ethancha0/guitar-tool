@@ -16,6 +16,7 @@ export default defineConfig({
       "lib/**/*.test.ts",
       "app/**/*.test.ts",
       "services/**/*.test.mjs",
+      "align/*.test.mjs",
     ],
   },
 });

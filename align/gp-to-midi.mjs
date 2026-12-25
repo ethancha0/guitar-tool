@@ -114,22 +114,19 @@ for (let i = 0; i < masterBars.length; i++) {
       ? b.tempoChanges
       : [{ tick: b.start, tempo: activeTempo }];
 
-  // Beat grid inside the bar (quarter-note beats scaled by the denominator).
-  const barStartMs = ms;
+  // Advance the clock across the bar's tempo segments, noting the beats on the way
+  // (one per time-signature unit). A pickup bar ends before its last beats.
   const beatTicks = (division * 4) / denominator;
-  for (let beat = 0; beat < numerator; beat++) {
-    const tickInBar = b.start + beat * beatTicks;
-    let tempo = changes[0].tempo;
-    for (const c of changes) if (c.tick <= tickInBar) tempo = c.tempo;
-    const beatMsFromBarStart = ((tickInBar - b.start) / division) * (60000 / tempo);
-    beatSec.push(Number(((barStartMs + beatMsFromBarStart) / 1000).toFixed(6)));
-  }
-
+  let beat = 0;
   let segStart = b.start;
   for (let j = 0; j < changes.length; j++) {
     const segEnd = j + 1 < changes.length ? changes[j + 1].tick : b.end;
-    const beats = (segEnd - segStart) / division;
-    ms += beats * (60000 / changes[j].tempo);
+    const msPerTick = 60000 / changes[j].tempo / division;
+    for (; beat < numerator && b.start + beat * beatTicks < segEnd; beat++) {
+      const beatMs = ms + (b.start + beat * beatTicks - segStart) * msPerTick;
+      beatSec.push(Number((beatMs / 1000).toFixed(6)));
+    }
+    ms += (segEnd - segStart) * msPerTick;
     segStart = segEnd;
     activeTempo = changes[j].tempo;
   }
