@@ -1,14 +1,15 @@
 # Sync and imports: the fix plan
 
-_Status: written and approved 2026-12-25, being built: see [Progress](#progress). It
-covers everything [sync audit 4](sync-audit-4.md) found, proven or only suspected. Each
-numbered item is its own commit with its own tests._
+_Status: phases 1 to 4 are built (2026-12-25) and wait to be merged: see
+[Progress](#progress). What is left needs you, or a real phone or song:
+[the list](#what-only-you-can-do), and phase 5. This covers everything
+[sync audit 4](sync-audit-4.md) found, proven or only suspected._
 
 ## The short version
 
-Phases 1 and 2 can start now, in either order. Phase 3 needed one song first (BRB). It
-came on 2026-12-25 with three more, all with AI-made tabs of just the bass, and showed one
-more fault: [3.8](#38-tabs-with-only-a-bass).
+Four phases of fixes, and a fifth for what is only suspected. BRB, the song phase 3 waited
+for, came with three more, all with AI-made tabs of just the bass. They showed one more
+fault: [3.8](#38-tabs-with-only-a-bass).
 
 | Phase | What changes for the player | Needed first |
 | --- | --- | --- |
@@ -49,18 +50,21 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | Review: waiting, and places set by hand | On the live site, one place set by hand on a refused song started a run on every open, and held the player for it. Places set by hand before an update were lost. A run that never reported back held the player for 20 minutes on every open, and kept other songs from being lined up. Two places that contradict each other crashed the player. A place set just as a run finished undid that run. All fixed, with tests that play the live site from end to end |
 | Review: imports | Independent reviewers went through the finished work. A song with a third ending, or endings that take turns, played them in the wrong order. Opening a second tab of the same song while the first was downloading could bring in the first. A YouTube download that finished late replaced the file you had dropped in meanwhile. After an import through the bookmark, Back did nothing. All fixed, and tried in a real browser with stand-ins for both sites |
 | Review: the aligner and its job | A bass that rests for long stretches counted against the match, so a right map got a warning. Rests don't count now, which also sets right and wrong songs further apart: 0.189 and up against 0.111 and down (it was 0.176 and 0.109). The guess of another key was wrong on seven of seven made-up recordings and is right on all of them, and on 44 real cases. Places set by hand on a recording that leaves out part of the song got it refused. They now help to find the rest. Two places closer than 20 ms crashed the aligner. A GitHub run that got stuck never told the app. All tried again on the same 234 pairings and 50 cut recordings: the same maps as before, or better ones |
-| Housekeeping: tests | The three tests that needed `monster.gp` build a small tab themselves. All 1187 tests pass on a fresh checkout |
+| Housekeeping: tests | The three tests that needed `monster.gp` build a small tab themselves. All 1285 tests pass on a fresh checkout, and the production build works. `bench.py`, `stress.py` and `sweep.py` no longer reuse a tab that an older converter made |
 
 ## What only you can do
 
 | | What | Decides |
 | --- | --- | --- |
-| a | On the live site, note the exact error for one Songsterr search, one YouTube search and one YouTube download. Open the worker's `/health` page | Which of 1.2 and 1.3 is the real cause |
-| b | With the app open, run the line below in the browser console | Which form 1.2 takes |
+| a | Merge the branch, and deploy the YouTube worker (the command is under 1.3). Then, on the live site, search Songsterr once, search YouTube once and import from YouTube once. If one fails, note exactly what it says, and open the worker's `/health` page | Whether 1.2 and 1.3 work against the real sites, which can't be reached from where they were built |
+| b | Only if the Songsterr search fails: with the app open, run the line below in the browser console and note what it prints | Whether Songsterr turns browsers away too. The app then offers the bookmark |
 | c | ~~Send BRB: the tab and the recording~~ Sent, and it lines up | Whether 3.1 can ship |
 | d | Send the older test songs from `align/fixtures/` on your computer, or run `bench.py` there before and after | That phase 3 breaks nothing |
-| e | Send 2-4 more songs: one live, one with repeats or tempo changes, one with a strong swing or shuffle, one slapped | 5.3 to 5.5, 5.8 |
+| e | Send 2-3 more songs: a live take without a click, a strong swing or shuffle, a real TV-size opening. Tempo changes or slapping in one of them would help too | 5.4, 5.5, 5.8 |
 | f | Listen to the three ear-check clips (sent in the chat, not in the repo). Is every click on a bass note? | Whether the bass-note scores can be trusted |
+| g | Open a song on an iPhone or in Safari, and once with Bluetooth headphones. Is the cursor on the note you hear, also after a jump? | 5.1, 5.2 |
+| h | Look at the install step of the second song that GitHub lines up. It should take under 30 seconds | 4.4 |
+| i | Say whether the 19 stray copies can go | Housekeeping |
 
 ```js
 fetch("https://www.songsterr.com/api/songs?pattern=muse&size=1").then((r) => r.json()).then(console.log, console.error)
@@ -68,8 +72,8 @@ fetch("https://www.songsterr.com/api/songs?pattern=muse&size=1").then((r) => r.j
 
 ## Phase 1: imports
 
-Everything here can be built before your answers arrive, except 1.2, whose shape depends
-on (b).
+Built. Before that, the shape of 1.2 depended on (b). Now the app tries the browser first
+and falls back to the bookmark by itself.
 
 ### 1.1 Songsterr tabs: repeats, endings, grace notes
 
@@ -253,18 +257,20 @@ once, not six times.
 
 ### Phase 3 is done when
 
-| Check | Now | Pass |
-| --- | --- | --- |
-| `stress.py`: good recordings refused or misplaced | 13 of 18 | 0 of 18 |
-| Wrong songs accepted, `stress.py` and the wider set | 2 of 13 | 0 |
-| BRB | Refused | Right, or still refused. Never wrong |
-| KICK BACK, 90% of beats within | 78 ms | 30 ms |
-| MIRROR, 90% of bass notes within | 54 ms | 25 ms |
-| The other songs, median at beats | 1-5 ms | No worse |
-| A made-up tab with a tempo change on beat 3 | Beats misplaced | Within 1 ms of alphaTab |
+All of it is.
 
-Even then KICK BACK and あの夢をなぞって miss the target at the bass notes: 90% within
-about 45 and 34 ms, against 25. Check the note marks by ear (f) before working on that.
+| Check | Before | Pass | Now |
+| --- | --- | --- | --- |
+| `stress.py`: good recordings refused or misplaced | 13 of 18 | 0 of 18 | 0 of 18. With the four new songs and the cut recordings of 3.9, 3 of 63 are refused, all three of them cut |
+| Wrong songs accepted, `stress.py` and the wider set | 2 of 13 | 0 | 0 of 7, and 0 of 128 |
+| BRB | Refused | Right, or still refused. Never wrong | Right, 90% of beats within 6 ms |
+| KICK BACK, 90% of beats within | 78 ms | 30 ms | 7 ms |
+| MIRROR, 90% of bass notes within | 54 ms | 25 ms | 23 ms |
+| The other songs, median at beats | 1-5 ms | No worse | 1-4 ms |
+| A made-up tab with a tempo change on beat 3 | Beats misplaced | Within 1 ms of alphaTab | Within 1 ms |
+
+KICK BACK and three of the four new songs still miss the target at the bass notes: 90%
+within 31 to 50 ms, against 25. Check the note marks by ear (f) before working on that.
 
 ## Phase 4: messages and waiting
 
@@ -309,7 +315,7 @@ Find out first, then decide.
 | 5.4 | **Live or drifting recordings.** Made-up ones line up. No real one has been tried | One live song through `bench.py` | Let the second pass change tempo more freely |
 | 5.5 | **Swing that changes, or triplet shuffle.** 3.4 was built on one song | Two or three swung songs | Measure it per section |
 | 5.6 | **Long YouTube songs.** An m4a over about 4 min 40 s may pass Vercel's 4.5 MB reply limit | Import a six-minute song on the live site | The browser fetches the audio straight from the worker, with a short-lived link |
-| 5.7 | **Several songs at once.** One of three failed with "Failed to fetch", cause unknown | Import five together after 4.3 | Follow the logged request |
+| 5.7 | ~~**Several songs at once.**~~ One of three had failed with "Failed to fetch", cause unknown. It didn't come back: five songs imported in five tabs and lined up at the same time came out as they do one by one. If a connection does drop, the song is tried again the next time it is opened (4.3) | Done, 2026-12-25 | |
 | 5.8 | **The match limit in 3.1.** It rests on seven real songs and a few made-up ones. Right maps match 0.189 or more, wrong ones 0.111 or less, and the limit is 0.14 | Put every new song through `stress.py` | Move the limit, or add a second sign |
 | 5.9 | **My note marks.** Nobody has checked them by ear | The three clips (f) | Score the bass notes again. The beat scores don't depend on them |
 

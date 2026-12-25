@@ -46,8 +46,8 @@ Seven real songs, against their own beat and against bass notes timed without th
 | --- | --- | --- | --- |
 | MIRROR (swings) | 2.4, 5.3 | 6.4, 23 | 1.286, 0 |
 | あの夢をなぞって | 3.1, 9.4 | 8.4, 25 | 0.0937, 0 |
-| KICK BACK | 2.4, 9.2 | 9.5, 43 | 0.324, 4902 |
-| Nemo (bass-only tab) | 4.5, 16 | 17, 41 | 1.509, 0 |
+| KICK BACK | 2.5, 7.3 | 9.8, 42 | 0.324, 4902 |
+| Nemo (bass-only tab) | 2.1, 5.7 | 16, 44 | 1.509, 0 |
 | Grammy (bass-only tab) | 4.4, 5.8 | 8.5, 31 | 0.045, 0 |
 | DISTANCE (bass-only tab, swings a little) | 1.1, 3.0 | 2.8, 12 | 0.410, 0 |
 | If I Don't Text You First (bass-only tab) | 3.5, 8.3 | 14, 50 | 0.169, 980 |
