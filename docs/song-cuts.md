@@ -53,6 +53,8 @@ recording) → **sections** (bar ranges on the grid) → **cut** (sections in or
   bars of every track in one list, so ids must be unique across tracks, or their notes mix.
 - **Saving.** `cutsStore.ts`: on the device always, and in `song_sections` and `song_cuts` for a
   song in the account. If the tables aren't there it stays on the device and says so.
+  **A new table also needs its line in the `grant` at the end of `supabase/schema.sql`:** since
+  2026-10-30 Supabase opens none to the app by itself, and that looks the same.
 - **Every save is a merge** (`cutsMerge.ts`): this browser's copy, the account's, and the last one
   they agreed on, section by section and cut by cut. So two tabs or devices keep each other's
   work, and one save runs at a time. Saving the whole document instead lost cuts in three ways:
