@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
 import { extractTrackTab } from "@/features/player/data/trackSynth";
-import { createCutTabBuilder } from "./cutTab";
+import { createCutTabBuilder, type CutTab } from "./cutTab";
 
 async function gp(tex: string): Promise<Uint8Array> {
   const alphaTab = await import("@coderline/alphatab");
@@ -11,6 +11,7 @@ async function gp(tex: string): Promise<Uint8Array> {
   return new alphaTab.exporter.Gp7Exporter().export(score, settings);
 }
 
+const barStarts = (cut: CutTab) => cut.timeline.bars.map((b) => b.scoreTimeSec);
 const BASS = `\\track "Bass" \\staff {tabs} \\tuning (G2 D2 A1 E1)`;
 const frets = (tab: Awaited<ReturnType<typeof extractTrackTab>>) =>
   tab.notes.map((n) => n.midi);
@@ -35,8 +36,8 @@ describe("createCutTabBuilder", () => {
       { fromBar: 3, name: "Verse" },
       { fromBar: 4, name: "Chorus" },
     ]);
-    expect(cut.barStarts).toEqual([0, 2, 4, 6, 8].map((t) => expect.closeTo(t)));
-    expect(cut.endSec).toBeCloseTo(10);
+    expect(barStarts(cut)).toEqual([0, 2, 4, 6, 8].map((t) => expect.closeTo(t)));
+    expect(cut.timeline.endSec).toBeCloseTo(10);
   });
 
   it("writes repeats and endings out", async () => {
@@ -64,7 +65,7 @@ describe("createCutTabBuilder", () => {
     const builder = await createCutTabBuilder(song);
     const order = [2, 4, 0, 3, 1];
     const cut = await builder.build(order.map((b) => ({ name: `${b}`, startBar: b, endBar: b + 1 })));
-    const got = order.map((_, i) => (cut.barStarts[i + 1] ?? cut.endSec) - cut.barStarts[i]);
+    const got = order.map((_, i) => (barStarts(cut)[i + 1] ?? cut.timeline.endSec) - barStarts(cut)[i]);
     order.forEach((b, i) => expect(got[i]).toBeCloseTo(length(b), 3));
     expect(length(2)).toBeCloseTo(4);
     expect(length(3)).toBeCloseTo(2.5);
@@ -108,7 +109,7 @@ describe("createCutTabBuilder", () => {
       { name: "b", startBar: 2, endBar: 3 },
       { name: "a", startBar: 0, endBar: 2 },
     ]);
-    expect(cut.barStarts.map((t) => Math.round(t * 1000))).toEqual([0, 2000, 2500]);
+    expect(barStarts(cut).map((t) => Math.round(t * 1000))).toEqual([0, 2000, 2500]);
   });
 
   it("doesn't change what it reads", async () => {
@@ -120,7 +121,7 @@ describe("createCutTabBuilder", () => {
     await builder.build([{ name: "y", startBar: 0, endBar: 2 }]);
     const again = await builder.build(part);
     expect(song).toEqual(before);
-    expect(again.barStarts).toEqual(first.barStarts);
+    expect(barStarts(again)).toEqual(barStarts(first));
     expect(frets(await extractTrackTab(again.bytes, 0))).toEqual([29]);
   });
 });

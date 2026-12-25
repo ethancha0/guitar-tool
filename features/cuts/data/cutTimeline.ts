@@ -307,8 +307,10 @@ export function cutSyncPoints(
     }
     for (const t of inBar) {
       const scoreTime = barStarts[i] + (t - bar.scoreStart);
-      if (scoreTime >= until - EPS) continue;
-      points.push({ scoreTime, audioTime: b.start + (grid.toAudio(t) - grid.toAudio(bar.scoreStart)) });
+      const audioTime = b.start + (grid.toAudio(t) - grid.toAudio(bar.scoreStart));
+      // The next bar can have been moved early, over this one's last beat.
+      if (scoreTime >= until - EPS || audioTime >= (tl.bars[i + 1]?.start ?? tl.musicEnd) - 0.01) continue;
+      points.push({ scoreTime, audioTime });
     }
   });
   if (points.length) points.push({ scoreTime: tabEnd, audioTime: tl.musicEnd });

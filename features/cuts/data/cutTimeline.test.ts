@@ -11,50 +11,9 @@ import {
   songToCut,
   type CutTimeline,
 } from "./cutTimeline";
-import { newEntry, type CutEnding, type JoinSettings, type SongSection } from "./cutTypes";
 import { buildSongGrid, type SongGrid } from "./songGrid";
-
-/** Bars of 4/4, one per tempo given, with the recording starting `offset` s before bar 1. */
-function grid(tempos: number[], opts: { offset?: number; after?: number; played?: number[] } = {}): SongGrid {
-  const { offset = 1, after = 3, played } = opts;
-  let t = 0;
-  const beatSec: number[] = [];
-  const bars = tempos.map((bpm, i) => {
-    const at = t;
-    for (let b = 0; b < 4; b++) beatSec.push(t + (b * 60) / bpm);
-    t += 240 / bpm;
-    return {
-      barIndex: played?.[i] ?? i,
-      occurence: 0,
-      playbackIndex: i,
-      scoreTimeSec: at,
-      beats: 4,
-      denominator: 4,
-    };
-  });
-  const map = SyncMap.fromPoints([
-    { scoreTime: 0, audioTime: offset },
-    { scoreTime: t, audioTime: t + offset },
-  ]);
-  return buildSongGrid({ bars, endSec: t, beatSec }, map, t + offset + after, true);
-}
-
-const section = (id: string, startBar: number, endBar: number): SongSection => ({
-  id,
-  songId: "s",
-  name: id,
-  startBar,
-  endBar,
-  source: "manual",
-});
-
-const cutOf = (
-  ids: Array<string | [string, Partial<JoinSettings>]>,
-  ending: CutEnding = { type: "cut", fadeSec: 4 },
-) => ({
-  entries: ids.map((x) => (typeof x === "string" ? newEntry(x) : newEntry(x[0], x[1]))),
-  ending,
-});
+import type { CutEnding } from "./cutTypes";
+import { testCut as cutOf, testGrid as grid, testSection as section } from "./testing";
 
 /** Eight bars of two seconds: verse 0-3, chorus 4-7. The recording starts at 1 s. */
 const steady = grid(Array(8).fill(120));

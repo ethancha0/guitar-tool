@@ -196,7 +196,7 @@ export interface SongCutsHandle {
   /** Where the latest change is kept. */
   saved: CutsSaveState;
   /** `merge` joins this edit to the one before it with the same key, for undo. */
-  update: (change: (doc: CutsDoc) => CutsDoc, merge?: string) => void;
+  update: (change: (doc: CutsDoc) => CutsDoc, opts?: { merge?: string; noUndo?: boolean }) => void;
   undo: () => void;
   canUndo: boolean;
   /** Nothing has ever been kept for this song, so the tab's markers can fill it in. */
@@ -277,13 +277,14 @@ export function useSongCuts(songId: string): SongCutsHandle | null {
   );
 
   const update = useCallback(
-    (change: (doc: CutsDoc) => CutsDoc, merge?: string) => {
+    (change: (doc: CutsDoc) => CutsDoc, opts: { merge?: string; noUndo?: boolean } = {}) => {
       const cur = now.current;
       if (!cur) return;
       const next = change(cur.doc);
       if (next === cur.doc) return;
       const last = past.current[past.current.length - 1];
-      if (!merge || last?.merge !== merge) {
+      const { merge } = opts;
+      if (!opts.noUndo && (!merge || last?.merge !== merge)) {
         past.current = [...past.current.slice(1 - UNDO_MAX), { doc: cur.doc, merge }];
         setUndoCount(past.current.length);
       }

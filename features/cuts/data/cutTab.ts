@@ -15,7 +15,7 @@
  *   that was cut becomes an ordinary note.
  */
 
-import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
+import { extractScoreTimeline, type ScoreTimeline } from "@/features/player/data/scoreTimeline";
 
 export interface CutTabPart {
   /** Written above its first bar. */
@@ -28,9 +28,8 @@ export interface CutTabPart {
 export interface CutTab {
   /** Guitar Pro 7 file. */
   bytes: Uint8Array;
-  /** Tab time each bar starts at, and where the last one ends. Seconds. */
-  barStarts: number[];
-  endSec: number;
+  /** Where its bars and beats are, in tab time. One bar for each of the cut's. */
+  timeline: ScoreTimeline;
 }
 
 export interface CutTabBuilder {
@@ -130,11 +129,7 @@ export async function createCutTabBuilder(gpBytes: Uint8Array): Promise<CutTabBu
       if (timeline.bars.length !== order.length) {
         throw new Error("The cut's tab came out with the wrong number of bars.");
       }
-      return {
-        bytes,
-        barStarts: timeline.bars.map((b) => b.scoreTimeSec),
-        endSec: timeline.endSec,
-      };
+      return { bytes, timeline };
     },
   };
 }
