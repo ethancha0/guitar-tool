@@ -1,0 +1,42 @@
+# Song cuts
+
+Cut a song to a shorter arrangement ("intro, verse, chorus, last chorus"), with the
+recording and the tab both following it. The page is `/cuts/<song>`, the code is in
+`features/cuts/`.
+
+A cut is a recipe: an ordered list of sections. The recording and the tab file are never
+changed, and no new audio is stored.
+
+## What the app gives it (checked 2026-12-25)
+
+| Question | Answer | Where |
+| --- | --- | --- |
+| Is the audio a file or an embedded player? | A file. YouTube is only a way to download one, so an `AudioBuffer` is there for the asking (`decodeAudio`) | `audioStore.ts` (IndexedDB), `waveform.ts`, `playbackAudio.ts`, `lib/youtube/` |
+| How are tabs kept and drawn? | The Guitar Pro bytes, base64 in `song.tabData`, drawn by alphaTab 1.8.4. A Songsterr tab is converted to a `.gp` first | `tabFile.ts`, `lib/songsterr/gp7.ts`, `AlphaTabPlayer.tsx` |
+| How does the tab follow the recording? | A `SyncMap`: a point per beat, tab time to recording time. Without a solved map, the tab's own tempo from a start offset | `syncMap.ts`, `buildSyncMap.ts`, [sync.md](sync.md) |
+| What survives an import? | See below | `gp7.ts`, `scoreTimeline.ts` |
+| Is note detection good enough for a score per section? | **Not shown to be, yet** (below) | `pluckDetector.ts`, [ai-coach.md](ai-coach.md#the-ears-how-good-they-are) |
+
+**Kept on import:** section markers, repeats, alternate endings, tempo changes, time
+signatures and every track. An uploaded file is kept as it is, so it has all it came with.
+**Not there:** a Songsterr tab has no key signature, because Songsterr doesn't send one. So
+nothing here reads the key from the file: it is worked out from the notes. Songs fetched from
+Songsterr before 2026-12-26 lack their repeats until the player's "fetch it again" is used.
+
+**Note detection.** On a real bass, one take: 52 of 52 clean notes named right, played one at a
+time. On sampled basses 83 of 100 exactly right, 7 more an octave off. But notes that overlap are
+right 38% of the time, one of two slap basses is wrong 14% of the time, soft connected notes
+0.15 s apart are half to three quarters heard, and Play Along has never been checked against a
+real bass playing a real song. A per-section percentage would blame the player for the
+detector's misses. What it needs first: about two minutes of raw bass over one song, with the
+notes that were really played marked, scoring at 95% or better on both "found" and "right".
+
+## Plan
+
+| Phase | What | Blockers and risks |
+| --- | --- | --- |
+| 1 | Sections, cuts, playback with crossfades, the cut's own tab | Web Audio can't slow down without lowering the pitch: needs one package (`signalsmith-stretch`, MIT) |
+| 2 | Suggested cuts, scored joins, auto-nudge, endings | Rules need to know which part is the chorus, so they lean on section names |
+| 3 | Loop a join, count-in, speed-up | No accuracy per section, for the reason above |
+| 4 | No-bass track from a local script, toggle, export | Stem separation has to run on the Mac |
+| 5 | Section detection from a local script, as drafts | The best models are research code; none is made for a Mac |
