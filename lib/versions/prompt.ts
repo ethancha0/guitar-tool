@@ -115,7 +115,7 @@ export function versionsPrompt(req: VersionsRequest): { system: string; user: st
   const fast =
     slotsPerSec <= FAST_PER_SEC
       ? `${shortest[0].toUpperCase()}${shortest.slice(1)} are playable in runs.`
-      : `At this tempo ${shortest} are very fast (${Math.round(slotsPerSec)} a second): only in groups of up to ${longestFastGroup(part)}, on one string, with little or no hand movement.`;
+      : `At this tempo ${shortest} are very fast (${Math.round(slotsPerSec)} a second): only in groups of up to ${longestFastGroup(part)}, counted across the bar line, on one string, with little or no hand movement.`;
 
   const strings = part.tuning.map((midi, i) => {
     const note = i === 0 ? " (lowest)" : i === part.tuning.length - 1 ? " (highest)" : "";

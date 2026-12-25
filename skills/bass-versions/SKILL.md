@@ -33,7 +33,7 @@ Make an empty folder and write a JSON file for each passage it lists, for exampl
 
 Each bar stands under its own number, so nothing can slip by a bar. Its notes have the form the script prints: `[slot, string, fret, length]`, and a fifth value for a hammer-on, slide, dead, slapped or popped note. A number instead of notes means "the same as that bar of this version", and `[]` is a silent bar.
 
-Passages that come back are copied for you. Write one again only where it should differ, such as a last chorus that goes further.
+Passages that come back are copied for you. Write bars of them again only where they should differ: a last chorus that goes further, or a solo that would otherwise play its first verse twice.
 
 Write the notes yourself, not with a program that fills bars from a pattern. The script finds bars that can't be played but not dull ones, and someone is going to practise this for weeks. You also see the whole song at once, so plan across it:
 
@@ -51,7 +51,13 @@ node <folder of this skill>/scripts/bass-versions.mjs check "song.gp" work
 
 It names each bar that breaks a rule, and why. Correct the bar in the file it is in, with an eye on the bars around it, and check again before going on. A rule misread in the first passage would otherwise be broken all the way through.
 
-Bars under "Look at these again" keep the rules but start on a note the original doesn't have there. That is usually a slip of the string or fret. Leave one only if you meant it.
+Bars under "Look at these again" keep the rules but have a note that fits neither the original nor the key. That is usually a slip of the string or fret. Leave one only if you meant it.
+
+It can't find every slip, because the wrong string often gives another note of the key. So look at each passage of a solo, and anything else you aren't sure of, as note names on the beat, next to the chords:
+
+```bash
+node <folder of this skill>/scripts/bass-versions.mjs show "song.gp" work --version solo --bars 9-24
+```
 
 ## 4. Write the file
 
@@ -68,6 +74,7 @@ If a few bars won't come right, `--replace` puts a plain, playable bar in their 
 Keep it short:
 
 - What each version is like, in a line each: what it keeps, what is new, where it gets hard.
+- The order to practise them in: easy, medium, the original, hard. Hard is harder than the original, which the name alone doesn't say.
 - That you haven't heard it. The script checks that it can be played, not that it sounds good, so ask which bars they would change.
 - How to use it: the file opens in Guitar Pro 7 and 8, where all parts sound at once, so they should mute the basses they aren't playing. In the Fretly app they import it as a new song, together with the recording, and choose the version among the parts. The app's Practice mode plays the original bass only.
 

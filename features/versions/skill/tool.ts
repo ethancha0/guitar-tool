@@ -9,10 +9,7 @@
 import {
   LEVELS,
   LEVEL_NAMES,
-  barStarts,
-  noteName,
   partKey,
-  placeNotes,
   type Bar,
   type BarNote,
   type BassPart,
@@ -26,7 +23,8 @@ import { checkVersion, levelsFor, rateOriginal, tidyVersion, type Problem } from
 import { planSections, type Section } from "@/features/versions/data/sections";
 import { addVersions, type AlphaTabLib } from "@/features/versions/data/writeVersions";
 import { versionsPrompt } from "@/lib/versions/prompt";
-import { MARKS_TEXT, checkMarks, has, isMarked, plain, readMarks, remark, writeMarks, type MarkedBar } from "./marks";
+import { harmony, noteLines, offNotes } from "./listen";
+import { MARKS_TEXT, checkMarks, isMarked, plain, readMarks, remark, writeMarks, type MarkedBar } from "./marks";
 
 type Score = InstanceType<AlphaTabLib["model"]["Score"]>;
 
@@ -39,6 +37,8 @@ export interface Tab {
   score: Score;
   /** Index of the bass among the tracks. */
   bass: number;
+  /** The original parts beside it. */
+  others: Score["tracks"];
   /** The bass as the app reads it, and its bars with the marks of every note. */
   part: BassPart;
   played: MarkedBar[];
@@ -48,7 +48,6 @@ export interface Tab {
 }
 
 const trackName = (bass: string, level: Level) => `${bass} (${LEVEL_NAMES[level]})`;
-const versionNames = (bass: string) => new Set(LEVELS.map((level) => trackName(bass, level)));
 const sameBar = (a: MarkedBar | null | undefined, b: MarkedBar | null | undefined) => JSON.stringify(a) === JSON.stringify(b);
 
 /** The same bar counted in the slots of another grid. */
@@ -78,8 +77,16 @@ export function openTab(lib: AlphaTabLib, bytes: Uint8Array, wanted?: number): T
     const bars = version.bars.map((bar, i) => regrid(bar, version.grids[i], part.grids[i]));
     made[level] = readMarks(score.tracks[track], bars, part.grids);
   }
-  const played = readMarks(score.tracks[bass], part.bars, part.grids);
-  return { score, bass, part, played, sections: planSections(part), made };
+  const versions = LEVELS.map((level) => trackName(score.tracks[bass].name, level));
+  return {
+    score,
+    bass,
+    others: score.tracks.filter((t, i) => i !== bass && !versions.includes(t.name)),
+    part,
+    played: readMarks(score.tracks[bass], part.bars, part.grids),
+    sections: planSections(part),
+    made,
+  };
 }
 
 const listParts = (score: Score, bass?: number) =>
@@ -103,42 +110,12 @@ function spans(bars: number[]): string {
   return runs.map(([from, to]) => span(from, to)).join(", ");
 }
 
-/**
- * The notes that sound longest in the other parts, for each bar: a plain bass
- * line doesn't say whether a chord is major or minor. Bars with an even count
- * of beats are heard in halves, because chords often change in the middle.
- */
-function harmony({ score, bass }: Tab): string[] {
-  const made = versionNames(score.tracks[bass].name);
-  const staves = score.tracks
-    .filter((t, i) => i !== bass && !made.has(t.name))
-    .flatMap((t) => t.staves.filter((s) => !s.isPercussion));
-  return score.masterBars.map((master, i) => {
-    const count = master.timeSignatureNumerator % 2 ? 1 : 2;
-    const length = master.calculateDuration() / count;
-    const times = Array.from({ length: count }, () => new Map<number, number>());
-    for (const beat of staves.flatMap((s) => s.bars[i]?.voices.flatMap((v) => v.beats) ?? [])) {
-      const names = new Set(beat.notes.filter((n) => !n.isDead).map((n) => n.realValue % 12));
-      times.forEach((time, h) => {
-        const from = Math.max(beat.playbackStart, h * length);
-        const to = Math.min(beat.playbackStart + beat.playbackDuration, (h + 1) * length);
-        if (to > from) for (const name of names) time.set(name, (time.get(name) ?? 0) + to - from);
-      });
-    }
-    const chords = times.map((time) => {
-      const longest = [...time].sort((a, b) => b[1] - a[1]);
-      return longest.filter(([, t], n) => n < 4 && t >= longest[0][1] / 4).map(([name]) => noteName(name)).join(" ");
-    });
-    return [...new Set(chords.filter(Boolean))].join(", then ");
-  });
-}
-
 /** Bars under their numbers, with the names of sections and the notes of the other parts. */
-function barLines(tab: Tab, bars: MarkedBar[], from: number, to: number): string[] {
+function barLines(tab: Tab, bars: string[], from = 0, to = bars.length): string[] {
   const others = harmony(tab);
   return bars.slice(from, to).flatMap((bar, i) => {
     const name = tab.part.sections[from + i];
-    const line = `${from + i + 1}: ${JSON.stringify(bar)}${others[from + i] ? `  with ${others[from + i]}` : ""}`;
+    const line = `${from + i + 1}: ${bar}${others[from + i] ? `  with ${others[from + i]}` : ""}`;
     return name ? [`[${name}]`, line] : [line];
   });
 }
@@ -152,11 +129,11 @@ export interface ReadOptions {
 }
 
 export function describe(tab: Tab, { levels, bars, version }: ReadOptions = {}): string {
-  const { score, bass, part, played, sections, made } = tab;
+  const { score, bass, others, part, played, sections, made } = tab;
   const total = part.bars.length;
   if (version && !made[version]) throw new ToolError(`This file has no ${version} version yet.`);
-  const shown = version ? made[version]! : played;
-  if (bars || version) return barLines(tab, shown, ...(bars ?? [0, total])).join("\n");
+  const shown = (version ? made[version]! : played).map((bar) => JSON.stringify(bar));
+  if (bars || version) return barLines(tab, shown, ...(bars ?? [])).join("\n");
 
   const rated = rateOriginal(part);
   const has = LEVELS.filter((level) => made[level]);
@@ -182,7 +159,7 @@ export function describe(tab: Tab, { levels, bars, version }: ReadOptions = {}):
     "",
     MARKS_TEXT,
     "",
-    `THE ORIGINAL BASS${score.tracks.length > has.length + 1 ? ", and after each bar the notes the other parts hold longest in it" : ""}`,
+    `THE ORIGINAL BASS${others.length ? ", and after each bar the notes the other parts hold longest in it" : ""}`,
   ];
   let printed = lines.join("\n").length;
   for (const { from, to, same } of sections) {
@@ -193,7 +170,7 @@ export function describe(tab: Tab, { levels, bars, version }: ReadOptions = {}):
       lines.push(`${named}: the same as ${span(sections[same].from, sections[same].to)}, copied for you`, "");
       continue;
     }
-    const own = [head, ...barLines(tab, played, from, to), ""];
+    const own = [head, ...barLines(tab, shown, from, to), ""];
     printed += own.join("\n").length;
     if (printed > PRINT) lines.push(`${named}: print them with --bars ${span(from, to)} when you get there`, "");
     else lines.push(...own);
@@ -246,6 +223,8 @@ export interface Draft {
   level: Level;
   /** Null where a bar is still to be written. */
   bars: (MarkedBar | null)[];
+  /** Bars of a new version that are copies, because the original repeats itself there. */
+  copied: number[];
   /** Bars that keep what the file had, although the original repeats a rewritten bar there. */
   left: number[];
 }
@@ -270,16 +249,18 @@ export function draftsOf({ part, sections, made }: Tab, answers: Answers): Draft
       return hops > part.bars.length ? null : written(bar, hops + 1);
     };
     const before = made[level];
+    const copied: number[] = [];
     const left: number[] = [];
     const draft = part.bars.map((original, i) => {
       const copy = twin.get(i);
       const repeat = copy === undefined ? null : written(copy);
       const apart = repeat && !written(i) && before && !sameBar(before[i], before[copy!]);
       if (apart) left.push(i);
+      if (repeat && !written(i) && !before && original.length) copied.push(i);
       return written(i) ?? (apart ? null : repeat) ?? before?.[i] ?? (original.length ? null : []);
     });
     const tidy = tidyVersion(draft.map((bar) => plain(bar ?? [])), part);
-    return [{ level, bars: draft.map((bar, i) => bar && remark(tidy[i], bar)), left }];
+    return [{ level, bars: draft.map((bar, i) => bar && remark(tidy[i], bar)), copied, left }];
   });
 }
 
@@ -303,36 +284,36 @@ export interface Review {
   missing: number;
 }
 
-/** Notes that sound in each bar, a note held over the bar line included, as pitch classes. */
-function sounding(part: BassPart, bars: Bar[]): Set<number>[] {
-  const starts = barStarts(part.grids);
-  const sets = bars.map(() => new Set<number>());
-  for (const { bar, end, string, fret } of placeNotes(bars, part.grids)) {
-    for (let i = bar; i < bars.length && (i === bar || starts[i] < end - 1e-6); i++) {
-      sets[i].add((part.tuning[string - 1] + fret) % 12);
-    }
-  }
-  return sets;
-}
-
-/** Bars that keep the rules but start on a note the original doesn't have there. */
-function offNotes({ part }: Tab, { level, bars }: Draft): string[] {
-  if (level === "solo") return [];
-  const chords = sounding(part, part.bars);
-  return bars.flatMap((bar, i) => {
-    const first = bar?.find((note) => !has(note, "x"));
-    if (!first || !chords[i].size || !part.tuning[first[1] - 1]) return [];
-    const midi = part.tuning[first[1] - 1] + first[2];
-    if (chords[i].has(midi % 12)) return [];
-    return [`${level} bar ${i + 1} starts on ${noteName(midi)}, the original has ${[...chords[i]].map(noteName).join(" ")}`];
-  });
-}
-
 const perBar = (part: BassPart, bars: (MarkedBar | null)[]) => {
   const played = bars.filter((bar, i) => bar && part.bars[i].length);
   const notes = played.reduce((sum, bar) => sum + bar!.length, 0);
   return played.length ? (notes / played.length).toFixed(1) : "0";
 };
+
+/** Where finished versions are copies: of an earlier passage, or mostly of the original. */
+function likeness({ part }: Tab, drafts: Draft[]): string[] {
+  const copies = new Map<string, Level[]>();
+  for (const { level, copied } of drafts) {
+    if (copied.length) copies.set(spans(copied), [...(copies.get(spans(copied)) ?? []), level]);
+  }
+  const lines = [...copies].map(([bars, levels]) => `Copied from the passage they repeat: bars ${bars} of ${levels.join(", ")}.`);
+  for (const { level, bars } of drafts) {
+    const played = bars.filter((bar, i) => bar && part.bars[i].length);
+    const same = bars.filter((bar, i) => bar && part.bars[i].length && sameBar(plain(bar), part.bars[i]));
+    if (same.length > played.length / 2) lines.push(`${same.length} of the ${played.length} bars of ${level} are the same as in the original.`);
+  }
+  return lines;
+}
+
+/** The written bars as note names, next to the chords. */
+export function showNotes(tab: Tab, drafts: Draft[], bars?: [number, number]): string {
+  return drafts
+    .map(({ level, bars: written }) => {
+      const names = noteLines(tab.part, written.map((bar) => bar ?? []));
+      return [level.toUpperCase(), ...barLines(tab, names.map((line, i) => (written[i] ? line : "not written yet")), ...(bars ?? []))].join("\n");
+    })
+    .join("\n\n");
+}
 
 export function review(tab: Tab, drafts: Draft[]): Review {
   const { part, sections } = tab;
@@ -352,8 +333,9 @@ export function review(tab: Tab, drafts: Draft[]): Review {
     if (problems.length > 40) lines.push(`- and ${problems.length - 40} more`);
   } else lines.push("Everything written keeps the rules.");
 
-  const off = drafts.flatMap((d) => offNotes(tab, d));
+  const off = offNotes(tab, drafts);
   if (off.length) lines.push("Look at these again, they may be wrong notes:", ...off.slice(0, 12).map((x) => `- ${x}`));
+  if (off.length > 12) lines.push(`- and ${off.length - 12} more`);
 
   let missing = 0;
   for (const { level, bars } of drafts) {
@@ -363,6 +345,7 @@ export function review(tab: Tab, drafts: Draft[]): Review {
   }
   const next = sections.find((s) => s.same === null && drafts.some((d) => d.bars.slice(s.from, s.to).includes(null)));
   if (!problems.length) lines.push(next ? `Next passage: bars ${span(next.from, next.to)}` : "Every bar is written.");
+  if (!missing) lines.push(...likeness(tab, drafts));
   return { text: lines.join("\n"), problems: problems.length, missing };
 }
 
@@ -438,6 +421,7 @@ export function writeTab(lib: AlphaTabLib, tab: Tab, drafts: Draft[]): Written {
 
 export const USAGE = `node bass-versions.mjs read  <tab> [--levels easy,solo] [--bars 17-32] [--version medium] [--part 2]
 node bass-versions.mjs check <tab> <work folder> [--part 2]
+node bass-versions.mjs show  <tab> <work folder> [--version solo] [--bars 17-32] [--part 2]
 node bass-versions.mjs write <tab> <work folder> [new file.gp] [--replace] [--part 2]`;
 
 export interface Files {
@@ -476,22 +460,26 @@ function levelList(text: string | undefined): Level[] | undefined {
 export function run(lib: AlphaTabLib, files: Files, args: string[]): { text: string; ok: boolean } {
   const { words, flags } = options(args);
   const [command, path, folder, out] = words;
-  if (!path || !["read", "check", "write"].includes(command) || (command !== "read" && !folder)) {
+  if (!path || !["read", "check", "show", "write"].includes(command) || (command !== "read" && !folder)) {
     return { text: USAGE, ok: false };
   }
   try {
     const part = flags.get("part");
     if (part !== undefined && !/^\d+$/.test(part)) throw new ToolError("--part takes the number of a part.");
     const tab = openTab(lib, files.read(path), part === undefined ? undefined : Number(part));
+    const range = flags.get("bars")?.match(/^(\d+)(?:-(\d+))?$/);
+    if (flags.has("bars") && !range) throw new ToolError("--bars takes bars like 17-32.");
+    const bars = range ? ([Number(range[1]) - 1, Number(range[2] ?? range[1])] as [number, number]) : undefined;
+    const [version] = levelList(flags.get("version")) ?? [];
     if (command === "read") {
-      const range = flags.get("bars")?.match(/^(\d+)(?:-(\d+))?$/);
-      if (flags.has("bars") && !range) throw new ToolError("--bars takes bars like 17-32.");
-      const bars = range ? ([Number(range[1]) - 1, Number(range[2] ?? range[1])] as [number, number]) : undefined;
-      const [version] = levelList(flags.get("version")) ?? [];
       return { text: describe(tab, { levels: levelList(flags.get("levels")), bars, version }), ok: true };
     }
 
     const drafts = draftsOf(tab, readAnswers(files.readJson(folder), tab.part.bars.length));
+    if (command === "show") {
+      const shown = drafts.filter(({ level }) => !version || level === version);
+      return shown.length ? { text: showNotes(tab, shown, bars), ok: true } : { text: "Nothing written yet.", ok: false };
+    }
     const { text, problems, missing } = review(tab, drafts);
     if (command === "check") return { text, ok: !problems };
     if ((problems || missing) && !flags.has("replace")) return { text: `Not written yet.\n${text}`, ok: false };

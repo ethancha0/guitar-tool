@@ -115,7 +115,7 @@ bars, checks what was written, and writes one Guitar Pro file with the versions 
 | Gives | Versions of the song that is open | A file, imported as a new song with its recording |
 | Practice | Plays every version | Plays only the original bass. The score plays all |
 | Notes | Plain | Hammer-ons, slides, dead notes, slaps and pops too (`marks.ts`), which the app plays |
-| Chords | Read from the bass line alone | The notes of the other parts stand next to each bar |
+| Chords | Read from the bass line alone | The notes of the other parts stand next to each bar (`listen.ts`) |
 | Changes | Make a version again | Ask in words, for a few bars too |
 
 - **Pack it** with `npm run build:skill`. That writes `build/bass-versions.skill`, a zip. Do it again and
@@ -132,6 +132,10 @@ bars, checks what was written, and writes one Guitar Pro file with the versions 
 - **Changing a finished file** rebuilds only the versions that change, and never writes over the file it
   was given. Where the original repeats a passage, both places change, except bars that already differed.
   The check lists every bar that changes.
+- **Likely wrong notes** are pointed out, not refused: a first note the original doesn't have, or a long
+  or strong note that is neither in the key nor in the parts around it. Moving single notes of three
+  solos by a fret on purpose, it found 6 in 10. A wrong string mostly gives another note of the key (1 in
+  10 found), so `show` prints what was written as note names on the beat, for Claude to read.
 - **Don't turn the extra parts down in the file.** alphaTab gives each part two MIDI channels, and past
   16 they wrap around when syncing: a silent version then silences another part.
 
@@ -218,6 +222,14 @@ was missing, none broke a rule, and none had to be replaced:
 
 On beat 1, easy, medium and hard play the root of the chord in every bar that was checked.
 
+Cheaper models, with the same prompt and checks. Two passages (fast rock, 20 bars; a melodic rock line,
+18 bars), all four versions, one try each:
+
+| Model | Bars that broke a rule | The solo |
+| --- | --- | --- |
+| Mid-size, half the price | 1 of 152 | A melody of its own, higher up the neck |
+| Smallest, a fortieth of the price | 0 of 152 | The bass line with a few passing notes |
+
 Whether a solo **sounds** good was not judged. Only rules were checked.
 
 The app itself was run in a browser with a made-up song and a stand-in for Claude: versions arriving
@@ -233,6 +245,21 @@ they are and with four more bass parts (made by simple rules, the solo at random
 | Full band and four versions | 8 of 10 | 10 ms | 1.1% |
 | Only the bass | 7 of 10 | 31 ms | 5.7% |
 | Only the bass, and four versions | 7 of 10 | 31 ms | 4.7% |
+
+**The skill.** Each task was done once by Claude with the skill and once without, on made-up songs
+(`skills/bass-versions/evals`). A script checked the files, by the app's rules:
+
+| Task | With the skill | Without |
+| --- | --- | --- |
+| Four versions of a fast song, 93 bars | 7 of 7 checks, 25 minutes | 5 of 7, 22 minutes |
+| Something livelier than root notes, 32 bars | 6 of 6, 10 minutes | 5 of 6, 13 minutes |
+| Two passages of a finished file changed | 5 of 5, 9 minutes | 5 of 5, 5 minutes |
+
+- Both cost about the same: 180,000 to 340,000 tokens a task.
+- Without the skill, "hard" came out easier than the original, the solo had chords, and in one file the
+  new line replaced the original bass. Every file opened, and no hand movement was too far.
+- What the runs reported was built in afterwards: chords next to the bars, note names, marks, a list of
+  what changes, and no copying over bars that were made to differ.
 
 ### Finding the notes
 
@@ -293,7 +320,7 @@ with "These cost $…" in the panel and correct it.
 
 Ways to pay less: the [skill](#the-same-in-a-claude-chat-a-skill); the [API credit][credit] that Max plans
 include each month, once claimed; fewer versions; or a mid-size model as `VERSIONS_MODEL`, which costs half
-as much and broke no rule in the first tries above.
+as much and kept the rules just as well in the tests above.
 
 **A tab from a recording.** Running our own job is free: GitHub does not charge public repos for
 standard runners. The repair was not measured. From how long the answers took, at list prices and paid
@@ -310,7 +337,8 @@ Versions:
 - Safari and a real phone.
 - Guitar Pro files made by Guitar Pro itself. Files from our own converter, alphaTab and PyGuitarPro
   were tried.
-- The skill in a real claude.ai chat. It was run by Claude in a container, not on the website.
+- The skill in a real claude.ai chat. It was run by Claude in a container, not on the website. The help
+  pages don't say whether a chat takes a `.gp` file: if not, try it zipped, or use Claude Code.
 
 A tab from a recording:
 
