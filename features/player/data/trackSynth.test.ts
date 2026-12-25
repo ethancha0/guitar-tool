@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SyncMap } from "./syncMap";
 import { FakeAudio, FakeContext } from "./testing/fakePlayback";
@@ -90,47 +89,71 @@ describe("buildTempoMap / tickToSec", () => {
   });
 });
 
-describe("extractTrackTab note metadata (monster.gp fixture)", () => {
-  const bytes = () =>
-    new Uint8Array(readFileSync(new URL("../../../align/fixtures/monster/monster.gp", import.meta.url)));
+/** AlphaTex in, Guitar Pro bytes out, as if the song had been imported. */
+async function gp(tex: string): Promise<Uint8Array> {
+  const alphaTab = await import("@coderline/alphatab");
+  const settings = new alphaTab.Settings();
+  const score = alphaTab.importer.ScoreLoader.loadAlphaTex(tex, settings);
+  return new alphaTab.exporter.Gp7Exporter().export(score, settings);
+}
+
+describe("extractTrackTab note metadata", () => {
+  /** Two guitars, then a bass that plays bar 2 twice and ends on a bar of 3/4. */
+  const song = () =>
+    gp(`\\tempo 170
+      \\track "Guitar 1" \\staff {tabs} :1 0.6 | 0.6 | :4 0.6 0.6 0.6
+      \\track "Guitar 2" \\staff {tabs} :1 0.6 | 0.6 | :4 0.6 0.6 0.6
+      \\track "Bass" \\staff {tabs} \\tuning (G2 D2 A1 E1)
+        :8 3.4 5.4 :4 3.4 r 7.3 | \\ro \\rc 2 :2 5.4 7.4 | \\ts (3 4) :4 3.4 3.4 3.4`);
 
   it("places every note in its bar with its length and time signature", async () => {
-    const tab = await extractTrackTab(bytes(), 2); // the bass part
+    const tab = await extractTrackTab(await song(), 2);
+    expect(tab.trackName).toBe("Bass");
     expect(tab.stringCount).toBe(4);
-    const first = tab.notes[0];
-    expect(first.meta.beatInBar).toBe(0);
-    expect(first.meta.durationBeats).toBe(0.5);
-    expect(first.meta.timeSig).toEqual([4, 4]);
-    for (const n of tab.notes) {
-      expect(n.meta.beatInBar).toBeGreaterThanOrEqual(0);
-      expect(n.meta.beatInBar).toBeLessThan(4);
-      expect(n.meta.durationBeats).toBeGreaterThan(0);
-    }
+    expect(tab.barCount).toBe(3);
+    expect(tab.timeSignatures).toEqual([
+      { fromBar: 1, sig: "4/4" },
+      { fromBar: 3, sig: "3/4" },
+    ]);
+    const inBar = (bar: number) =>
+      tab.notes
+        .filter((n) => n.pos!.bar === bar && n.meta.occurrence === 1)
+        .map((n) => [n.meta.beatInBar, n.meta.durationBeats, n.meta.timeSig]);
+    expect(inBar(0)).toEqual([
+      [0, 0.5, [4, 4]],
+      [0.5, 0.5, [4, 4]],
+      [1, 1, [4, 4]],
+      [3, 1, [4, 4]],
+    ]);
+    expect(inBar(2)).toEqual([0, 1, 2].map((beat) => [beat, 1, [3, 4]]));
   });
 
-  it("counts repeats, tags the tempo and names the track", async () => {
-    const tab = await extractTrackTab(bytes(), 2);
-    expect(tab.barCount).toBeGreaterThan(0);
-    expect(tab.timeSignatures[0]).toEqual({ fromBar: 1, sig: "4/4" });
-    expect(typeof tab.trackName).toBe("string");
-    for (const n of tab.notes) {
-      expect(n.meta.occurrence).toBeGreaterThanOrEqual(1);
-      expect(n.meta.bpm).toBe(170);
-    }
-    // Each (bar, occurrence) pair is played once, in order.
-    const firstSeen = new Map<string, number>();
-    for (const n of tab.notes) {
-      const k = `${n.pos!.bar}:${n.meta.occurrence}`;
-      if (!firstSeen.has(k)) firstSeen.set(k, n.scoreTime);
-    }
-    for (const [k, t] of firstSeen) {
-      const [bar, occ] = k.split(":").map(Number);
-      if (occ > 1) expect(t).toBeGreaterThan(firstSeen.get(`${bar}:${occ - 1}`)!);
-    }
+  it("counts repeats and tags the tempo", async () => {
+    const { notes } = await extractTrackTab(await song(), 2);
+    const beat = 60 / 170;
+    const times = notes.map((n) => [
+      n.pos!.bar + 1,
+      n.meta.occurrence,
+      Math.round(n.scoreTime / beat / 0.5) / 2,
+    ]);
+    expect(times).toEqual([
+      [1, 1, 0],
+      [1, 1, 0.5],
+      [1, 1, 1],
+      [1, 1, 3],
+      [2, 1, 4],
+      [2, 1, 6],
+      [2, 2, 8],
+      [2, 2, 10],
+      [3, 1, 12],
+      [3, 1, 13],
+      [3, 1, 14],
+    ]);
+    for (const n of notes) expect(n.meta.bpm).toBe(170);
   });
 
   it("reads the score's tempo for the library", async () => {
-    expect(await readScoreTempo(bytes())).toBe(170);
+    expect(await readScoreTempo(await song())).toBe(170);
   });
 
   it("returns null for bytes that are not a tab", async () => {
@@ -139,13 +162,6 @@ describe("extractTrackTab note metadata (monster.gp fixture)", () => {
 });
 
 describe("extractTrackTab on small tabs", () => {
-  /** AlphaTex in, Guitar Pro bytes out, as if the song had been imported. */
-  async function gp(tex: string): Promise<Uint8Array> {
-    const alphaTab = await import("@coderline/alphatab");
-    const settings = new alphaTab.Settings();
-    const score = alphaTab.importer.ScoreLoader.loadAlphaTex(tex, settings);
-    return new alphaTab.exporter.Gp7Exporter().export(score, settings);
-  }
   const BASS = "\\tempo 120 \\track \"Bass\" \\staff {tabs} \\tuning G2 D2 A1 E1 ";
   const EIGHTHS = ":8 0.4 0.4 0.4 0.4 0.4 0.4 0.4 0.4";
 
