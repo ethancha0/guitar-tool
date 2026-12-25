@@ -1,7 +1,6 @@
 # Sync and imports: read this first
 
 How a bass tab ends up in time with a recording, how well, and what is known to be wrong.
-The audits behind this are evidence and stay as they were written.
 
 _Describes aligner version 4. Last checked 2026-12-25._
 
@@ -11,8 +10,9 @@ instead of adding to them, and keep it under 130 lines.
 
 | Need | Read |
 | --- | --- |
+| How the parts work together, what is stored where, recipes, traps | [sync-system.md](sync-system.md) |
 | What is being fixed next, and how to tell it's done | [sync-fix-plan.md](sync-fix-plan.md) |
-| The measurements behind this file, and what each import error means | [sync-audit-4.md](sync-audit-4.md) |
+| The measurements behind this file (they stay as written), and what each import error means | [sync-audit-4.md](sync-audit-4.md) |
 | Aligner options, tuning, running it by hand or on GitHub | [align/README.md](../align/README.md) |
 
 ## The path of one song

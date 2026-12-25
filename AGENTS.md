@@ -17,4 +17,6 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 `docs/sync.md` is the short, current summary of how the tab is lined up with the recording and how songs are imported: the pipeline, how accurate it is, open faults, rules not to break, dead ends.
 
 - Read it before touching `align/`, `lib/songsterr/`, `lib/youtube/`, `services/yt-dlp-worker/`, or anything in `features/player/data/` about sync, clocks, the aligner or playing the recording.
-- Keep it current without being asked. When a change fixes or finds a fault, moves a score, or makes a line there untrue, correct that line in the same commit. Replace lines instead of adding to them.
+- `docs/sync-system.md` goes deeper: the four kinds of time, what is stored where, the life of an alignment, how the aligner decides, recipes, traps. Read the part that applies before changing something there. `docs/sync-audit-4.md` is the audit behind it all, and stays as written.
+- `node scripts/sync-lab/run.mjs` measures at the speaker how far clicks, synth, count-in and takes are from the song. Run it after changing how anything is played.
+- Keep both current without being asked. When a change fixes or finds a fault, moves a score, or makes a line in either untrue, correct that line in the same commit. Replace lines instead of adding to them.
