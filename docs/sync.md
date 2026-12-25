@@ -54,8 +54,8 @@ Seven real songs, against their own beat and against bass notes timed without th
 Targets at bass notes: median 10, 90% within 25. On Nemo and If I Don't Text You First,
 what is left there is the player's own timing, which the tab shouldn't follow. The cursor
 is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60 loose. At a virtual
-sound card, in Chromium, clicks and takes come 0-9 ms after the recording, and a count-in's
-beat 1 is within 14. A take at half speed is 18 ms early.
+sound card, in Chromium, clicks and takes are within 9 ms of the recording, and beat 1 after
+a count-in within 14. At half speed a take is 18 ms early.
 
 With a fifth of the tab's notes at a wrong pitch, a fifth moved and a fifth missing, all
 seven still lined up, two of them with about 4% of the beats out.

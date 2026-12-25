@@ -55,7 +55,7 @@ loops with and without a count-in, and 70% speed all put the bass within about 1
 the song in "With the song"; the WAV was checked at full speed. Before the clock fix it was 37 ms off.
 That went by the position the browser reports. At a virtual sound card (December 2026),
 made-up takes come 8-9 ms after the song at full speed and 1-3 ms at 75%, and 18 ms before
-it at 50%.
+it at 50%. Until then they came 41, 60 and 63 ms after it.
 **Not checked:** a real bass, Safari, or a WAV opened in GarageBand.
 
 Differs from the plan below: closing Play Along keeps the takes, and only a new song

@@ -217,16 +217,18 @@ That works today too.
   off for whatever is scheduled along with the song. The count-in starts the song 60 ms
   early. The guess at the bass's own delay, used until it is measured, no longer counts a
   slow output in.
-- **Done when:** all of it is within 15 ms of the song at a sound card.
+- **Done when:** all of it is within 15 ms of the song at a sound card. It is, except at
+  half speed and behind the slow card at 75%, where 18 ms are left.
 
 | Milliseconds after the song, at a virtual sound card (Chromium 159, 32 ms of delay) | Before | Now |
 | --- | --- | --- |
 | Metronome at 100% | 36, 39 | 3 to 9 |
-| Metronome at 75% | 57 | -3 to 0 |
+| Metronome at 75% | 64 | -5 |
 | Synth, where a note rises fastest. 6 of it is its limiter | 47 | 13 |
-| A take played with the song: 100%, 75%, 50% | not measured | 8 to 9, 1 to 3, -18 |
+| A take played with the song: 100%, 75%, 50% | 41, 60, 63 | 8 to 9, 1 to 3, -18 |
 | Count-in: the song's beat 1 after its place | 53 | -14 to 3 |
-| The same with a card 150 ms slow: metronome, count-in | not measured | -10 to 7, -4 to 12 |
+| With a card 150 ms slow, as Bluetooth is: metronome at 100% | 143, 153 | -5 to 7 |
+| The same at 75%, and the count-in | not measured, 70 | -18, -4 to 12 |
 
 ## Phase 3: aligner version 4
 

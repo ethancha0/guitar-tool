@@ -26,7 +26,7 @@ Rules the code depends on:
 - **Position from a settled `AudioClock`**, the one scoring and the synth use. A
   position read as playback starts runs 50 ms or more ahead. Clicks are scheduled from
   its `forSounds()`, because they take the output's delay to come out and the recording
-  doesn't. Without that they came 36-57 ms late at the speakers.
+  doesn't. Without that they came 36-64 ms late at the speakers.
 - **Scheduled on the audio clock, topped up by a timer.** The timer never decides
   when a click sounds. The queue runs 1 s ahead so a throttled background tab still
   clicks, and every seek, pause, speed change or refined position cancels the queue
