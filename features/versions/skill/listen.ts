@@ -53,7 +53,8 @@ export function noteLines({ tuning, grids }: BassPart, bars: MarkedBar[]): strin
         cells[k].fill("-", k === i ? slot : 0, to);
       }
       const midi = pitchOf(tuning, string, fret);
-      cells[i][slot] = (marks.includes("x") ? "" : `${noteName(midi)}${Math.floor(midi / 12) - 1}`) + marks;
+      const name = tuning[string - 1] === undefined ? "?" : `${noteName(midi)}${Math.floor(midi / 12) - 1}`;
+      cells[i][slot] = (marks.includes("x") ? "" : name) + marks;
     }),
   );
   return cells.map((slots, i) => {

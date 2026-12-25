@@ -25,9 +25,9 @@ describe("listening for Claude", () => {
 
   it("writes bars as note names, held over the bar line, with rests and marks", () => {
     const { part } = minor();
-    expect(noteLines(part, [[[0, 1, 0, 2], [4, 1, 3, 4, "h"], [12, 4, 0, 8]], [[6, 2, 0, 1, "x"]], []])).toEqual([
+    expect(noteLines(part, [[[0, 1, 0, 2], [4, 1, 3, 4, "h"], [12, 4, 0, 8]], [[6, 2, 0, 1, "x"], [8, 5, 0, 2]], []])).toEqual([
       "E1 - . . | G1h - - - | . . . . | G2 - - -",
-      "- - - - | . . x . | . . . . | . . . .",
+      "- - - - | . . x . | ? - . . | . . . .",
       ". . . . | . . . . | . . . . | . . . .",
     ]);
   });

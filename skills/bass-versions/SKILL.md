@@ -18,6 +18,7 @@ This prints the bass as numbered bars, the rules, what each version should be, a
 - **Which versions:** the ones the person asked for. If they describe a player instead ("I've played for a year"), make the one that suits that player and offer the others. If they say neither, make the ones it calls worth making and say which it left out: an easy part has no easier version. `--levels easy,solo` prints the rules for those only.
 - **Which part:** if it chose the wrong one or found no bass, add `--part 2` (a number from its list) here and to every command below.
 - **Which chords:** after each bar stand the notes that the other parts hold longest in it, because a plain bass line doesn't say whether a chord is major or minor. Where they leave the third out too, take it from the key.
+- **Another name:** the script goes by what is in the file, not by its ending. If a chat didn't take the `.gp` file and the person zipped or renamed it, unzip it and try what you have.
 - **No Guitar Pro file:** it can't read recordings, MIDI, PDFs, pictures or text tabs. Say so and ask for a Guitar Pro file. Writing the song down from memory gives a tab that looks right and isn't.
 
 ## 2. Write one passage at a time
