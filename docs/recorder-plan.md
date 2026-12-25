@@ -24,7 +24,9 @@ Record opens setup and the menu beside it.
 | `cleanBass.ts` | Noise gate, playing level, level and limit (pure, tested) |
 | `cleanBassRender.ts`, `useCleanBass.ts` | Runs the whole chain once per recording and caches it |
 | `components/playAlong/RecordingsPanel.tsx` | The panel, built on `Panel` like the Mixer |
-| `AlphaTabPlayer.tsx` | Record and Recordings buttons, starting and stopping, Save WAV |
+| `AlphaTabPlayer.tsx` | Record and Recordings buttons, starting and stopping |
+| `useRecordingPlayer.ts` | Playing a take, Clean bass, Save WAV and Save video, shared with the Recordings page ([practice-history.md](practice-history.md)) |
+| `recordingIndex.ts` | A short description of every take, so that page needn't load them. `recordingStore.ts` keeps it in step |
 | `PlayAlongSetupDialog.tsx` | `purpose="record"`: only input, tuning and timing, and "Start recording" |
 | `Mixer.tsx` | A Recordings row, phone only |
 | `recordingStore.ts` | Keeps recordings on this device (IndexedDB), per song and part |
@@ -99,7 +101,8 @@ back "Take 4"). The pin by Delete pins it.
 - **Pinned takes are never dropped to make room and don't count toward the
   limits:** `addRecording` keeps 10 unpinned takes and 20 unpinned minutes, plus
   every pinned one. So pinned takes can grow without limit; that is the
-  player's choice.
+  player's choice. Takes in the player's folder leave the list but are never deleted
+  (recording-studio-plan.md, step 8).
 - **Delete is off while a take is pinned.** Unpin it first.
 - **Saved files use the name** (`Song - Best groove (clean).wav`) when it has one.
 - Names are tidied and cut to 60 characters (`cleanRecordingName`).
@@ -115,13 +118,13 @@ off by default; in the menu beside Record since 2026-12-23) films the player wit
 | File | Job |
 | --- | --- |
 | `videoTake.ts` | `VideoTakeRecorder` (one `MediaRecorder` per take), formats, and lining a clip up with its take (pure parts tested) |
-| `useCamera.ts` | Opens the camera (picture only, front-facing, 720p) while wanted; plain-words errors |
+| `useCamera.ts` | Opens the camera (picture only, front-facing) while wanted, at the quality in `cameraQuality.ts`; plain-words errors |
 | `videoExport.ts` | Save video, and `followTake`, which keeps a `<video>` at the take's playhead |
 | `usePlayAlong.ts` | `cameraRef`: both take effects start a clip with each recorded take and stop it at the take's end |
 | `useTakePlayer.ts` | `tap`: everything a playback sounds also goes to a node, for Save video |
 | `CameraSection.tsx` | The switch with a live preview |
 | `RecordingsPanel.tsx` | The take's video, Save video with progress and Cancel |
-| `AlphaTabPlayer.tsx` | When the camera is open, the floating preview while recording, `saveVideo` |
+| `AlphaTabPlayer.tsx` | When the camera is open, the floating preview while recording. `saveVideo` is in `useRecordingPlayer.ts` |
 
 Rules the code depends on:
 
@@ -134,8 +137,8 @@ Rules the code depends on:
   take's pre-roll. Camera delay isn't measured; in the browser test playback kept
   within 20 ms of the sound.
 - **MP4 first** (`video/mp4;codecs=avc1`, then WebM): Chrome's WebM blobs from
-  `MediaRecorder` have no duration and seek badly. 2.5 Mbit/s, about 19 MB a
-  minute, kept on the device with the take.
+  `MediaRecorder` have no duration and seek badly. 1080p at 10 Mbit/s since 2026-12-25,
+  about 75 MB a minute (720p at 2.5 before), kept on the device with the take.
 - **The camera is open while recording and while the menu beside Record is open,**
   so you can frame yourself, and for 1.5 s after. Record waits for it to be live before starting the song.
   The live preview is mirrored; the take's video is not.
@@ -157,6 +160,27 @@ while recording, a 13 s take saved with a 1.2 MB MP4 clip, synced playback (with
 peak 0.91), the clip still there and saving after a reload, and the "No camera
 found" message. **Not checked:** a real camera, Safari and iPhone, the phone
 sheet with video, and long takes (memory while saving).
+
+## On a phone
+
+Checked on 2026-12-24 in Chrome's phone emulation (iPhone 14, Pixel 7 and iPhone SE
+sizes, touch, made-up bass and camera): first-time setup, recording with and without
+video, playing back, Save WAV, Save video, a reload, and the Recordings page.
+
+- **The screen is kept on** while a song plays, while recording and while a video is
+  being saved (`lib/useWakeLock.ts`). A phone that locks ends the take. In battery
+  saver the browser may refuse, and the phone's own setting applies.
+- **An upright phone films a tall picture.** The previews, the take and the saved
+  video all keep that shape.
+- **While recording, the bar drops Back to start and Play along** below `md`, so the
+  timer and the mixer fit. The mixer is the way to Recordings there.
+- **It needs https.** Opened from a computer's address on the home network
+  (`http://192.168...`), a phone's browser gives no microphone or camera.
+
+**Not checked: a real phone, and Safari at all.** Emulation runs Chrome's engine with
+a phone's size, so it says nothing about iPhone's own rules. Look there first at: the
+song's volume while the microphone is open, an audio interface over USB, delay, and
+Save video.
 
 ## What already exists
 
@@ -192,7 +216,7 @@ sound processing.
   "Take 4 · pass 2".
 - **Play Along's automatic takes stay hidden.** Without Record, Play Along still
   keeps its last 3 takes for the coach and the sound grades, as now. Only takes
-  made with Record show in Recordings, and keep up to 10 (about 6 MB a minute,
+  made with Record show in Recordings, and keep up to 10 (about 11.5 MB a minute since they became float,
   20 minutes in all).
 - **The raw take is never changed.** Clean bass is applied when the take is played
   or saved. Switching it off gives back exactly what was recorded.
@@ -321,7 +345,7 @@ uploaded:
   ([take-recording-plan.md](take-recording-plan.md), and
   [practice-feedback.md](practice-feedback.md) where uploading takes was skipped
   for the same reason).
-- Raw takes are about 6 MB a minute (16-bit mono at 48 kHz), and 10 per part
+- Raw takes are about 11.5 MB a minute (32-bit float mono at 48 kHz; 6 when they were 16-bit), and 10 per part
   adds up across a library. On the device, that costs nothing to store.
 - It works signed out and offline.
 

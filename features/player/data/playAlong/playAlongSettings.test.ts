@@ -96,11 +96,20 @@ describe("play along settings", () => {
       profile: { level: null, style: [], goal: "" },
       latencyMs: { abc: 23, huge: 500 },
       latencyClock: 2,
+      channelVersion: 2,
       cleanBass: true,
       recordingSongLevel: 0.55,
       recordVideo: false,
+      videoQuality: "1080p",
       recordInputs: [],
     });
+  });
+
+  it("turns the old default input into auto once, and keeps any other choice", () => {
+    expect(sanitizePlayAlongSettings({ channel: "both" }).channel).toBe("auto");
+    expect(sanitizePlayAlongSettings({ channel: "right" }).channel).toBe("right");
+    const chosen = { ...sanitizePlayAlongSettings({}), channel: "both" as const };
+    expect(sanitizePlayAlongSettings(JSON.parse(JSON.stringify(chosen))).channel).toBe("both");
   });
 
   it("keeps the recorder's choices and clamps the song level", () => {

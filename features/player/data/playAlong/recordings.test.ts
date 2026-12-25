@@ -37,7 +37,7 @@ const sound = (rate = 1, seconds = 10): TakeAudio => {
   const span = seconds / rate;
   return {
     sampleRate: 100,
-    samples: new Int16Array(Math.round((span + 1.5) * 100)),
+    samples: new Float32Array(Math.round((span + 1.5) * 100)),
     startCtx: 99.5,
     endCtx: 100 + span,
     markers: [{ ctxTime: 100, mediaTime: 20, rate, running: true }],

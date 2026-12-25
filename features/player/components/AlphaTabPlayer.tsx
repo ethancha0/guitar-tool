@@ -113,27 +113,19 @@ import { CountingOverlay } from "./CountingOverlay";
 import { PlayAlongSetupDialog } from "./playAlong/PlayAlongSetupDialog";
 import { PlayAlongStrip } from "./playAlong/PlayAlongStrip";
 import { TakeReview } from "./playAlong/TakeReview";
-import {
-  RecordingsPanel,
-  type RecordingListen,
-  type VideoSaving,
-} from "./playAlong/RecordingsPanel";
+import { RecordingsPanel } from "./playAlong/RecordingsPanel";
 import { LivePreview } from "./playAlong/CameraSection";
-import { RecordNotice, RecordOptions } from "./playAlong/RecordOptions";
+import { RecordNotice, RecordOptions, TooLoudWarning } from "./playAlong/RecordOptions";
 import { needsRecordSetup } from "@/features/player/data/playAlong/recordSetup";
 import { useCamera } from "@/features/player/data/playAlong/useCamera";
-import { exportVideo, VideoExportCancelled } from "@/features/player/data/playAlong/videoExport";
-import { videoExtension } from "@/features/player/data/playAlong/videoTake";
+import { useWakeLock } from "@/lib/useWakeLock";
 import {
   formatSec,
-  recordingSec,
   recordState,
   type Recording,
 } from "@/features/player/data/playAlong/recordings";
-import { useCleanBass } from "@/features/player/data/playAlong/useCleanBass";
-import { floatToPcm } from "@/features/player/data/playAlong/cleanBassRender";
-import { encodeWav } from "@/features/player/data/playAlong/wav";
-import { takeForFile } from "@/features/player/data/playAlong/takeRecorder";
+import { folderLibrary } from "@/features/player/data/playAlong/folder";
+import { useRecordingPlayer } from "@/features/player/data/playAlong/useRecordingPlayer";
 import { SongSoundPanel } from "./playAlong/SongSoundPanel";
 import { useTakeAnalyses } from "@/features/player/data/playAlong/useTakeAnalyses";
 import { soundTip } from "@/features/player/data/playAlong/soundTip";
@@ -146,6 +138,7 @@ import {
 } from "@/features/progress/data/practiceSessions";
 import { CoachCard, type CoachContext } from "./playAlong/CoachCard";
 import type { CoachAction } from "@/features/player/data/playAlong/coach";
+import { usePracticeTime } from "@/features/progress/data/practiceLog";
 import { usePlayAlong } from "@/features/player/data/playAlong/usePlayAlong";
 import { useTakePlayer, type ListenMode } from "@/features/player/data/playAlong/useTakePlayer";
 import type { TakeNote } from "@/features/player/data/playAlong/takes";
@@ -1608,6 +1601,9 @@ export function AlphaTabPlayer({
   }, [looping, loopEndScoreSec, syncMap]);
   /** The camera's stream for Record video, read when a take starts. */
   const cameraRef = useRef<MediaStream | null>(null);
+  // Names the song's folder when takes are kept in one.
+  const takeTitle = songInfo?.title ?? heading.title;
+  useEffect(() => folderLibrary()?.knowTitles([{ id: songId, title: takeTitle }]), [songId, takeTitle]);
   const pa = usePlayAlong({
     enabled: playAlongOn,
     recording: recordArmed,
@@ -1637,6 +1633,8 @@ export function AlphaTabPlayer({
     },
     showTrack: (index) => selectTrack(index),
   });
+
+  usePracticeTime({ key: `song:${songId}`, input: pa.input, inputLive: pa.inputStatus === "live", playing });
 
   // Reviewing a take: hearing back what was just played.
   const takePlayer = useTakePlayer(backingAudioRef, synthTone);
@@ -1784,8 +1782,10 @@ export function AlphaTabPlayer({
     const t = setTimeout(() => setCameraLinger(false), 1500);
     return () => clearTimeout(t);
   }, [cameraWanted]);
-  const camera = useCamera(videoOn && (cameraWanted || cameraLinger));
+  const camera = useCamera(videoOn && (cameraWanted || cameraLinger), pa.settings.videoQuality);
   cameraRef.current = camera.stream;
+
+  useWakeLock(playing || countingIn || recordArmed);
 
   /** Record was pressed and playback hasn't been started for it yet. */
   const recordStartPending = useRef(false);
@@ -1901,8 +1901,6 @@ export function AlphaTabPlayer({
 
   // Playing a recording back.
   const [recSelectedId, setRecSelectedId] = useState<number | null>(null);
-  const [recCursor, setRecCursor] = useState(0);
-  const [recListen, setRecListen] = useState<RecordingListen>("song");
   const selectedRec: Recording | null =
     pa.recordings.find((r) => r.id === recSelectedId) ?? pa.recordings[0] ?? null;
   // A new take is the one shown.
@@ -1910,34 +1908,16 @@ export function AlphaTabPlayer({
   useEffect(() => {
     if (newestRecId === undefined) return;
     setRecSelectedId(newestRecId);
-    setRecCursor(0);
   }, [newestRecId]);
-  const cleanBass = useCleanBass(pa.recordings, recordingsOpen ? selectedRec : null);
-  const cleanOn = pa.settings.cleanBass;
-  const recPlaying =
-    selectedRec !== null &&
-    takePlayer.sounding?.takeId === selectedRec.id &&
-    takePlayer.sounding.note === "all";
-  const recPlayhead = usePlayhead(takePlayer.position, recPlaying);
-  const recPosition = recPlaying ? (recPlayhead ?? recCursor) : recCursor;
-  useEffect(() => {
-    takePlayer.setSongLevel(pa.settings.recordingSongLevel);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pa.settings.recordingSongLevel]);
-
-  const playRecording = (rec: Recording, fromSec: number, listen = recListen) => {
-    const from = fromSec < recordingSec(rec) - 0.2 ? fromSec : 0;
-    setRecCursor(from);
-    void takePlayer.play(rec, "all", listen, {
-      fromSec: from,
-      clean: cleanBass.clean,
-      cleanOn,
-    });
-  };
-  const pauseRecording = () => {
-    setRecCursor(takePlayer.position() ?? recCursor);
-    takePlayer.stop();
-  };
+  const recPlayer = useRecordingPlayer({
+    recordings: pa.recordings,
+    selected: selectedRec,
+    visible: recordingsOpen,
+    takePlayer,
+    settings: pa.settings,
+    updateSettings: pa.updateSettings,
+    songTitle: songInfo?.title ?? heading.title,
+  });
   // The song starting, or a new recording, stops a take playing back.
   useEffect(() => {
     if ((playing || countingIn || recordArmed) && takePlayer.sounding?.takeId !== undefined) {
@@ -1945,86 +1925,6 @@ export function AlphaTabPlayer({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, countingIn, recordArmed]);
-  // A take that played to its end starts from the top next time.
-  useEffect(() => {
-    if (!recPlaying && selectedRec && recCursor >= recordingSec(selectedRec) - 0.2) setRecCursor(0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recPlaying]);
-
-  /** "Song - take 3", for file names. */
-  function recordingFileBase(rec: Recording) {
-    const song =
-      (songInfo?.title ?? heading.title).replace(/[\\/:*?"<>|]+/g, " ").trim() || "Song";
-    const name = rec.name?.replace(/[\\/:*?"<>|]+/g, " ").trim();
-    return name ? `${song} - ${name}` : `${song} - take ${rec.number}`;
-  }
-
-  function download(blob: Blob, name: string) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }
-
-  const [videoSaving, setVideoSaving] = useState<VideoSaving>(null);
-  const [videoSaveError, setVideoSaveError] = useState<string | null>(null);
-  const videoAbort = useRef<AbortController | null>(null);
-
-  async function saveVideo(rec: Recording) {
-    const ctx = unlockAudio() ?? getAudioContext();
-    if (!rec.video || videoAbort.current || !ctx) return;
-    const ac = new AbortController();
-    videoAbort.current = ac;
-    setVideoSaveError(null);
-    setVideoSaving({ progress: 0 });
-    setRecCursor(0);
-    const clean = cleanOn && rec.id === selectedRec?.id ? cleanBass.clean : null;
-    let shown = 0;
-    try {
-      const { blob, mimeType } = await exportVideo({
-        ctx,
-        video: rec.video,
-        durationSec: recordingSec(rec),
-        play: (tap) =>
-          void takePlayer.play(rec, "all", recListen, { fromSec: 0, clean, cleanOn: clean !== null, tap }),
-        position: takePlayer.position,
-        onProgress: (p) => {
-          const pct = Math.floor(p * 100);
-          if (pct === shown) return;
-          shown = pct;
-          setVideoSaving({ progress: p });
-        },
-        signal: ac.signal,
-      });
-      const bars = rec.barRange ? `, bars ${rec.barRange.from}-${rec.barRange.to}` : "";
-      const sound = `${clean ? "clean" : "raw"}${recListen === "song" ? " with song" : ""}`;
-      download(blob, `${recordingFileBase(rec)} (${sound})${bars}.${videoExtension(mimeType)}`);
-    } catch (err) {
-      if (!(err instanceof VideoExportCancelled)) {
-        console.warn("[video] could not save the video", err);
-        setVideoSaveError("The video couldn’t be saved in this browser.");
-      }
-    } finally {
-      videoAbort.current = null;
-      takePlayer.stop();
-      setVideoSaving(null);
-    }
-  }
-
-  function saveRecording(rec: Recording) {
-    const clean = cleanOn ? cleanBass.clean : null;
-    const samples = clean && rec.id === selectedRec?.id ? floatToPcm(clean) : rec.samples;
-    const { pcm, aligned } = takeForFile({ ...rec, samples });
-    const bars = rec.barRange ? `, bars ${rec.barRange.from}-${rec.barRange.to}` : "";
-    const kind = samples === rec.samples ? "raw" : "clean";
-    download(
-      new Blob([encodeWav(pcm, rec.sampleRate)], { type: "audio/wav" }),
-      `${recordingFileBase(rec)} (${kind})${bars}${aligned ? "" : " (slowed)"}.wav`,
-    );
-  }
-
   function togglePlayAlong() {
     unlockAudio();
     if (playAlongOn) setPlayAlongOn(false);
@@ -2441,6 +2341,11 @@ export function AlphaTabPlayer({
         {/* A glass capsule over the score; on a phone two rows, scrubber first,
             with the buttons under the thumb. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 px-2 md:bottom-5 md:px-5">
+          {recordArmed && !recordOptionsOpen && pa.inputStatus === "live" && (
+            <div className="mx-auto max-w-[1040px]">
+              <TooLoudWarning input={pa.input} />
+            </div>
+          )}
           {(recordOptionsOpen || recordFailed || (recordArmed && pa.unknownInput)) && (
             <div className="mx-auto mb-3 flex max-w-[1040px] justify-end">
               {recordOptionsOpen ? (
@@ -2479,15 +2384,17 @@ export function AlphaTabPlayer({
             aria-label="Playback"
             className="glass pointer-events-auto mx-auto flex max-w-[1040px] flex-col rounded-xl px-5 pb-3 pt-2 md:flex-row md:items-center md:gap-1.5 md:rounded-full md:px-3 md:py-2.5"
           >
-            <div className="order-last flex items-center justify-between gap-2 md:contents">
+            <div className="order-last flex items-center justify-between gap-1 md:contents">
               {/* No speed readout on a phone: Record took its place. Speed is
-                  in the mixer. */}
+                  in the mixer. While recording, the timer needs the room too, so
+                  a phone keeps only what a take can use. */}
               <Button
                 variant="ghost"
                 size="icon"
                 aria-label="Back to start"
                 title="Back to start"
                 disabled={controlsDisabled}
+                className={cn(recordArmed ? "hidden md:inline-flex" : "max-[359px]:hidden")}
                 onClick={stop}
               >
                 <SkipBack className="h-5 w-5 fill-current" strokeWidth={1.75} />
@@ -2625,7 +2532,7 @@ export function AlphaTabPlayer({
                 title="Play along"
                 aria-pressed={playAlongOn}
                 disabled={controlsDisabled}
-                className={cn("px-3 md:px-4", playAlongOn && engagedKey)}
+                className={cn("px-3 md:px-4", recordArmed && "hidden md:inline-flex", playAlongOn && engagedKey)}
                 onClick={togglePlayAlong}
               >
                 <AudioWaveform className="h-5 w-5" strokeWidth={1.75} />
@@ -2658,7 +2565,7 @@ export function AlphaTabPlayer({
                   }
                   title="Sync diagnostics"
                   aria-pressed={diagOpen}
-                  className={cn((diagOpen || dtwRunning) && engagedKey)}
+                  className={cn("hidden md:inline-flex", (diagOpen || dtwRunning) && engagedKey)}
                   onClick={() => setDiagOpen((o) => !o)}
                 >
                   <Activity
@@ -2775,40 +2682,15 @@ export function AlphaTabPlayer({
             key="recordings"
             recordings={pa.recordings}
             selected={selectedRec}
-            playing={recPlaying}
-            positionSec={recPosition}
-            listen={recListen}
-            songLevel={pa.settings.recordingSongLevel}
-            cleanOn={cleanOn}
-            clean={{ ready: cleanBass.clean !== null, failed: cleanBass.failed }}
+            card={recPlayer.card}
             recordingNow={recordArmed}
             dropped={pa.recordingsDropped}
             saveFailed={pa.recordingSaveFailed}
-            videoSaving={videoSaving}
-            videoSaveError={videoSaveError}
-            onSaveVideo={(r) => void saveVideo(r)}
-            onCancelSaveVideo={() => videoAbort.current?.abort()}
+            videoSaveError={recPlayer.videoSaveError}
             onSelect={(id) => {
               takePlayer.stop();
               setRecSelectedId(id);
-              setRecCursor(0);
             }}
-            onPlay={() => selectedRec && playRecording(selectedRec, recCursor)}
-            onPause={pauseRecording}
-            onSeek={(sec) => {
-              if (recPlaying && selectedRec) playRecording(selectedRec, sec);
-              else setRecCursor(sec);
-            }}
-            onListen={(m) => {
-              setRecListen(m);
-              if (recPlaying && selectedRec) playRecording(selectedRec, recPosition, m);
-            }}
-            onSongLevel={(v) => pa.updateSettings({ recordingSongLevel: v })}
-            onClean={() => {
-              pa.updateSettings({ cleanBass: !cleanOn });
-              takePlayer.setClean(!cleanOn);
-            }}
-            onSave={saveRecording}
             onDelete={(r) => {
               if (takePlayer.sounding?.takeId === r.id) takePlayer.stop();
               pa.deleteRecording(r.id);
@@ -2816,8 +2698,9 @@ export function AlphaTabPlayer({
             onRename={(r, name) => pa.updateRecording(r.id, { name })}
             onPin={(r) => pa.updateRecording(r.id, { pinned: !r.pinned })}
             onDismissDropped={pa.clearRecordingsDropped}
+            allHref={`/progress/recordings?song=${encodeURIComponent(songId)}`}
             onClose={() => {
-              videoAbort.current?.abort();
+              recPlayer.card.onCancelSaveVideo();
               setRecordingsOpen(false);
             }}
           />
@@ -2828,11 +2711,11 @@ export function AlphaTabPlayer({
       {recordArmed && !pa.unknownInput && camera.stream && (
         <div
           className={cn(
-            "pointer-events-none fixed bottom-28 right-4 z-30 w-40 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule md:w-56",
+            "pointer-events-none fixed bottom-28 right-4 z-30 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule",
             panelOpen && "md:right-[372px]",
           )}
         >
-          <LivePreview stream={camera.stream} className="rounded-none" />
+          <LivePreview stream={camera.stream} className="rounded-none" wide="w-40 md:w-56" tall="h-44" />
           <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
             <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-accent" />
             Rec

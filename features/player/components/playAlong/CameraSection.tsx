@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SwitchRow } from "@/components/ui/Switch";
 import type { CameraState } from "@/features/player/data/playAlong/useCamera";
 import { cn } from "@/lib/cn";
@@ -34,8 +34,23 @@ export function CameraSection({
   );
 }
 
+/** A phone held upright films a tall picture; shown wide, you couldn't see what is filmed. */
+export const isUpright = (v: HTMLVideoElement) => v.videoHeight > v.videoWidth;
+
 /** Mirrored, like a selfie camera: moving your hand right moves it right. */
-export function LivePreview({ stream, className }: { stream: MediaStream; className?: string }) {
+export function LivePreview({
+  stream,
+  wide = "w-full",
+  tall = "mx-auto h-[36dvh]",
+  className,
+}: {
+  stream: MediaStream;
+  /** Size for a camera on its side, and for a phone held upright. */
+  wide?: string;
+  tall?: string;
+  className?: string;
+}) {
+  const [upright, setUpright] = useState(false);
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -52,7 +67,14 @@ export function LivePreview({ stream, className }: { stream: MediaStream; classN
       muted
       playsInline
       aria-label="Camera preview"
-      className={cn("aspect-video w-full -scale-x-100 rounded-md bg-black object-cover", className)}
+      // Also fires when the phone is turned.
+      onResize={(e) => setUpright(isUpright(e.currentTarget))}
+      onLoadedMetadata={(e) => setUpright(isUpright(e.currentTarget))}
+      className={cn(
+        "-scale-x-100 rounded-md bg-black object-cover",
+        upright ? cn("aspect-[9/16]", tall) : cn("aspect-video", wide),
+        className,
+      )}
     />
   );
 }

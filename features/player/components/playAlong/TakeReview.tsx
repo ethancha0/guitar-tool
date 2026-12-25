@@ -37,9 +37,9 @@ export function noteStory({ note, result }: TakeNote): string {
 }
 
 function download(take: Take, title: string) {
-  const { pcm, aligned } = takeForFile(take);
+  const { samples, aligned } = takeForFile(take);
   const url = URL.createObjectURL(
-    new Blob([encodeWav(pcm, take.sampleRate)], { type: "audio/wav" }),
+    new Blob([encodeWav([samples], take.sampleRate)], { type: "audio/wav" }),
   );
   const a = document.createElement("a");
   a.href = url;

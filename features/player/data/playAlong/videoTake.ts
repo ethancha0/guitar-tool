@@ -7,6 +7,7 @@
  * together.
  */
 
+import { videoBits } from "./cameraQuality";
 import type { TakeAudio } from "./takeRecorder";
 
 /** A take's camera clip. */
@@ -71,9 +72,6 @@ export function videoTimeAt(video: Pick<RecordingVideo, "startSec">, takeSec: nu
   return t < 0 ? null : t;
 }
 
-/** About 19 MB a minute: sharp enough for hands on a fretboard. */
-const CAMERA_BITS_PER_SEC = 2_500_000;
-
 /**
  * Records the camera from `begin` to `end`. Each take gets its own
  * `MediaRecorder`, so a loop's passes are separate clips.
@@ -92,13 +90,14 @@ export class VideoTakeRecorder {
   }
 
   begin(): void {
-    if (this.current || !this.stream.getVideoTracks().some((t) => t.readyState === "live")) return;
+    const camera = this.stream.getVideoTracks().find((t) => t.readyState === "live");
+    if (this.current || !camera) return;
     const mimeType = pickVideoType(CAMERA_TYPES);
     let rec: MediaRecorder;
     try {
       rec = new MediaRecorder(this.stream, {
         ...(mimeType ? { mimeType } : {}),
-        videoBitsPerSecond: CAMERA_BITS_PER_SEC,
+        videoBitsPerSecond: videoBits(camera.getSettings()),
       });
     } catch (err) {
       console.warn("[video] could not record the camera", err);

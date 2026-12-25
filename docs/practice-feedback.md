@@ -195,7 +195,7 @@ are saved as a session.
 | --- | --- |
 | `features/progress/data/practiceSessions.ts` | A session's shape, saving, reading, and `usePracticeSessions` |
 | `features/progress/components/ProgressChart.tsx` | Notes good % and BPM over time, with a table view |
-| `features/progress/components/ProgressOverview.tsx` | `/progress`: one chart per drill and song |
+| `features/progress/components/ProgressOverview.tsx` | `/progress`: the practice heatmap ([practice-history.md](practice-history.md)), then one chart per drill and song |
 | `supabase/schema.sql` | The `practice_sessions` table |
 
 - **The device copy always counts.** Sessions go to localStorage (up to 400),

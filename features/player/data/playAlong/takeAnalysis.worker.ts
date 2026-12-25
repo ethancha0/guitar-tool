@@ -7,7 +7,7 @@ import { analyzeTake, type AnalysisNote } from "./takeAnalysis";
 
 interface Request {
   id: number;
-  samples: Int16Array;
+  samples: Float32Array;
   sampleRate: number;
   notes: AnalysisNote[];
 }
