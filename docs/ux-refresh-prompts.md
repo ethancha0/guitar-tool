@@ -1,6 +1,8 @@
 # UX refresh: prompts
 
-Two prompts for Claude Code, run in this repo. Nothing here is built yet.
+Two prompts for Claude Code, run in this repo. From direction A, automatic practice
+time, the calendar heatmap and a recordings page are built (2026-12-24, see
+[practice-history.md](practice-history.md)). The rest is not.
 
 1. **Design prompt:** makes one Claude design artifact per direction, to compare.
 2. **Build prompt:** builds the direction that was picked.

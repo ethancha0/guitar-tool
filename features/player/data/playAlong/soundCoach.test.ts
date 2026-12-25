@@ -16,7 +16,7 @@ const SR = 8000;
 /** 16 notes every half second; `shape` sets each pluck's loudness and stop. */
 function take(shape: (i: number) => { amp?: number; stopAfter?: number; offsetMs?: number } = () => ({}), len = 0.5): TakeAnalysis {
   const notes: AnalysisNote[] = [];
-  const samples = new Int16Array(SR * 10);
+  const samples = new Float32Array(SR * 10);
   for (let i = 0; i < 16; i++) {
     const { amp = 0.5, stopAfter, offsetMs = 0 } = shape(i);
     const due = 0.5 + i * 0.5;
@@ -25,7 +25,7 @@ function take(shape: (i: number) => { amp?: number; stopAfter?: number; offsetMs
     for (let k = 0; k < 0.5 * SR; k++) {
       const t = k / SR;
       const damp = stopAfter !== undefined && t > stopAfter ? Math.exp(-(t - stopAfter) / 0.008) : 1;
-      samples[at + k] = Math.round(32767 * amp * damp * Math.exp(-t / 1.5) * Math.sin(2 * Math.PI * 82 * t));
+      samples[at + k] = amp * damp * Math.exp(-t / 1.5) * Math.sin(2 * Math.PI * 82 * t);
     }
   }
   return analyzeTake({ samples, sampleRate: SR, notes });

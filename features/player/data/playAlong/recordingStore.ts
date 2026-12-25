@@ -8,6 +8,7 @@
  * Nothing here leaves the device.
  */
 
+import { indexPut, indexRemove, isPlayable } from "./recordingIndex";
 import type { Recording } from "./recordings";
 
 /** One recording as saved. Its `id` is given again on loading. */
@@ -35,6 +36,21 @@ export function toStored(songId: string, track: number, rec: Recording, savedAt 
   return { key: recordingKey(songId, track, rec.number), songId, track, savedAt, take };
 }
 
+/** Takes saved before 2026-12-24 are 16-bit. */
+function toFloat(samples: Float32Array | Int16Array): Float32Array {
+  return samples instanceof Int16Array ? Float32Array.from(samples, (s) => s / 32767) : samples;
+}
+
+/** A saved take as the app uses it now, whichever version saved it. */
+export function fromRow(row: StoredRecording): Omit<Recording, "id"> {
+  return {
+    ...row.take,
+    samples: toFloat(row.take.samples),
+    // Older ones only have when they were saved.
+    recordedAt: row.take.recordedAt ?? row.savedAt,
+  };
+}
+
 /**
  * A song part's recordings as the panel wants them: newest first, with fresh
  * negative ids (see `usePlayAlong`), and the highest take number so new takes
@@ -45,10 +61,10 @@ export function fromStored(rows: readonly StoredRecording[], track: number): {
   lastNumber: number;
 } {
   const mine = rows
-    .filter((r) => r.track === track && r.take?.samples instanceof Int16Array)
+    .filter((r) => r.track === track && isPlayable(r))
     .sort((a, b) => b.take.number - a.take.number);
   return {
-    recordings: mine.map((r, i) => ({ ...r.take, id: -(i + 1) })),
+    recordings: mine.map((r, i) => ({ ...fromRow(r), id: -(i + 1) })),
     lastNumber: mine.reduce((m, r) => Math.max(m, r.take.number), 0),
   };
 }
@@ -114,11 +130,20 @@ export const indexedDbBackend: RecordingBackend = {
     run<StoredRecording[]>("readonly", (s) => s.index(BY_SONG).getAll(songId)),
   put: async (row) => {
     await run("readwrite", (s) => s.put(row));
+    indexPut(row);
   },
   remove: async (key) => {
     await run("readwrite", (s) => s.delete(key));
+    indexRemove(key);
   },
 };
+
+/** Every saved recording's key, without reading any of them. */
+export const recordingKeys = async (): Promise<string[]> =>
+  (await run<IDBValidKey[]>("readonly", (s) => s.getAllKeys())).map(String);
+
+export const readRecording = (key: string): Promise<StoredRecording | undefined> =>
+  run<StoredRecording | undefined>("readonly", (s) => s.get(key));
 
 let persistAsked = false;
 

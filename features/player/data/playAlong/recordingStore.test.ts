@@ -11,7 +11,7 @@ import type { TakeAudio } from "./takeRecorder";
 
 const sound = (): TakeAudio => ({
   sampleRate: 100,
-  samples: Int16Array.from({ length: 300 }, (_, i) => i),
+  samples: Float32Array.from({ length: 300 }, (_, i) => i / 1000),
   startCtx: 10,
   endCtx: 12,
   markers: [{ ctxTime: 10.5, mediaTime: 4, rate: 1, running: true }],
@@ -40,9 +40,17 @@ describe("toStored / fromStored", () => {
     const back = recordings[0];
     expect(back.id).toBe(-1);
     expect(back.number).toBe(3);
-    expect(back.samples).toBeInstanceOf(Int16Array);
-    expect(Array.from(back.samples.slice(0, 3))).toEqual([0, 1, 2]);
+    expect(back.samples).toBeInstanceOf(Float32Array);
+    expect(back.samples).toEqual(sound().samples);
     expect(back.markers).toEqual(sound().markers);
+  });
+
+  it("opens a take saved as 16-bit, as float", () => {
+    const old = toStored("song", 0, rec(2), 1000);
+    old.take.samples = new Int16Array([0, 32767, -32767, 3277]) as unknown as Float32Array;
+    const [back] = fromStored([structuredClone(old)], 0).recordings;
+    expect(back.samples).toBeInstanceOf(Float32Array);
+    expect(Array.from(back.samples, (s) => Math.round(s * 1000) / 1000)).toEqual([0, 1, -1, 0.1]);
   });
 
   it("keeps the part's own, newest first, and skips broken rows", () => {
@@ -50,7 +58,7 @@ describe("toStored / fromStored", () => {
       toStored("song", 0, rec(1)),
       toStored("song", 0, rec(4)),
       toStored("song", 1, rec(9)),
-      { ...toStored("song", 0, rec(7)), take: { ...rec(7), samples: [] as unknown as Int16Array } },
+      { ...toStored("song", 0, rec(7)), take: { ...rec(7), samples: [] as unknown as Float32Array } },
     ];
     const { recordings, lastNumber } = fromStored(rows, 0);
     expect(recordings.map((r) => r.number)).toEqual([4, 1]);

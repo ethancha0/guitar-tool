@@ -6,12 +6,14 @@ import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { useInputMeter } from "@/features/player/data/playAlong/usePlayAlong";
 import type { InputChannel } from "@/features/player/data/playAlong/playAlongSettings";
+import { TOO_LOUD_TEXT } from "@/features/player/components/playAlong/InputLevel";
 import { cn } from "@/lib/cn";
 import type { useDrillInput } from "../data/useDrillInput";
 
 type DrillInput = ReturnType<typeof useDrillInput>;
 
 export const CHANNELS: { value: InputChannel; label: string }[] = [
+  { value: "auto", label: "Auto" },
   { value: "left", label: "Input 1" },
   { value: "right", label: "Input 2" },
   { value: "both", label: "Both inputs" },
@@ -21,7 +23,7 @@ const METER_BARS = 20;
 /** Pick the interface, check the level, and measure the timing. */
 export function DrillInputCard({ d, disabled }: { d: DrillInput; disabled?: boolean }) {
   const live = d.status === "live";
-  const { level } = useInputMeter(d.input, live);
+  const { level, tooLoud } = useInputMeter(d.input, live);
   const lit = Math.round(Math.min(1, level * 2.2) * METER_BARS);
 
   // Open the input as soon as the page does, like the Play Along setup. Only if nothing
@@ -69,7 +71,7 @@ export function DrillInputCard({ d, disabled }: { d: DrillInput; disabled?: bool
             <span key={i} className={cn("h-4 w-[3px] rounded-sm", i < lit ? "bg-ink" : "bg-track")} />
           ))}
         </span>
-        <span role="status">{!live ? "Opening…" : lit > 8 ? "Good level" : lit > 2 ? "A bit quiet" : "Pluck a string"}</span>
+        <span role="status">{!live ? "Opening…" : tooLoud ? TOO_LOUD_TEXT : lit > 8 ? "Good level" : lit > 2 ? "A bit quiet" : "Pluck a string"}</span>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="min-w-0 flex-1 text-sm leading-5 text-ink-muted">

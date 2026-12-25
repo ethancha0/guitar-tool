@@ -42,7 +42,7 @@ export function isMp3(head: Uint8Array): boolean {
 export function wavBlob(pcm: AudioBuffer): Blob {
   const channels = Math.min(2, pcm.numberOfChannels);
   const data = Array.from({ length: channels }, (_, c) => pcm.getChannelData(c));
-  const parts: BlobPart[] = [wavHeader(pcm.length, pcm.sampleRate, channels)];
+  const parts: BlobPart[] = [wavHeader(channels, pcm.sampleRate, pcm.length, 2)];
   for (let from = 0; from < pcm.length; from += CHUNK_FRAMES) {
     const frames = Math.min(CHUNK_FRAMES, pcm.length - from);
     // WAV is little-endian, and so is every machine a browser runs on.

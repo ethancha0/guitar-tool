@@ -219,7 +219,7 @@ function changed(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(PRACTICE_SESSIONS_EVENT));
 }
 
-async function signedInClient() {
+export async function signedInClient() {
   if (!isSupabaseConfigured()) return null;
   try {
     const supabase = createClient();
