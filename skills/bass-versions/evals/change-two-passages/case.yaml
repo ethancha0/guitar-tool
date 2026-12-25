@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: change-two-passages
+expected_outcome: |
+  The same file with fewer notes in both choruses of the easy version (bars 33-48 and 73-88) and a slower ending of the solo (bars 89-93). Nothing else changes.
+context:
+  scaffold_script: place-files.sh

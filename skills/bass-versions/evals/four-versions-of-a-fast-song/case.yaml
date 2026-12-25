@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: four-versions-of-a-fast-song
+expected_outcome: |
+  One Guitar Pro file with the two original parts unchanged and four new bass parts of 93 bars: easy, medium, hard and solo. They get harder in that order, follow the song's harmony and can be played at 176 BPM.
+context:
+  scaffold_script: place-files.sh

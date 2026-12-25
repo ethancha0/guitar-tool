@@ -65,6 +65,12 @@ describe("versionsPrompt", () => {
     expect(system).toContain("Bar 20 is different. 12 slots (eighth-note triplets), 0 to 11.");
   });
 
+  it("names bars in a row by the first and the last", () => {
+    const grids = Array.from({ length: 10 }, (_, i) => ([1, 2, 3, 5].includes(i) ? { ...FOUR, slots: 8 } : FOUR));
+    const { system } = versionsPrompt(request({}, { grids, bars: grids.map(() => []) }));
+    expect(system).toContain("Bars 18 to 20 and 22 are different.");
+  });
+
   it("asks for a harder medium when the song is already easy", () => {
     const easy = versionsPrompt(request({ rated: "easy", levels: ["medium", "hard", "solo"] })).system;
     expect(easy).toContain("THE THREE VERSIONS");

@@ -22,7 +22,7 @@ const IDEAL = 16;
 const MOST = 20;
 const FEWEST = 8;
 /** What it is worth not to write a bar again, against the costs in `sectionCost`. */
-const REPEATED_BAR = 0.5;
+const REPEATED_BAR = 1;
 /** This many bars without the bass are left out, not arranged. */
 const LONG_REST = 4;
 

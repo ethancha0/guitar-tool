@@ -22,10 +22,16 @@ const range = (from: number, to: number, step = 1) =>
   Array.from({ length: Math.max(0, Math.ceil((to - from) / step)) }, (_, i) => from + i * step);
 const NUMBER_WORDS = ["", "ONE", "TWO", "THREE", "FOUR"];
 
-/** "bar 7", "bars 7, 12 and 20" */
+/** "Bar 7", "Bars 7, 12 and 20 to 24" */
 function barList(bars: number[]): string {
+  const runs: number[][] = [];
+  for (const bar of bars) {
+    if (runs.at(-1)?.at(-1) === bar - 1) runs.at(-1)!.push(bar);
+    else runs.push([bar]);
+  }
+  const names = runs.flatMap((run) => (run.length > 2 ? [`${run[0]} to ${run.at(-1)}`] : run.map(String)));
   if (bars.length === 1) return `Bar ${bars[0]}`;
-  return `Bars ${bars.slice(0, -1).join(", ")} and ${bars.at(-1)}`;
+  return `Bars ${[names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ")}`;
 }
 
 function describeGrid(grid: Grid): string {

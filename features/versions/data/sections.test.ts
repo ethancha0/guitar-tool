@@ -67,6 +67,15 @@ describe("planSections", () => {
     ]);
   });
 
+  it("keeps short sections that come back apart, even before a very short ending", () => {
+    // Intro, verse, pre-chorus, chorus; verse, pre-chorus and chorus again; 5 bars to end.
+    const starts = { 0: "Intro", 8: "Verse", 24: "Pre", 32: "Chorus", 48: "Verse", 64: "Pre", 72: "Chorus", 88: "Outro" };
+    const part = songOf(93, starts, (i) => [[0, 1, i < 48 || i >= 88 ? i : i - 40, 4]]);
+    expect(planSections(part).map((s) => [s.from, s.same])).toEqual([
+      [0, null], [8, null], [24, null], [32, null], [48, 1], [64, 2], [72, 3], [88, null],
+    ]);
+  });
+
   it("slices the part along with its grid and tempo", () => {
     const part = slicePart(songOf(10, { 4: "B" }, () => PLAYED), { from: 4, to: 6 });
     expect(part.bars).toHaveLength(2);

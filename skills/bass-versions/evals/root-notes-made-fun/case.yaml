@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: root-notes-made-fun
+expected_outcome: |
+  A Guitar Pro file with the original parts unchanged and at least one livelier bass part that someone after a year can play, with the same chord changes.
+context:
+  scaffold_script: place-files.sh

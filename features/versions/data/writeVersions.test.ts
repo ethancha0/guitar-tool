@@ -164,6 +164,13 @@ describe("written rhythm", () => {
     expect(show([[0, 1, 3, 2], [2, 1, 5, 4], [6, 1, 7, 4]])).toEqual(["3/8", "5/4", "7/8", "7/8~", "r/8", "r/4"]);
   });
 
+  it("writes a dotted quarter whole inside each half of the bar", () => {
+    expect(show([[0, 1, 3, 6], [6, 1, 5, 2], [8, 1, 7, 8]])).toEqual(["3/4.", "5/8", "7/2"]);
+    expect(show([[0, 1, 3, 2], [2, 1, 5, 6], [8, 1, 7, 8]])).toEqual(["3/8", "5/4.", "7/2"]);
+    expect(show([[0, 1, 3, 4], [4, 1, 5, 6], [10, 1, 7, 6]])).toEqual(["3/4", "5/4", "5/8~", "7/4."]);
+    expect(show([[4, 1, 3, 6]], { slots: 12, beat: 4, perQuarter: 4 })).toEqual(["r/4", "3/4", "3/8~", "r/8"]);
+  });
+
   it("writes triplets as triplets", () => {
     const grid = { slots: 12, beat: 3, perQuarter: 3 };
     expect(show([[0, 1, 3, 1], [1, 1, 5, 2], [3, 1, 7, 9]], grid)).toEqual(["3/8t", "5/4t", "7/4", "7/2~"]);

@@ -78,9 +78,8 @@ the harmony from the bass line.
 
 ### What the code depends on
 
-- **The Guitar Pro file never changes.** `align/gp-to-midi.mjs` plays every track as the reference for
-  syncing, so extra bass tracks would spoil it. Versions are stored beside the file and added to the
-  score in memory each time it is read (`loadTab`).
+- **The Guitar Pro file never changes.** Versions are stored beside it and added to the score in memory
+  each time it is read (`loadTab`).
 - **Part numbers are saved**, with recordings and as the part last shown. Parts of the file are 0 and
   up, versions always 1000 to 1003. Where only the file's own tracks are meant, use `fileTracks(score)`
   and not `score.tracks`.
@@ -103,6 +102,38 @@ the harmony from the bass line.
 
 To try all of it without paying, start the app with `ANTHROPIC_BASE_URL` set to a small server that
 answers like the Messages API, and any text as the key.
+
+### The same in a Claude chat: a skill
+
+`skills/bass-versions` makes the versions in a chat on claude.ai or in Claude Code, without an API key.
+Claude writes the notes. A script (`features/versions/skill`) reads the tab, prints the rules and the
+bars, checks what was written, and writes one Guitar Pro file with the versions as extra parts.
+
+| | Versions button | Skill |
+| --- | --- | --- |
+| Paid by | The API key: about $1 to $3 a song | The Claude plan, within its limits |
+| Gives | Versions of the song that is open | A file, imported as a new song with its recording |
+| Practice | Plays every version | Plays only the original bass. The score plays all |
+| Notes | Plain | Hammer-ons, slides, dead notes, slaps and pops too (`marks.ts`), which the app plays |
+| Chords | Read from the bass line alone | The notes of the other parts stand next to each bar |
+| Changes | Make a version again | Ask in words, for a few bars too |
+
+- **Pack it** with `npm run build:skill`. That writes `build/bass-versions.skill`, a zip. Do it again and
+  upload the new file after a change to the rules, the prompt or the skill's text.
+- **Add it on claude.ai:** turn on "Code execution and file creation" under Settings > Capabilities, then
+  [upload the file][skill] where your skills are listed.
+- **One set of rules.** The script holds the app's own `rules.ts` and `prompt.ts`, and alphaTab, in one
+  file. So nothing has to be installed in a chat, and it opens the newer `.gp` files that Python's
+  PyGuitarPro can't.
+- **Bars are written under their numbers,** not as a list, so an answer can't slip by a bar and a few
+  bars can be changed alone.
+- **The names,** like "Bass (Easy)", keep the original the first choice wherever the app looks for the
+  bass. They are also how the script finds the versions again in a finished file.
+- **Changing a finished file** rebuilds only the versions that change, and never writes over the file it
+  was given. Where the original repeats a passage, both places change, except bars that already differed.
+  The check lists every bar that changes.
+- **Don't turn the extra parts down in the file.** alphaTab gives each part two MIDI channels, and past
+  16 they wrap around when syncing: a silent version then silences another part.
 
 ## 2. A tab from a recording
 
@@ -152,6 +183,7 @@ tab is made on the recording's own clock.
 | Our own job, as above | Free to run, private, gives the separated bass too | A draft, not a finished tab | Build second |
 | Give Claude the separated bass and let it run its own code | No note finder to build | It writes new detection code for every song, so results vary, and the bass still has to be separated first. Not tested | Better to write the good code once |
 | [MuScriptor][mus], an open model from 2026 | Says it is the most accurate open one. Takes the whole song, finds tempo and bars, free page to try | Writes MIDI, PDF and MusicXML, not Guitar Pro, so strings and frets are still ours to choose. Not tested | Test it first, see part 2 |
+| [Songscription][songsc] | Advertises bass tabs in three levels, and Guitar Pro files on its $10 plan | Bass is in beta, its own guide says levels work only for piano, and [a test][mr] found the rhythm unreliable. Seen only in search results | No |
 | Paid bass separation | Slightly cleaner bass on [public tests][mvsep] | $0.06 to $0.45 a song | Only if Demucs turns out too weak |
 
 ## Tests
@@ -191,6 +223,16 @@ Whether a solo **sounds** good was not judged. Only rules were checked.
 The app itself was run in a browser with a made-up song and a stand-in for Claude: versions arriving
 and being switched while the song plays, Play Along, a Practice run, the coach, printing, a stop, a
 reload, failures, no key, and phone size.
+
+**Syncing with versions in the file.** Ten RWC recordings, with their published notes as the tab, as
+they are and with four more bass parts (made by simple rules, the solo at random):
+
+| Tab | Synced | A typical beat is off by | Beats more than 70 ms off |
+| --- | --- | --- | --- |
+| Full band | 8 of 10 | 12 ms | 3.7% |
+| Full band and four versions | 8 of 10 | 10 ms | 1.1% |
+| Only the bass | 7 of 10 | 31 ms | 5.7% |
+| Only the bass, and four versions | 7 of 10 | 31 ms | 4.7% |
 
 ### Finding the notes
 
@@ -249,6 +291,10 @@ without repeats, all four versions. The length of the answers is measured, but h
 first is a guess (1.5 to 4 times the answer, `estimateUsd`). After the first real songs, compare it
 with "These cost $…" in the panel and correct it.
 
+Ways to pay less: the [skill](#the-same-in-a-claude-chat-a-skill); the [API credit][credit] that Max plans
+include each month, once claimed; fewer versions; or a mid-size model as `VERSIONS_MODEL`, which costs half
+as much and broke no rule in the first tries above.
+
 **A tab from a recording.** Running our own job is free: GitHub does not charge public repos for
 standard runners. The repair was not measured. From how long the answers took, at list prices and paid
 once per song: about 10 to 20 cents by a mid-size model, $1 to $3 by a bigger one.
@@ -262,7 +308,9 @@ Versions:
 - How the solos sound.
 - The copy in a real Supabase account. The tests use a stand-in.
 - Safari and a real phone.
-- Guitar Pro files made by other programs. Only files from our own converter and alphaTab were tried.
+- Guitar Pro files made by Guitar Pro itself. Files from our own converter, alphaTab and PyGuitarPro
+  were tried.
+- The skill in a real claude.ai chat. It was run by Claude in a container, not on the website.
 
 A tab from a recording:
 
@@ -304,7 +352,7 @@ reference][claude], [MuScriptor][mus], [RWC annotations][rwca], [StemDeck's own 
 Basic Pitch on separated bass: 67% to 77% right), [Demucs][demucs], [Basic Pitch][bp].
 
 Seen only as search summaries, so check before leaning on them: [Songsterr's price][heise],
-[Klangio][klang], bass players on [AI tab services][tb1] and [Songsterr's AI][tb2],
+[Klangio][klang], [Songscription][songsc] and [a review of it][mr], bass players on [AI tab services][tb1] and [Songsterr's AI][tb2],
 [separation scores][mvsep], a [Japanese player's test][note] that calls the results a useful draft and
 not a finished tab, and a [paper on AI bass parts][hal] that names unplayable results as the main
 problem.
@@ -316,6 +364,8 @@ problem.
 [klang]: https://klang.io/products/
 [tb1]: https://www.talkbass.com/threads/best-ai-audio-to-tablature-service-out-there-right-now.1683174/
 [tb2]: https://www.talkbass.com/threads/songsterr-recently-released-an-automated-ai-tab-writing-feature.1667303/
+[songsc]: https://www.songscription.ai/pricing
+[mr]: https://www.musicradar.com/music-tech/humans-will-be-doing-all-the-serious-music-transcription-for-the-foreseeable-future-songscription-review
 [mus]: https://github.com/muscriptor/muscriptor
 [musweb]: https://muscriptor.kyutai.org
 [mvsep]: https://mvsep.com/en/algorithms
@@ -325,5 +375,7 @@ problem.
 [demucs]: https://github.com/facebookresearch/demucs
 [bp]: https://github.com/spotify/basic-pitch
 [claude]: https://platform.claude.com/docs/en/api/messages
+[skill]: https://support.claude.com/en/articles/12512180-use-skills-in-claude
+[credit]: https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans
 [note]: https://note.com/cheesegue_/n/n83c494a5f118
 [hal]: https://hal.science/hal-05216640/document

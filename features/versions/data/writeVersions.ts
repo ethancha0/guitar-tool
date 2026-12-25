@@ -1,7 +1,7 @@
 /**
  * Adds versions to a loaded score as parts of their own, after the parts of the
  * file. Only the score in memory changes: the song's Guitar Pro file stays as
- * it was imported, because syncing plays every part in it.
+ * it was imported.
  */
 
 import type * as AlphaTab from "@coderline/alphatab";
@@ -270,6 +270,12 @@ function nextPiece(
   const i = Math.floor(from / beat);
   const inBeat = from - i * beat;
   const beatEnd = Math.min(end, (i + 1) * beat);
+  // Notes may cross the beat inside a half of the bar, but not its middle.
+  const middle = (i + 2) * beat;
+  const pairs = sounds && beat === TWELFTHS && i % 2 === 0;
+  // A dotted quarter and an eighth, or the other way round.
+  if (pairs && inBeat === 0 && units[i + 1] === 3 && to >= from + 18 && to < middle) return [18, 3];
+  if (pairs && inBeat === 6 && units[i] === 3 && to >= middle && middle <= end) return [18, 3];
   if (inBeat === 0 && to >= from + beat) {
     // Whole beats: the longest value that starts on a beat strong enough for it.
     const whole = Math.floor((to - from) / beat);
@@ -278,10 +284,8 @@ function nextPiece(
     )!;
     return [fits * beat, 3];
   }
-  // An eighth, a quarter and an eighth: the quarter may cross the beat, but not
-  // the middle of the bar. A rest never does.
-  const crosses = sounds && beat === TWELFTHS && inBeat === 6 && i % 2 === 0 && to >= from + 12;
-  if (crosses && units[i] === 3 && (units[i + 1] === 3 || to >= (i + 2) * beat)) return [12, 3];
+  // An eighth, a quarter and an eighth.
+  if (pairs && inBeat === 6 && units[i] === 3 && units[i + 1] === 3 && to >= from + 12) return [12, 3];
   const unit = units[i];
   const length = Math.min(to, beatEnd) - from;
   const sizes = Object.keys(unit === 3 ? PLAIN : TRIPLET).map(Number);
