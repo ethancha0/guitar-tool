@@ -47,6 +47,7 @@ export function SessionBar({
   inputError,
   cameraError,
   onReconnect,
+  onCamera,
   onStop,
 }: {
   session: Running;
@@ -55,14 +56,16 @@ export function SessionBar({
   inputError: string | null;
   cameraError: string | null;
   onReconnect: () => void;
+  /** Tries the camera again. */
+  onCamera: () => void;
   onStop: () => void;
 }) {
   const trouble = inputError
-    ? { text: inputError, action: true }
+    ? { text: inputError, action: "Reconnect", go: onReconnect }
     : session.running && !session.heard
-      ? { text: "No sound is coming in.", action: true }
+      ? { text: "No sound is coming in.", action: "Reconnect", go: onReconnect }
       : cameraError
-        ? { text: `${cameraError} Your bass is still recording.`, action: false }
+        ? { text: `${cameraError} Your bass is still recording.`, action: "Reopen camera", go: onCamera }
         : null;
   return (
     <section aria-label="Session recording" className="glass glass-thick pointer-events-auto w-full rounded-xl px-4 py-2.5 md:w-auto">
@@ -83,11 +86,9 @@ export function SessionBar({
       {trouble && (
         <div role="alert" className="mt-2 flex items-center justify-between gap-3 border-t border-rule pt-2 md:max-w-[420px]">
           <p className="text-[13px] leading-[18px] text-accent">{trouble.text}</p>
-          {trouble.action && (
-            <Button variant="secondary" size="sm" onClick={onReconnect}>
-              Reconnect
-            </Button>
-          )}
+          <Button variant="secondary" size="sm" onClick={trouble.go}>
+            {trouble.action}
+          </Button>
         </div>
       )}
     </section>

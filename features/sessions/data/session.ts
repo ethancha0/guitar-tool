@@ -182,13 +182,14 @@ export function playedStretches(peaks: Float32Array, perSec = PEAKS_PER_SEC): Sp
 }
 
 const MARK_LOOKS_BACK_SEC = 30;
+/** Started this shortly before a mark, it is the next thing being played, not what was good. */
+const MARK_NOT_SEC = 3;
 
 /** What a mark was about: the playing just before it, since it is pressed afterwards. */
 export function spanOfMark(mark: number, stretches: readonly Span[], length: number): Span {
-  // Pressed in the pause after, with the last note already gone.
-  const s = [...stretches].reverse().find((x) => x.from < mark);
-  const to = Math.min(length, s && s.to < mark ? s.to : mark);
-  return { from: Math.max(0, s && s.to > to - MARK_LOOKS_BACK_SEC ? s.from : 0, to - MARK_LOOKS_BACK_SEC), to: Math.max(to, Math.min(length, MIN_CLIP_SEC)) };
+  const s = [...stretches].reverse().find((x) => x.from <= mark - MARK_NOT_SEC);
+  const to = Math.min(length, s ? Math.min(s.to, mark) : mark);
+  return clipSpan(Math.max(s?.from ?? 0, to - MARK_LOOKS_BACK_SEC), to, length);
 }
 
 /** Two ends in either order, inside the session, no shorter or longer than a clip can be. */

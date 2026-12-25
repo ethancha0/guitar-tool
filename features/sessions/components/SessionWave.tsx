@@ -5,7 +5,7 @@
  * where a clip's ends are set.
  */
 
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { snapTo } from "@/features/studio/data/edit";
 import { clock, tickText, ticks } from "@/features/studio/components/time";
@@ -155,7 +155,7 @@ export function Overview(p: Shared & { view: Span; onGo: (sec: number) => void; 
         {p.clips.map((c) => (
           <Block key={c.from + c.to} span={c} view={view} className="-bottom-1.5 h-1 min-w-1 rounded-full bg-ink" />
         ))}
-        {p.picked && <Block span={p.picked} view={view} className="inset-y-0 min-w-0.5 rounded-sm bg-accent/30" />}
+        {p.picked && <Block span={p.picked} view={view} className="inset-y-0 min-w-0.5 rounded-sm bg-ink/25" />}
         <span aria-hidden className="pointer-events-none absolute -inset-y-1 -ml-px w-0.5 bg-accent" style={{ left: pct(p.positionSec) }} />
       </div>
     </div>
@@ -168,8 +168,7 @@ export function CloseUp(p: Shared & { view: Span; bars: ReadonlyArray<{ sec: num
   const { view, length, picked, onPick } = p;
   const span = view.to - view.from;
   const pct = pctIn(view);
-  const [lines, setLines] = useState<number[]>([]);
-  useEffect(() => setLines(p.bars.map((b) => b.sec)), [p.bars]);
+  const lines = useMemo(() => p.bars.map((b) => b.sec), [p.bars]);
   const secAt = (x: number, ev?: { altKey: boolean }) => {
     const r = box.current!.getBoundingClientRect();
     const sec = Math.max(0, Math.min(length, view.from + ((x - r.left) / r.width) * span));

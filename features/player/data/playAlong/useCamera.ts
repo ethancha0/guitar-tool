@@ -37,7 +37,7 @@ function cameraError(err: unknown): string {
 const WATCH: CameraSize = { width: 1280, height: 720, fps: 30 };
 
 /** `quality` is for a camera whose picture is kept; without it the picture is smaller. */
-export function useCamera(want: boolean, quality?: VideoQuality): CameraState {
+export function useCamera(want: boolean, quality?: VideoQuality, /** Another number opens it again. */ tries = 0): CameraState {
   const [state, setState] = useState<CameraState>({ stream: null, status: "off", error: null });
 
   useEffect(() => {
@@ -78,7 +78,7 @@ export function useCamera(want: boolean, quality?: VideoQuality): CameraState {
       cancelled = true;
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [want, quality]);
+  }, [want, quality, tries]);
 
   return state;
 }

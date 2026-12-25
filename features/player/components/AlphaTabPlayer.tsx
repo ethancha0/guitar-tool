@@ -1720,12 +1720,14 @@ export function AlphaTabPlayer({
   const videoOn = pa.settings.recordVideo;
   const cameraWanted = recordArmed || recordOptionsOpen || sessionOn;
   const [cameraLinger, setCameraLinger] = useState(false);
+  /** Turned up when a session asks for a camera that went away. */
+  const [cameraTries, setCameraTries] = useState(0);
   useEffect(() => {
     if (cameraWanted) return setCameraLinger(true);
     const t = setTimeout(() => setCameraLinger(false), 1500);
     return () => clearTimeout(t);
   }, [cameraWanted]);
-  const camera = useCamera(videoOn && (cameraWanted || cameraLinger), pa.settings.videoQuality);
+  const camera = useCamera(videoOn && (cameraWanted || cameraLinger), pa.settings.videoQuality, cameraTries);
   cameraRef.current = camera.stream;
 
   // It begins once the input is open, and goes on when the input is lost.
@@ -2330,20 +2332,22 @@ export function AlphaTabPlayer({
               <TooLoudWarning input={pa.input} />
             </div>
           )}
+          {/* On the left: Play Along's sheets come up on the right. */}
           {sessionOn && (session.running || !pa.unknownInput) && (
-            <div className="mx-auto mb-3 flex max-w-[1040px] justify-end">
+            <div className="mx-auto mb-3 flex max-w-[1040px]">
               <SessionBar
                 session={session}
                 waiting={!session.running}
                 inputError={session.running && pa.inputStatus === "error" ? (pa.inputError?.message ?? "The input isn’t working.") : null}
                 cameraError={videoOn ? camera.error : null}
                 onReconnect={() => void pa.openInput()}
+                onCamera={() => setCameraTries((n) => n + 1)}
                 onStop={stopSession}
               />
             </div>
           )}
           {session.ended && !sessionOn && !recordArmed && !recordOptionsOpen && !recordFailed && (
-            <div className="mx-auto mb-3 flex max-w-[1040px] justify-end">
+            <div className="mx-auto mb-3 flex max-w-[1040px]">
               <SessionSaved ended={session.ended} onClose={session.dismiss} />
             </div>
           )}
@@ -2599,6 +2603,8 @@ export function AlphaTabPlayer({
             countInEnabled={countInEnabled}
             diagOpen={diagEnabled && diagOpen}
             hidden={reviewing !== null}
+            // On a phone it would cover the session's bar, or what says it was saved.
+            className={sessionOn ? "max-md:mb-[4.5rem]" : session.ended ? "max-md:mb-40" : undefined}
             coach={coachContext}
             sound={attemptSound}
             soundPending={pa.attempt !== null && !attemptAnalysis}
@@ -2720,9 +2726,9 @@ export function AlphaTabPlayer({
       {(recordArmed || sessionOn) && !pa.unknownInput && camera.stream && (
         <div
           className={cn(
-            "pointer-events-none fixed right-4 z-30 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule",
-            sessionOn ? "bottom-[15.5rem] md:bottom-44" : "bottom-28",
-            panelOpen && "md:right-[372px]",
+            "pointer-events-none fixed z-30 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule",
+            sessionOn ? "bottom-[15.5rem] left-4 md:bottom-44" : "bottom-28 right-4",
+            panelOpen && !sessionOn && "md:right-[372px]",
           )}
         >
           <LivePreview stream={camera.stream} className="rounded-none" wide="w-40 md:w-56" tall="h-44" />

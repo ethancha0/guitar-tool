@@ -97,10 +97,12 @@ describe("finding what was played", () => {
 
   it("picks what was played just before a mark", () => {
     const played = [{ from: 10, to: 30 }, { from: 50, to: 200 }];
-    // Pressed in the pause after, during the first notes of a take, and deep in a long one.
+    // Pressed in the pause after, a while into a take, and deep in a long one.
     expect(spanOfMark(35, played, 300)).toEqual({ from: 10, to: 30 });
     expect(spanOfMark(60, played, 300)).toEqual({ from: 50, to: 60 });
     expect(spanOfMark(150, played, 300)).toEqual({ from: 120, to: 150 });
+    // The next take had only just begun, so it was the one before.
+    expect(spanOfMark(51, played, 300)).toEqual({ from: 10, to: 30 });
     expect(spanOfMark(5, played, 300)).toEqual({ from: 0, to: 5 });
     expect(spanOfMark(0, [], 300)).toEqual({ from: 0, to: 1 });
   });

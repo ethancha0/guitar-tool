@@ -392,9 +392,9 @@ function Film({ media, films, sec, playing }: { media: SessionMedia; films: Read
     if (ref.current && url && v) followTake(ref.current, { startSec: sec - videoSecAt(session, v, sec) }, sec, playing);
   }, [url, v, session, sec, playing]);
   return (
-    <div className="grid min-h-[200px] place-items-center overflow-hidden rounded-lg bg-black max-md:aspect-video md:min-h-0 md:flex-1">
+    <div className="relative grid min-h-[200px] place-items-center overflow-hidden rounded-lg bg-black max-md:aspect-video md:min-h-0 md:flex-1">
       {url ? (
-        <video ref={ref} src={url} muted playsInline preload="auto" aria-label="Video of the session" className="h-full max-h-full w-full object-contain" />
+        <video ref={ref} src={url} muted playsInline preload="auto" aria-label="Video of the session" className="absolute inset-0 h-full w-full object-contain" />
       ) : (
         <p className="text-sm text-white/70">The camera was off here.</p>
       )}
