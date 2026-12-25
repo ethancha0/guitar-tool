@@ -17,8 +17,11 @@
 import { useSyncExternalStore } from "react";
 import {
   getAudioSync,
+  isPlayableMap,
+  isSolvedMap,
   patchAudioSync,
   syncMapStamp,
+  type AlignFailure,
   type StoredSyncMap,
   type SyncAnchor,
 } from "@/features/library/data/songStore";
@@ -33,13 +36,12 @@ import {
 import { applyRemoteSyncMap } from "@/features/library/data/songStore";
 
 /**
- * How long to watch the account row for a map CI is solving, and how often.
- * A cold runner spends a couple of minutes installing before it aligns at all.
- * Giving up only stops the watching — the run continues, and the map is picked
- * up on the next open either way.
+ * How long to watch the account row for a map CI is solving, and how often: as
+ * long as the job may run (`timeout-minutes` in align-song.yml). Most take a few
+ * minutes, but installing alone once took nine.
  */
 const DISPATCH_POLL_MS = 10_000;
-const DISPATCH_TIMEOUT_MS = 10 * 60_000;
+const DISPATCH_TIMEOUT_MS = 20 * 60_000;
 
 export interface AlignmentJob {
   songId: string;
@@ -76,34 +78,46 @@ function setJob(songId: string, job: Omit<AlignmentJob, "songId">): AlignmentJob
   return next;
 }
 
-function isUsable(map: StoredSyncMap | undefined | null): map is StoredSyncMap {
-  return (map?.points.length ?? 0) >= 2;
-}
-
 function hasUsableMap(songId: string): boolean {
-  return isUsable(getAudioSync(songId)?.syncMap);
+  return isPlayableMap(getAudioSync(songId)?.syncMap);
 }
 
 /**
- * A run that could not start (signed out, not an account song, the server's
- * GitHub token expired) says nothing about the song. Record why, but not
- * `failed`, which is never retried on open, so the song aligns once the cause
- * is fixed.
+ * A run that never started (signed out, not an account song, the server's GitHub
+ * token expired) or was cut off (the connection dropped) says nothing about the
+ * song. Record why, but not `failed`, which is never retried on open, so the
+ * song aligns once the cause is gone.
  */
-function notStarted(songId: string, message: string): AlignmentJob {
+function noAnswer(
+  songId: string,
+  message: string,
+  reason?: AlignFailure,
+): AlignmentJob {
   patchAudioSync(songId, {
     dtwStatus: hasUsableMap(songId) ? "ready" : undefined,
     dtwMessage: message,
+    dtwReason: reason,
+    dtwQueuedAt: undefined,
+    realignedFor: undefined,
   });
   return setJob(songId, { state: "failed", message });
 }
 
 /** The aligner ran and could not produce a map. */
-function failed(songId: string, message: string): AlignmentJob {
+function failed(
+  songId: string,
+  message: string,
+  reason?: AlignFailure,
+): AlignmentJob {
+  const usable = hasUsableMap(songId);
   patchAudioSync(songId, {
-    dtwStatus: hasUsableMap(songId) ? "ready" : "failed",
+    dtwStatus: usable ? "ready" : "failed",
     dtwMessage: message,
+    dtwReason: reason,
     dtwQueuedAt: undefined,
+    // A song that plays while it's lined up again loses nothing by another try. One
+    // that doesn't would be held up on every open, so that waits for "Try again".
+    realignedFor: usable && reason === "interrupted" ? undefined : ALIGNER_VERSION,
   });
   return setJob(songId, { state: "failed", message });
 }
@@ -161,14 +175,18 @@ async function alignByDispatch(req: AlignmentRequest): Promise<AlignmentJob> {
   }).catch((err: Error) => err);
 
   if (res instanceof Error) {
-    return notStarted(req.songId, `Could not queue alignment: ${res.message}`);
+    return noAnswer(
+      req.songId,
+      `Could not queue alignment: ${res.message}`,
+      "interrupted",
+    );
   }
   const body = (await res.json().catch(() => ({}))) as {
     message?: string;
     dispatchedAt?: number;
   };
   if (!res.ok) {
-    return notStarted(
+    return noAnswer(
       req.songId,
       body.message ?? `Could not queue alignment (${res.status}).`,
     );
@@ -183,6 +201,9 @@ async function alignByDispatch(req: AlignmentRequest): Promise<AlignmentJob> {
     ...(hasUsableMap(req.songId) ? {} : { dtwStatus: "queued" as const }),
     dtwQueuedAt: since,
     dtwMessage: undefined,
+    dtwReason: undefined,
+    // The answer comes to the account row even if nobody is watching for it.
+    realignedFor: ALIGNER_VERSION,
   });
   setJob(req.songId, {
     state: "running",
@@ -215,7 +236,7 @@ async function pollForDispatchedMap(
     const { map, lastRun } = await fetchAlignmentFromAccount(songId).catch(
       () => ({ map: null, lastRun: null }),
     );
-    if (map && map.createdAt > since) {
+    if (map && isSolvedMap(map) && map.createdAt > since) {
       applyRemoteSyncMap(songId, map);
       return setJob(songId, {
         state: "done",
@@ -223,16 +244,16 @@ async function pollForDispatchedMap(
       });
     }
     if (lastRun && lastRun.at > since) {
-      return failed(songId, `Alignment failed: ${lastRun.message}`);
+      return failed(songId, lastRun.message, lastRun.reason);
     }
   }
 
-  // The run may yet succeed; this only stops watching. The next open checks
-  // the account first, so a late map is still picked up.
-  return failed(
+  // By now the run was stopped too, or never got a machine. The next open checks the
+  // account for a late map first, and asks again if there is none.
+  return noAnswer(
     songId,
-    "Alignment is taking longer than expected. If the CI run succeeds the " +
-      "map will be there next time you open this song.",
+    "Lining this song up took too long. It tries again when you next open it.",
+    "interrupted",
   );
 }
 
@@ -261,7 +282,7 @@ export function resumeDispatchedAlignment(
 async function align(req: AlignmentRequest): Promise<AlignmentJob> {
   const capability = await alignCapability();
   if (capability.mode === "unavailable") {
-    return notStarted(
+    return noAnswer(
       req.songId,
       capability.message ?? "Alignment is not available here.",
     );
@@ -287,13 +308,17 @@ async function align(req: AlignmentRequest): Promise<AlignmentJob> {
     });
 
     if (result.status === "failed" || result.points.length < 2) {
-      return failed(req.songId, result.message ?? "DTW alignment failed.");
+      const message = result.message ?? "DTW alignment failed.";
+      return result.reason === "interrupted"
+        ? noAnswer(req.songId, message, result.reason)
+        : failed(req.songId, message, result.reason);
     }
 
+    // Manual corrections survive a re-run, those made while it ran too.
+    const now = getAudioSync(req.songId)?.syncMap;
     const stored: StoredSyncMap = {
       points: result.points,
-      // Manual corrections survive a re-run.
-      anchors,
+      anchors: now ? now.anchors : anchors,
       method: result.method,
       status: result.status === "low-confidence" ? "low-confidence" : "ok",
       scoreEndSec: result.scoreDurationSec ?? req.scoreDurationSec ?? undefined,
@@ -308,6 +333,8 @@ async function align(req: AlignmentRequest): Promise<AlignmentJob> {
       offsetMs: 0,
       dtwStatus: "ready",
       dtwMessage: undefined,
+      dtwReason: undefined,
+      realignedFor: ALIGNER_VERSION,
     });
 
     return setJob(req.songId, {
@@ -351,20 +378,21 @@ export async function recoverAlignment(
   const remote = await fetchSyncMapFromAccount(songId).catch(() => null);
   // Read after the lookup: another run may have finished during it.
   const local = getAudioSync(songId)?.syncMap;
-  if (remote && (!isUsable(local) || syncMapStamp(remote) > syncMapStamp(local))) {
+  if (
+    remote &&
+    (!local || !isPlayableMap(local) || syncMapStamp(remote) > syncMapStamp(local))
+  ) {
     applyRemoteSyncMap(songId, remote);
   }
 
   const settings = getAudioSync(songId);
   const map = settings?.syncMap;
-  if (isUsable(map)) {
+  if (map && isPlayableMap(map)) {
     const stale =
       map.method.startsWith("dtw") &&
       (map.alignerVersion ?? 1) < ALIGNER_VERSION &&
       (settings?.realignedFor ?? 0) < ALIGNER_VERSION;
     if (!stale) return;
-    // Recorded first, so a run that fails is not retried on every open.
-    patchAudioSync(songId, { realignedFor: ALIGNER_VERSION });
     const audioBlob = await getBackingAudio(songId);
     if (!audioBlob) return;
     await queueAlignment({

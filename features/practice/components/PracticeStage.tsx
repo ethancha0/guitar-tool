@@ -30,7 +30,10 @@ import {
   useAlignmentJob,
 } from "@/features/player/data/alignmentQueue";
 import { getBackingAudio } from "@/features/player/data/audioStore";
-import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
+import {
+  buildPlaybackSyncMap,
+  type SyncSource,
+} from "@/features/player/data/buildSyncMap";
 import { AudioClock } from "@/features/player/data/audioClock";
 import {
   getAudioContext,
@@ -99,8 +102,9 @@ const OPEN_STRING_MIDI: readonly [number, number, number, number] = [
   28, 33, 38, 43,
 ];
 
-const SYNC_SOURCE_LABEL: Record<"dtw" | "offset" | "none", string> = {
+const SYNC_SOURCE_LABEL: Record<SyncSource, string> = {
   dtw: "Aligned",
+  anchors: "Lined up by hand",
   offset: "Single offset",
   none: "Not synced",
 };

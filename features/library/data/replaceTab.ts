@@ -55,6 +55,7 @@ export async function replaceSongTab(
     offsetMs: 0,
     dtwStatus: undefined,
     dtwMessage: undefined,
+    dtwReason: undefined,
     dtwQueuedAt: undefined,
     realignedFor: undefined,
   });

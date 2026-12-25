@@ -27,6 +27,12 @@
     "message": {
       "type": "string"
     },
+    "reason": {
+      "enum": [
+        "mismatch"
+      ],
+      "description": "With status=failed: the tab and the recording were compared and don't fit, so another run would say the same. Absent when something went wrong on the way."
+    },
     "alignerVersion": {
       "type": "integer",
       "description": "ALIGNER_VERSION of the align.py that produced this map."

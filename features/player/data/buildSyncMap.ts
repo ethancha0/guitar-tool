@@ -1,12 +1,18 @@
 "use client";
 
-import type {
-  StoredSyncMap,
-  SyncAnchor,
+import {
+  isPlayableMap,
+  isSolvedMap,
+  type StoredSyncMap,
+  type SyncAnchor,
 } from "@/features/library/data/songStore";
-import { SyncMap, type SyncMapDiagnostics } from "./syncMap";
+import { SyncMap, type SyncMapDiagnostics, type SyncPoint } from "./syncMap";
 
-export type SyncSource = "dtw" | "offset" | "none";
+/**
+ * What playback follows: the aligner's map, places lined up by hand, or only a start
+ * offset at the written tempo.
+ */
+export type SyncSource = "dtw" | "anchors" | "offset" | "none";
 
 export interface BuildSyncMapOptions {
   stored: StoredSyncMap | null;
@@ -36,7 +42,7 @@ export function buildPlaybackSyncMap(
   let warning: string | undefined;
   const repairs: string[] = [];
 
-  if (stored && stored.points.length >= 2) {
+  if (stored && isSolvedMap(stored)) {
     try {
       const diagnostics: SyncMapDiagnostics = {
         method: stored.method,
@@ -66,13 +72,23 @@ export function buildPlaybackSyncMap(
     }
   }
 
-  if (scoreEndSec > 0 || audioDurationSec > 0) {
-    let map = fallbackMap(offsetMs / 1000, scoreEndSec, audioDurationSec);
-    if (anchors.length) {
-      map = map.withAnchors(anchors);
-    }
+  if (anchors.length) {
+    const sanitized = mapThroughAnchors(anchors, scoreEndSec).sanitize({
+      scoreEndSec: scoreEndSec || undefined,
+      audioDurationSec: audioDurationSec || undefined,
+    });
     return {
-      syncMap: map,
+      syncMap: sanitized.map,
+      syncSource: isPlayableMap(stored) ? "anchors" : "offset",
+      syncWarning: warning,
+      repairs: sanitized.repairs,
+      anchors,
+    };
+  }
+
+  if (scoreEndSec > 0 || audioDurationSec > 0) {
+    return {
+      syncMap: fallbackMap(offsetMs / 1000, scoreEndSec, audioDurationSec),
       syncSource: "offset",
       syncWarning: warning,
       repairs,
@@ -81,6 +97,50 @@ export function buildPlaybackSyncMap(
   }
 
   return { syncMap: null, syncSource: "none", syncWarning: warning, repairs, anchors };
+}
+
+/** Two places closer together than this say too little about how fast the recording goes. */
+const MIN_RATE_SPAN_SEC = 20;
+
+/**
+ * The map for a song the aligner has none for, from the places lined up by hand:
+ * straight from each one to the next. Before the first and after the last it goes at
+ * the pace between those two, or at the written tempo when they don't tell.
+ *
+ * Bending the fallback map towards each place, as is done with a solved map, only
+ * moves two seconds either side of it. The rest of the song stayed where it was.
+ */
+function mapThroughAnchors(
+  anchors: readonly SyncAnchor[],
+  scoreEndSec: number,
+): SyncMap {
+  const placed: SyncPoint[] = [...anchors]
+    .sort((a, b) => a.scoreTime - b.scoreTime)
+    .map(({ scoreTime, audioTime }) => ({
+      scoreTime,
+      audioTime,
+      confidence: 1,
+      source: "anchor",
+    }));
+  const first = placed[0];
+  const last = placed[placed.length - 1];
+  const span = last.scoreTime - first.scoreTime;
+  const pace = (last.audioTime - first.audioTime) / span;
+  const rate = span >= MIN_RATE_SPAN_SEC && pace > 0.5 && pace < 2 ? pace : 1;
+
+  const points = [...placed];
+  if (first.scoreTime > 0.001) {
+    points.unshift({
+      scoreTime: 0,
+      audioTime: Math.max(0, first.audioTime - first.scoreTime * rate),
+    });
+  }
+  const end = Math.max(scoreEndSec, last.scoreTime + 1);
+  points.push({
+    scoreTime: end,
+    audioTime: last.audioTime + (end - last.scoreTime) * rate,
+  });
+  return SyncMap.fromPoints(points, { method: "anchor-only" });
 }
 
 /**

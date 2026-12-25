@@ -346,7 +346,10 @@ so an anchor is honoured exactly even without re-running Python.
    click-to-seek, so it has this).
 3. Append `{ scoreTime, audioTime }` to `syncMap.anchors`, `patchAudioSync(...)`.
    The cursor updates immediately — no Python round-trip.
-4. Optionally hit **Run DTW alignment** to re-solve *between* the anchors.
+4. Optionally hit **Run the aligner again** to re-solve *between* the anchors.
+
+A song with no map runs straight from one anchor to the next instead
+(`mapThroughAnchors` in `buildSyncMap.ts`), so two far apart are a start.
 
 ## Output
 
@@ -364,7 +367,8 @@ so an anchor is honoured exactly even without re-running Python.
 
 `align.py` **refuses** to emit a mapping when the warp path is badly unstable
 (likely a different song / very different arrangement) — it returns
-`status:"failed"` and the player keeps the previous map.
+`status:"failed"` with `reason:"mismatch"`. The player keeps the previous map, or
+links to `/sync-debug/[songId]` for lining the song up by hand if there is none.
 
 ## Compare against the current method
 

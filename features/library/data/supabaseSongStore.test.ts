@@ -1,9 +1,47 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   columnList,
+  fetchAlignmentFromAccount,
   isMissingColumn,
   selectTolerantly,
 } from "./supabaseSongStore";
+
+let syncMapOnTheRow: unknown;
+vi.mock("@/lib/supabase/client", () => ({
+  isSupabaseConfigured: () => true,
+  createClient: () => ({
+    auth: { getUser: async () => ({ data: { user: { id: "u" } }, error: null }) },
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          single: async () => ({ data: { sync_map: syncMapOnTheRow }, error: null }),
+        }),
+      }),
+    }),
+  }),
+}));
+
+describe("fetchAlignmentFromAccount", () => {
+  const lastRun = { state: "failed", message: "No.", reason: "mismatch", at: 5 };
+  const byHand = {
+    points: [],
+    anchors: [{ scoreTime: 0, audioTime: 8 }],
+    method: "anchor-only",
+  };
+
+  it("tells a refusal from a map", async () => {
+    syncMapOnTheRow = { points: [], lastRun };
+    expect(await fetchAlignmentFromAccount("song")).toEqual({ map: null, lastRun });
+  });
+
+  // It was taken for no map, so work done by hand stayed on one device.
+  it("returns places lined up by hand, with or without a refusal", async () => {
+    syncMapOnTheRow = { ...byHand, lastRun };
+    expect(await fetchAlignmentFromAccount("song")).toEqual({ map: byHand, lastRun });
+    syncMapOnTheRow = byHand;
+    expect(await fetchAlignmentFromAccount("song")).toEqual({ map: byHand, lastRun: null });
+  });
+});
 
 /**
  * A project that has not run the latest `supabase/schema.sql` is missing the

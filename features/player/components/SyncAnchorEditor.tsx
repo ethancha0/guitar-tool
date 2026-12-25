@@ -5,14 +5,15 @@ import { Anchor, AlertTriangle, Loader2, Plus, Trash2, Wand2 } from "lucide-reac
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/Button";
 import {
-  patchAudioSync,
   removeSyncAnchor,
   setSyncAnchors,
   upsertSyncAnchor,
   type SyncAnchor,
-  type StoredSyncMap,
 } from "@/features/library/data/songStore";
-import { DtwSyncGenerator } from "@/features/player/data/syncGenerator";
+import {
+  queueAlignment,
+  useAlignmentJob,
+} from "@/features/player/data/alignmentQueue";
 import { base64ToBytes } from "@/features/library/data/tabFile";
 import { nearestOnset, type OnsetEnvelope } from "@/features/player/data/onsetDetect";
 import type { ScoreTimeline } from "@/features/player/data/scoreTimeline";
@@ -22,6 +23,7 @@ interface SyncAnchorEditorProps {
   songId: string;
   tabData?: string;
   audioBlob: Blob | null;
+  audioDurationSec: number;
   timeline: ScoreTimeline;
   syncMap: SyncMap | null;
   anchors: SyncAnchor[];
@@ -46,6 +48,7 @@ export function SyncAnchorEditor({
   songId,
   tabData,
   audioBlob,
+  audioDurationSec,
   timeline,
   syncMap,
   anchors,
@@ -55,7 +58,10 @@ export function SyncAnchorEditor({
   appliedAudioTimes,
   onAnchorsChange,
 }: SyncAnchorEditorProps) {
-  const [dtwRunning, setDtwRunning] = useState(false);
+  const job = useAlignmentJob(songId);
+  const aligning = job?.state === "queued" || job?.state === "running";
+  // What the aligner says is shown once it was asked from here.
+  const [asked, setAsked] = useState(false);
   const [message, setMessage] = useState<string | undefined>();
   const [draftAnchors, setDraftAnchors] = useState<SyncAnchor[] | null>(null);
 
@@ -82,49 +88,20 @@ export function SyncAnchorEditor({
     onAnchorsChange();
   };
 
-  const handleRunDtw = async () => {
-    if (!tabData || !audioBlob || !timeline) return;
-    setDtwRunning(true);
+  /** Through the queue, which knows how this deployment aligns and stores the result. */
+  const runAligner = () => {
+    if (!tabData || !audioBlob) return;
+    setAsked(true);
     setMessage(undefined);
-    try {
-      const ctx = new AudioContext();
-      const buf = await ctx.decodeAudioData(await audioBlob.arrayBuffer());
-      await ctx.close();
-
-      const gen = new DtwSyncGenerator();
-      const data = await gen.generate({
-        songId,
-        gpBytes: base64ToBytes(tabData),
-        audioBlob,
-        scoreDurationSec: timeline.endSec,
-        audioDurationSec: buf.duration,
-        anchors: anchors.map((a) => ({
-          scoreTime: a.scoreTime,
-          audioTime: a.audioTime,
-        })),
-      });
-      if (data.status === "failed" || data.points.length < 2) {
-        setMessage(data.message ?? "DTW alignment failed.");
-        return;
-      }
-      const stored: StoredSyncMap = {
-        points: data.points,
-        anchors,
-        method: data.method,
-        status: data.status === "low-confidence" ? "low-confidence" : "ok",
-        scoreEndSec: timeline.endSec,
-        audioDurationSec: buf.duration,
-        diagnostics: data.diagnostics,
-        createdAt: Date.now(),
-      };
-      patchAudioSync(songId, { syncMap: stored, offsetMs: 0 });
-      onAnchorsChange();
-      setMessage(data.message ?? "DTW alignment complete.");
-    } catch (err) {
-      setMessage((err as Error).message);
-    } finally {
-      setDtwRunning(false);
-    }
+    void queueAlignment({
+      songId,
+      gpBytes: base64ToBytes(tabData),
+      audioBlob,
+      scoreDurationSec: timeline.endSec,
+      audioDurationSec,
+      anchors,
+      force: true,
+    });
   };
 
   const suggestAnchors = () => {
@@ -177,7 +154,7 @@ export function SyncAnchorEditor({
       <p className="text-xs leading-snug text-ink-muted">
         Use the score row above: click a note, then Shift+click an onset peak.
         Drag red numbered anchors on the top rail to fine-tune. Anchors apply
-        instantly without re-running DTW.
+        at once. The aligner keeps to them when you run it again.
       </p>
 
       <div className="flex flex-wrap gap-2">
@@ -207,13 +184,13 @@ export function SyncAnchorEditor({
         <Button
           size="sm"
           variant="secondary"
-          onClick={handleRunDtw}
-          disabled={dtwRunning || !tabData || !audioBlob}
+          onClick={runAligner}
+          disabled={aligning || !tabData || !audioBlob}
         >
-          {dtwRunning ? (
+          {aligning ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : null}
-          Re-run DTW
+          Run the aligner again
         </Button>
       </div>
 
@@ -276,8 +253,10 @@ export function SyncAnchorEditor({
         </p>
       )}
 
-      {message && (
-        <p className="text-xs leading-snug text-ink-muted">{message}</p>
+      {(message ?? (asked && job?.message)) && (
+        <p role="status" className="text-xs leading-snug text-ink-muted">
+          {message ?? job?.message}
+        </p>
       )}
     </div>
   );

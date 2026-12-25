@@ -17,7 +17,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { existsSync } from "node:fs";
@@ -188,13 +188,17 @@ try {
   }
 
   if (doc.status === "failed" || !Array.isArray(doc.points) || doc.points.length < 2) {
-    throw new Error(doc.message ?? "Alignment produced no usable mapping.");
+    throw Object.assign(
+      new Error(doc.message ?? "Alignment produced no usable mapping."),
+      { reason: doc.reason },
+    );
   }
 
   await saveSyncMap({
     points: doc.points,
-    // Manual corrections made in the app outlive a re-run.
-    anchors: row.sync_map?.anchors ?? undefined,
+    // Manual corrections made in the app outlive a re-run. Read again, because more
+    // may have been made while this ran.
+    anchors: (await fetchRow()).sync_map?.anchors ?? undefined,
     method: doc.method ?? "dtw:mrmsdtw",
     status: doc.status === "low-confidence" ? "low-confidence" : "ok",
     scoreEndSec: doc.scoreDurationSec ?? undefined,
@@ -209,7 +213,10 @@ try {
   console.error(`Alignment failed: ${err.message}`);
   // The workflow's failure step reports this to the app (align-report.mjs).
   if (process.env.ALIGN_ERROR_FILE) {
-    await appendFile(process.env.ALIGN_ERROR_FILE, err.message).catch(() => {});
+    await writeFile(
+      process.env.ALIGN_ERROR_FILE,
+      JSON.stringify({ message: err.message, reason: err.reason }),
+    ).catch(() => {});
   }
   process.exitCode = 1;
 } finally {

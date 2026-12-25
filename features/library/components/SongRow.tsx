@@ -8,7 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import type { Account } from "@/lib/supabase/useAccount";
 import { saveSongToAccount } from "../data/saveToAccount";
-import { getAudioSync, isBrowserOnly } from "../data/songStore";
+import { getAudioSync, isBrowserOnly, isPlayableMap } from "../data/songStore";
 import type { Song } from "../types/song";
 import { formatDuration } from "./formatDuration";
 import { DeleteSongDialog } from "./DeleteSongDialog";
@@ -69,7 +69,7 @@ export function SongRow({
 
   const stranded =
     isBrowserOnly(song) && (account === "signed-in" || account === "signed-out");
-  const aligned = (getAudioSync(song.id)?.syncMap?.points.length ?? 0) >= 2;
+  const aligned = isPlayableMap(getAudioSync(song.id)?.syncMap);
 
   async function save() {
     setSaving(true);

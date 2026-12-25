@@ -11,6 +11,8 @@ import {
   getAudioSync,
   getImportedSong,
   getPreferredTrackIndex,
+  isPlayableMap,
+  isSolvedMap,
   patchAudioSync,
   removeImportedSong,
   setPreferredTrackIndex,
@@ -61,7 +63,6 @@ export async function saveSongToAccount(songId: string): Promise<string> {
   }
 
   const sync = getAudioSync(songId);
-  const aligned = (sync?.syncMap?.points.length ?? 0) >= 2;
   if (sync) {
     // Only the user's own settings carry over; how the old copy's alignment
     // went says nothing about the new one.
@@ -69,15 +70,17 @@ export async function saveSongToAccount(songId: string): Promise<string> {
       syncMap,
       dtwStatus: _dtwStatus,
       dtwMessage: _dtwMessage,
+      dtwReason: _dtwReason,
       dtwQueuedAt: _dtwQueuedAt,
       realignedFor: _realignedFor,
       ...levels
     } = sync;
     // Pushes the map to the new account row too.
-    patchAudioSync(
-      id,
-      aligned ? { ...levels, syncMap, dtwStatus: "ready" } : levels,
-    );
+    patchAudioSync(id, {
+      ...levels,
+      ...(syncMap ? { syncMap } : {}),
+      ...(isPlayableMap(syncMap) ? { dtwStatus: "ready" as const } : {}),
+    });
   }
   const track = getPreferredTrackIndex(songId);
   if (track !== undefined) setPreferredTrackIndex(id, track);
@@ -87,12 +90,14 @@ export async function saveSongToAccount(songId: string): Promise<string> {
     console.error("[saveSongToAccount] could not evict the old copy", err),
   );
 
-  if (!aligned) {
+  if (!isSolvedMap(sync?.syncMap)) {
     void queueAlignment({
       songId: id,
       gpBytes: tabBytes,
       audioBlob: audio,
       audioDurationSec: song.durationSec || undefined,
+      // Places lined up by hand are enough to play on, and help the aligner.
+      force: true,
     });
   }
   return id;

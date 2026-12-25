@@ -14,17 +14,24 @@ import {
 } from "@/features/library/data/songStore";
 import { useAlignCapability } from "@/features/player/data/alignCapability";
 import { useAlignmentJob } from "@/features/player/data/alignmentQueue";
+import type { SyncSource } from "@/features/player/data/buildSyncMap";
 import { useAccount } from "@/lib/supabase/useAccount";
 
 type Status =
   | { kind: "improving" }
-  | { kind: "approximate"; reason: string; retry: boolean }
+  | { kind: "approximate"; reason: string; action: "retry" | "by-hand" | null }
   | { kind: "low-confidence" };
 
 /** The settings this reads, as a string so the snapshot compares by value. */
 function readSettings(songId: string): string {
   const s = getAudioSync(songId);
-  return JSON.stringify([s?.dtwStatus, s?.dtwMessage, s?.syncMap?.status]);
+  return JSON.stringify([
+    s?.dtwStatus,
+    s?.dtwMessage,
+    s?.dtwReason,
+    s?.syncMap?.status,
+    s?.syncMap?.anchors?.length,
+  ]);
 }
 
 function subscribe(onChange: () => void): () => void {
@@ -55,7 +62,7 @@ export function AlignmentStatus({
   className,
 }: {
   songId: string;
-  syncSource: "dtw" | "offset" | "none";
+  syncSource: SyncSource;
   /** The player is blocked behind its alignment overlay. */
   waiting: boolean;
   onRetry: () => void;
@@ -66,11 +73,9 @@ export function AlignmentStatus({
     () => readSettings(songId),
     () => "[]",
   );
-  const [dtwStatus, dtwMessage, mapStatus] = JSON.parse(settings) as [
-    string?,
-    string?,
-    string?,
-  ];
+  const [dtwStatus, dtwMessage, dtwReason, mapStatus, places] = JSON.parse(
+    settings,
+  ) as [string?, string?, string?, string?, number?];
   const job = useAlignmentJob(songId);
   const capability = useAlignCapability();
   const account = useAccount();
@@ -88,18 +93,24 @@ export function AlignmentStatus({
 
   let status: Status | null = null;
   if (waiting) status = null;
-  else if (running && syncSource === "dtw") status = { kind: "improving" };
+  else if (running && (syncSource === "dtw" || syncSource === "anchors")) {
+    status = { kind: "improving" };
+  }
   else if (syncSource === "offset" && !running) {
+    // One place lined up by hand says where the song starts. A tab the aligner found
+    // doesn't fit won't fit the next time either.
+    const byHand = !!places || dtwReason === "mismatch";
     status = {
       kind: "approximate",
-      reason:
-        dtwMessage ??
-        (browserOnly && capability.mode === "dispatch"
-          ? "This song is only in this browser. Save it to your account from the library to align it."
-          : dtwStatus === "failed"
-            ? "Alignment failed."
-            : "This song isn't aligned yet."),
-      retry: canRun,
+      reason: places
+        ? "Only one place is lined up. Do the same with a note near the end."
+        : (dtwMessage ??
+          (browserOnly && capability.mode === "dispatch"
+            ? "This song is only in this browser. Save it to your account from the library to align it."
+            : dtwStatus === "failed"
+              ? "Alignment failed."
+              : "This song isn't aligned yet.")),
+      action: byHand ? "by-hand" : canRun ? "retry" : null,
     };
   } else if (syncSource === "dtw" && mapStatus === "low-confidence") {
     status = { kind: "low-confidence" };
@@ -134,12 +145,7 @@ export function AlignmentStatus({
               sure.
             </span>
           </span>
-          <Link
-            href={`/sync-debug/${encodeURIComponent(songId)}`}
-            className={cn(buttonVariants({ variant: "plain", size: "sm" }), "shrink-0")}
-          >
-            Check
-          </Link>
+          <ByHandLink songId={songId}>Check</ByHandLink>
         </>
       ) : (
         <span className="line-clamp-2 min-w-0" title={status.reason}>
@@ -147,7 +153,10 @@ export function AlignmentStatus({
           <span className="text-ink-muted">{status.reason}</span>
         </span>
       )}
-      {status.kind === "approximate" && status.retry && (
+      {status.kind === "approximate" && status.action === "by-hand" && (
+        <ByHandLink songId={songId}>Line up by hand</ByHandLink>
+      )}
+      {status.kind === "approximate" && status.action === "retry" && (
         <Button
           variant="plain"
           size="sm"
@@ -167,5 +176,17 @@ export function AlignmentStatus({
         <X className="h-4 w-4" strokeWidth={2} />
       </Button>
     </div>
+  );
+}
+
+/** The page where notes of the tab are matched to the recording by hand. */
+function ByHandLink({ songId, children }: { songId: string; children: string }) {
+  return (
+    <Link
+      href={`/sync-debug/${encodeURIComponent(songId)}`}
+      className={cn(buttonVariants({ variant: "plain", size: "sm" }), "shrink-0")}
+    >
+      {children}
+    </Link>
   );
 }

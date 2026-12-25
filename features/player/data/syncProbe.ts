@@ -1,5 +1,6 @@
 "use client";
 
+import type { SyncSource } from "./buildSyncMap";
 import type { SyncMap } from "./syncMap";
 
 /**
@@ -24,7 +25,7 @@ export interface SyncProbeRow {
 
 export interface SyncProbeReport {
   method: string;
-  source: "dtw" | "offset" | "none";
+  source: SyncSource;
   pointCount: number;
   scoreDurationSec: number;
   audioDurationSec: number;
@@ -41,7 +42,7 @@ const DEFAULT_FRACTIONS = [0, 0.25, 0.5, 0.75, 1];
 export function probeSyncMap(
   map: SyncMap,
   opts: {
-    source: "dtw" | "offset" | "none";
+    source: SyncSource;
     scoreDurationSec: number;
     audioDurationSec: number;
     fractions?: number[];

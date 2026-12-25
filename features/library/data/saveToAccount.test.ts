@@ -103,6 +103,21 @@ describe("saveSongToAccount", () => {
     expect(queueAlignment).not.toHaveBeenCalled();
   });
 
+  // Work done by hand. The aligner starts from it, now that it can reach the song.
+  it("takes places lined up by hand along, and aligns between them", async () => {
+    const { store, saveSongToAccount } = await load();
+    store.upsertSyncAnchor("monster", { scoreTime: 0, audioTime: 1.2 });
+    store.upsertSyncAnchor("monster", { scoreTime: 200, audioTime: 201.5 });
+
+    const id = await saveSongToAccount("monster");
+
+    expect(store.getAudioSync(id)?.syncMap?.anchors).toHaveLength(2);
+    expect(store.getAudioSync(id)?.dtwStatus).toBe("ready");
+    expect(queueAlignment).toHaveBeenCalledWith(
+      expect.objectContaining({ songId: id, force: true }),
+    );
+  });
+
   it("leaves the song untouched when the upload fails", async () => {
     const { store, saveSongToAccount } = await load();
     uploadSongToAccount.mockRejectedValue(new Error("offline"));

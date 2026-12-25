@@ -14,6 +14,7 @@ import {
   type SyncAnchor,
 } from "@/features/library/data/songStore";
 import { useAccount } from "@/lib/supabase/useAccount";
+import type { SyncSource } from "@/features/player/data/buildSyncMap";
 import type { SyncMap } from "@/features/player/data/syncMap";
 import type { SyncVerifyReport } from "@/features/player/data/syncVerify";
 import { useAlignCapability } from "@/features/player/data/alignCapability";
@@ -26,7 +27,7 @@ interface SyncDiagnosticsProps {
   map: SyncMap | null;
   method: string;
   /** Which mapping is actually driving playback right now. */
-  syncSource: "dtw" | "offset" | "none";
+  syncSource: SyncSource;
   /** Set when a stored map was rejected and we silently degraded. */
   syncWarning?: string;
   scoreDurationSec: number;
@@ -225,16 +226,18 @@ export function SyncDiagnostics({
           "rounded-md px-3 py-2 text-xs font-semibold",
           syncSource === "dtw"
             ? "bg-accent/15 text-accent"
-            : syncSource === "offset"
+            : syncSource !== "none"
               ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
               : "bg-red-500/15 text-red-700 dark:text-red-400",
         )}
       >
         {syncSource === "dtw"
           ? "Nonlinear DTW map ACTIVE"
-          : syncSource === "offset"
-            ? "FALLBACK: linear offset map (no DTW)"
-            : "No sync map yet"}
+          : syncSource === "anchors"
+            ? "Lined up by hand (no DTW)"
+            : syncSource === "offset"
+              ? "FALLBACK: linear offset map (no DTW)"
+              : "No sync map yet"}
       </div>
       {syncWarning && (
         <p className="rounded-md bg-red-500/10 px-3 py-2 text-xs leading-snug text-red-700 dark:text-red-400">

@@ -6,12 +6,12 @@
  *
  *   node scripts/align-report.mjs <songId>
  *
- * Writes `sync_map.lastRun = { state: "failed", message, at, url }` and keeps
+ * Writes `sync_map.lastRun = { state: "failed", message, reason, at, url }` and keeps
  * the rest of `sync_map`: a song that already has a map goes on playing on it.
  * A song without one gets `points: []`, which every reader treats as no map.
  *
  * Environment: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and optionally
- * ALIGN_ERROR_FILE (the reason align-song.mjs wrote) and RUN_URL.
+ * ALIGN_ERROR_FILE (what align-song.mjs wrote: `{ message, reason }`) and RUN_URL.
  */
 
 import { readFile } from "node:fs/promises";
@@ -24,13 +24,16 @@ if (!songId || !url || !key) {
   process.exit(2);
 }
 
-const reason = process.env.ALIGN_ERROR_FILE
-  ? (await readFile(process.env.ALIGN_ERROR_FILE, "utf8").catch(() => "")).trim()
+const written = process.env.ALIGN_ERROR_FILE
+  ? await readFile(process.env.ALIGN_ERROR_FILE, "utf8").catch(() => "")
   : "";
-const message =
-  reason.slice(0, 500) ||
-  // No reason means it died before aligning: installing, or a lost runner.
-  "The alignment run failed before it could start aligning. Try again.";
+const { message, reason } = written
+  ? JSON.parse(written)
+  : {
+      // Nothing written means it died before aligning, while installing.
+      message: "The alignment run failed before it could start aligning. Try again.",
+      reason: "interrupted",
+    };
 
 const headers = { apikey: key, Authorization: `Bearer ${key}` };
 const row = `${url}/rest/v1/songs?id=eq.${encodeURIComponent(songId)}`;
@@ -49,7 +52,8 @@ try {
         ...(song.sync_map ?? { points: [] }),
         lastRun: {
           state: "failed",
-          message,
+          message: message.slice(0, 500),
+          reason,
           at: Date.now(),
           url: process.env.RUN_URL || undefined,
         },

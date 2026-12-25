@@ -496,7 +496,7 @@ export interface StoredSyncMap {
    * refiner can be told which regions are already trusted.
    */
   anchors?: SyncAnchor[];
-  /** e.g. "offset", "dtw:mrmsdtw", "dtw:mrmsdtw+anchors". */
+  /** e.g. "offset", "dtw:mrmsdtw", "dtw:mrmsdtw+anchors", or "anchor-only" with no `points`. */
   method: string;
   status: "ok" | "low-confidence";
   /** Score length the map was generated against, for staleness detection. */
@@ -522,6 +522,28 @@ export function syncMapStamp(map: StoredSyncMap): number {
   return map.updatedAt ?? map.createdAt;
 }
 
+/** The aligner solved this map. */
+export function isSolvedMap(map: StoredSyncMap | null | undefined): boolean {
+  return (map?.points?.length ?? 0) >= 2;
+}
+
+/**
+ * Good enough to play on: solved, or lined up by hand in at least two places. One
+ * place says where the song starts, but not how fast the recording goes.
+ */
+export function isPlayableMap(map: StoredSyncMap | null | undefined): boolean {
+  return isSolvedMap(map) || (map?.anchors?.length ?? 0) >= 2;
+}
+
+/**
+ * Why a song has no map. It decides whether trying again can help.
+ *
+ * - `mismatch`: the aligner compared the tab with the recording and they don't fit.
+ *   It would say the same again.
+ * - `interrupted`: the run was cut off, which says nothing about the song.
+ */
+export type AlignFailure = "mismatch" | "interrupted";
+
 export interface AudioSyncSettings {
   /** mp3 lead-in offset in ms — the fallback/manual mapping (offset + global fit). */
   offsetMs: number;
@@ -542,9 +564,14 @@ export interface AudioSyncSettings {
    * so the player can still say so after a reload.
    */
   dtwMessage?: string;
+  /** What `dtwMessage` comes down to, when it is known. */
+  dtwReason?: AlignFailure;
   /** Server time the current CI run was requested; maps older than it are stale. */
   dtwQueuedAt?: number;
-  /** Aligner version this device last re-aligned the song for, so it asks once. */
+  /**
+   * Aligner version this device last asked for the song and will get an answer from,
+   * so it asks once. A run that was cut off doesn't count.
+   */
   realignedFor?: number;
   /** Persisted "original recording" channel state. */
   backingVol?: number;
@@ -613,9 +640,11 @@ export function patchAudioSync(
   // `in` rather than a truthiness test: clearing the map is a change to push
   // too, and it arrives as an explicit `syncMap: undefined`.
   if ("syncMap" in patch) {
-    const map =
-      patch.syncMap && patch.syncMap.points.length >= 2 ? patch.syncMap : null;
-    void saveSyncMapToAccount(songId, map).catch((err) => {
+    // Places lined up by hand are saved without a solved map too: a run on CI reads
+    // them from there.
+    const map = patch.syncMap;
+    const keep = isSolvedMap(map) || !!map?.anchors?.length;
+    void saveSyncMapToAccount(songId, (keep && map) || null).catch((err) => {
       console.error("[songStore] could not save sync map to account", err);
     });
   }
@@ -632,6 +661,7 @@ export function applyRemoteSyncMap(songId: string, map: StoredSyncMap): void {
     offsetMs: 0,
     dtwStatus: "ready",
     dtwMessage: undefined,
+    dtwReason: undefined,
     dtwQueuedAt: undefined,
   });
 }

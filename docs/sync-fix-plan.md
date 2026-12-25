@@ -30,6 +30,8 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | 2.1 Jumps in mp3s | 40 jumps and 12 loop passes while playing, in two variable-bitrate songs: all within 1 ms. It was up to 1.1 s |
 | 2.2 Practice view clock | Within 2 ms after each of 20 starts. Without the fix it ran 67-91 ms ahead in the same test |
 | 2.3 Reference synth | 25 starts and jumps in the player: 0.2 ms from the recording, 95% within 10, from a third of a second in. Before that, typically 3 ms, but up to 80 on the slow test machine |
+| 4.2 A refused song | The player gives the reason with both lengths ("The tab (2:57) and the recording (3:14) don't match") and links to lining it up by hand. That page didn't work for a song with no map: a place set by hand moved only two seconds either side of it, and never reached the account. Now the tab runs straight from one place to the next. In the app, on MIRROR, two clicks took it from 1.3 s out to within 45 ms, and running the aligner from there to within 5 |
+| 4.3 A dropped connection | It isn't stored as a failure any more and is tried again on the next open. It no longer uses up the one re-run after an aligner update either. Tested with a stand-in aligner and Supabase |
 | Housekeeping: tests | The three tests that needed `monster.gp` build a small tab themselves. All 1187 tests pass on a fresh checkout |
 
 ## What only you can do

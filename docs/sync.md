@@ -33,7 +33,10 @@ play  <audio> is the clock. alphaTab's cursor follows it through the map.
       AudioClock gives scoring, metronome and synth the same position to the millisecond.
 ```
 
-No map: the player uses the tab's written tempo from 0:00, which is seconds out.
+No map: the player uses the tab's written tempo from 0:00, which is seconds out. It says
+why, and links a song the aligner refused to `/sync-debug/<id>`, for lining it up by hand:
+the tab then runs straight from one place set there to the next. Two places are enough to
+play on. "Run the aligner again" on that page starts from them, on the live site too.
 
 ## How good it is
 
@@ -81,6 +84,8 @@ Songsterr lets another site's pages search it. If not, the import dialog offers 
   milliseconds, which adds up to half a second over a song.
 - **The second pass searches near the first.** Searching the whole recording jumped one
   song 8 s to the wrong place.
+- **A run that was cut off is not a refusal** (`dtwReason`: `interrupted` or `mismatch`).
+  The first is tried again on the next open. The second would only end the same way.
 - **A wrong map is worse than none.** Never loosen what is refused without running
   `stress.py`, which also tries wrong songs.
 

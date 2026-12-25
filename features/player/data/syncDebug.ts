@@ -1,5 +1,6 @@
 "use client";
 
+import type { SyncSource } from "./buildSyncMap";
 import type { SyncMap } from "./syncMap";
 import { probeSyncMap, type SyncProbeReport } from "./syncProbe";
 import { readSyncDiagnosticsFlag } from "./syncDiagnosticsFlag";
@@ -38,7 +39,7 @@ interface Deps {
   getMap: () => SyncMap | null;
   getScoreTimeSec: () => number;
   getAudioTimeSec: () => number;
-  getSource?: () => "dtw" | "offset" | "none";
+  getSource?: () => SyncSource;
   getScoreDurationSec?: () => number;
   getAudioDurationSec?: () => number;
   /**

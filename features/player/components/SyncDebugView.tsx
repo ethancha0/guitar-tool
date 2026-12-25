@@ -658,6 +658,15 @@ export function SyncDebugView({ songId }: { songId: string }) {
             </label>
           </div>
 
+          {syncSource !== "dtw" && (
+            <p className="text-sm text-ink">
+              <span className="font-semibold">Line this song up by hand.</span>{" "}
+              Click the first note in the tab, then Shift+click where you hear it
+              in the recording. Do the same with a note near the end. The tab runs
+              straight from one place to the next, so add another wherever it
+              drifts.
+            </p>
+          )}
           <p className="text-xs text-ink-muted">
             A fret number should sit directly above the attack it plays. Click a
             note to select it, then Shift+click its peak in the waveform to
@@ -685,6 +694,7 @@ export function SyncDebugView({ songId }: { songId: string }) {
             songId={songId}
             tabData={song?.tabData}
             audioBlob={audioBlob}
+            audioDurationSec={buffer.duration}
             timeline={timeline}
             syncMap={syncMap}
             anchors={anchors}

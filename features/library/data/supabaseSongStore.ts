@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { putBackingAudio } from "@/features/player/data/audioStore";
 import { bytesToBase64 } from "./tabFile";
-import type { ImportedSong, StoredSyncMap } from "./songStore";
+import type { AlignFailure, ImportedSong, StoredSyncMap } from "./songStore";
 import type { YouTubeSearchResult } from "@/lib/youtube/types";
 
 const BUCKET = "song-files";
@@ -359,6 +359,8 @@ export async function saveSyncMapToAccount(
 export interface AlignmentRunRecord {
   state: "failed";
   message: string;
+  /** What `message` comes down to, when the run could tell. */
+  reason?: AlignFailure;
   /** Runner clock, epoch ms. */
   at: number;
   url?: string;
@@ -386,9 +388,12 @@ export async function fetchAlignmentFromAccount(
   const { lastRun, ...map } = data.sync_map as StoredSyncMap & {
     lastRun?: AlignmentRunRecord;
   };
+  // A failure on a song with no map leaves `points: []` behind. That is no map, unless
+  // it was lined up by hand.
+  const something =
+    Array.isArray(map.points) && (map.points.length >= 2 || !!map.anchors?.length);
   return {
-    // A failure on a song with no map leaves `points: []` behind.
-    map: Array.isArray(map.points) && map.points.length >= 2 ? map : null,
+    map: something ? map : null,
     lastRun: lastRun?.state === "failed" ? lastRun : null,
   };
 }

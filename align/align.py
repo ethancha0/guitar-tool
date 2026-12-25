@@ -207,6 +207,12 @@ def stdout_to_stderr():
         sys.stdout = saved
 
 
+def clock(sec: float) -> str:
+    """Seconds as the player shows them: 205 -> 3:25."""
+    whole = int(round(sec))
+    return f"{whole // 60}:{whole % 60:02d}"
+
+
 def die(out_path: str, message: str, stage: str = "align") -> None:
     doc = {"status": "failed", "stage": stage, "message": message}
     try:
@@ -933,9 +939,10 @@ def main() -> None:
         # Obvious-failure guards: refuse to emit a misleading map.
         if dtw_unreliable or unreliable(diag):
             status = "failed"
+            # Shown in the player as it is.
             message = (
-                "Alignment looks unreliable (unstable warping path). The score and "
-                "recording may be different songs or the arrangements differ a lot."
+                f"The tab ({clock(score_end or ref_len)}) and the recording "
+                f"({clock(rec_len)}) don't match. They may be different versions."
             )
         elif diag.get("refineAmbiguousShare", 0) > AMBIGUOUS_SHARE_LIMIT:
             status = "low-confidence"
@@ -956,6 +963,8 @@ def main() -> None:
             "status": status,
             "method": method,
             "message": message,
+            # The app doesn't offer to try again: the answer would be the same.
+            **({"reason": "mismatch"} if status == "failed" else {}),
             "alignerVersion": ALIGNER_VERSION,
             "featureRate": config.feature_rate,
             "anchorCount": len(anchor_pairs),
