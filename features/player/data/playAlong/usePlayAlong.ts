@@ -465,7 +465,8 @@ export function usePlayAlong(a: Args) {
         if (cancelled) return;
         const out: ScoredNote[] = [];
         tab.notes.forEach((n, id) => {
-          if (!n.pos) return;
+          // What the recording leaves out can't be played along to.
+          if (!n.pos || !map.holds(n.scoreTime)) return;
           out.push({
             id,
             scoreTime: n.scoreTime,

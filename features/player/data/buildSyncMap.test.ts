@@ -146,6 +146,15 @@ describe("buildPlaybackSyncMap", () => {
       expect(syncMap!.scoreTimeToAudioTime(200)).toBeCloseTo(208.03, 6);
     });
 
+    // It ran from 0:00 to the first place, which squeezed the missing start into it.
+    it("keeps its pace when the recording starts later than the tab", () => {
+      const { syncMap } = byHand([20, 8], [120, 108]);
+      expect(syncMap!.scoreTimeToAudioTime(16)).toBeCloseTo(4, 6);
+      expect(syncMap!.scoreTimeToAudioTime(5)).toBe(0);
+      expect(syncMap!.holds(5)).toBe(false);
+      expect(syncMap!.holds(16)).toBe(true);
+    });
+
     it("survives places that contradict each other", () => {
       const { syncMap } = byHand([10, 50], [100, 40]);
       expect(syncMap!.scoreTimeToAudioTime(10)).toBeCloseTo(50, 6);

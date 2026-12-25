@@ -45,10 +45,10 @@ export function runwayBars(startSec: number, barSec: number, ratio: number): num
   return Math.max(0, Math.min(all, Math.floor((LONGEST_RUNWAY_SEC * ratio) / barSec)));
 }
 
-/** Where the recording should be, `t` seconds after beat 1, and how fast it moves there. */
-export function musicAt(map: Pick<SyncMap, "scoreTimeToAudioTime" | "slopeAtScoreTime">, startSec: number, ratio: number, t: number): { at: number; rate: number } {
+/** Where the recording should be, `t` seconds after beat 1, and how fast it moves there. Zero where it has none of the song. */
+export function musicAt(map: Pick<SyncMap, "scoreTimeToAudioTime" | "slopeAtScoreTime" | "holds">, startSec: number, ratio: number, t: number): { at: number; rate: number } {
   const score = startSec + t * ratio;
-  return { at: map.scoreTimeToAudioTime(score), rate: map.slopeAtScoreTime(score) * ratio };
+  return { at: map.scoreTimeToAudioTime(score), rate: map.holds(score) ? map.slopeAtScoreTime(score) * ratio : 0 };
 }
 
 /** The map without its swung sixteenths. The recording is sped up and slowed down along it, and would warble with each of them. */
@@ -104,7 +104,8 @@ export class SongBacking {
       tick: (t) => {
         if (over) return false;
         const want = musicAt(map, startSec, ratio, t);
-        // The song's first bar: the recording hasn't begun yet while the count-in runs.
+        // The song's first bar: the recording hasn't begun yet while the count-in runs. Or
+        // it stopped before the tab does.
         if (want.at <= 0 || !(want.rate > 0)) return false;
         if (!playing) {
           playing = true;

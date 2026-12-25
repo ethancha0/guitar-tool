@@ -81,10 +81,11 @@ export class FakeContext {
     }
   }
 
-  /** The `TrackSynth` notes that started before they were stopped, in order. */
-  heard(): Heard[] {
+  /** The `TrackSynth` notes, or the clicks, that started before they were stopped, in order. */
+  heard(what: "notes" | "clicks" = "notes"): Heard[] {
+    const type = what === "notes" ? "sawtooth" : "square";
     return this.oscillators
-      .filter((o) => o.type === "sawtooth" && o.at < o.until && o.at <= this.currentTime)
+      .filter((o) => o.type === type && o.at < o.until && o.at <= this.currentTime)
       .map((o) => ({ hz: o.frequency.value, at: o.at, until: o.until }))
       .sort((a, b) => a.at - b.at);
   }

@@ -539,7 +539,9 @@ def clip_to_score_end(points, score_end: float, rec_len: float, max_slope_factor
       of the recording, and the audio then finishes before the cursor does.
 
     So: drop the degenerate tail, extrapolate on the *median* slope, and never
-    emit a point at or beyond the recording duration.
+    emit a point at or beyond the recording duration. A recording that stops before
+    the tab does ends the map there, at the song's own pace: squeezing the rest of the
+    tab into what is left made the last beats rush.
     """
     kept = [p for p in points if p["scoreTime"] <= score_end + 1e-6]
     if len(kept) < 2:
@@ -557,21 +559,17 @@ def clip_to_score_end(points, score_end: float, rec_len: float, max_slope_factor
             break
         kept.pop()
 
-    audio_max = rec_len - 0.005
+    # The player folds what is left of the tab into the last few milliseconds.
+    audio_max = rec_len - 0.010
     kept = [p for p in kept if p["audioTime"] <= audio_max]
     if len(kept) < 2:
         return kept
 
     last = kept[-1]
-    if last["scoreTime"] < score_end - 1e-3:
-        terminal = last["audioTime"] + (score_end - last["scoreTime"]) * median
-        if terminal > last["audioTime"] + 1e-3:
-            kept.append(
-                {
-                    "scoreTime": round(score_end, 4),
-                    "audioTime": round(min(terminal, audio_max), 4),
-                }
-            )
+    end = min(score_end, last["scoreTime"] + (audio_max - last["audioTime"]) / median)
+    if end > last["scoreTime"] + 1e-3:
+        terminal = last["audioTime"] + (end - last["scoreTime"]) * median
+        kept.append({"scoreTime": round(end, 4), "audioTime": round(terminal, 4)})
     return kept
 
 

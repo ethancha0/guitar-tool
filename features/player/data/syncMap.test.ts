@@ -254,6 +254,34 @@ describe("SyncMap.withTerminalAnchor (end-of-song regression)", () => {
     expect(last.scoreTime).toBeCloseTo(200, 6);
   });
 
+  // It used to squeeze the 75 s of tab left into the 30 s of recording left.
+  it("keeps its pace to the end of a recording that stops before the tab does", () => {
+    const map = SyncMap.fromPoints([
+      { scoreTime: 0, audioTime: 0 },
+      { scoreTime: 100, audioTime: 120 },
+    ]).withTerminalAnchor(200, 150);
+    expect(map.scoreTimeToAudioTime(120)).toBeCloseTo(144, 6);
+    expect(map.scoreTimeToAudioTime(180)).toBeGreaterThan(149.98);
+    expect(map.audioTimeToScoreTime(149.9)).toBeCloseTo(149.9 / 1.2, 6);
+    expect([0, 60, 124.9].every((t) => map.holds(t))).toBe(true);
+    expect([125.1, 160, 200].some((t) => map.holds(t))).toBe(false);
+  });
+
+  it("reaches the tab's end from a point at the very end of the recording", () => {
+    for (const last of [149.98, 149.99, 149.994, 149.995]) {
+      const map = SyncMap.fromPoints([
+        { scoreTime: 0, audioTime: 0 },
+        { scoreTime: 60, audioTime: 72 },
+        { scoreTime: last / 1.2, audioTime: last },
+      ]).withTerminalAnchor(200, 150);
+      const end = map.points.at(-1)!;
+      expect(end.scoreTime).toBe(200);
+      expect(end.audioTime).toBeLessThan(150);
+      expect(map.holds(last / 1.2)).toBe(true);
+      expect(map.holds(126)).toBe(false);
+    }
+  });
+
   it("is a no-op when the map already reaches the end", () => {
     const base = SyncMap.fromPoints([
       { scoreTime: 0, audioTime: 1 },
@@ -276,6 +304,34 @@ describe("SyncMap.withTerminalAnchor (end-of-song regression)", () => {
       expect(p.audioTime).toBeGreaterThan(prevA);
       prevS = p.scoreTime;
       prevA = p.audioTime;
+    }
+  });
+});
+
+describe("SyncMap.holds", () => {
+  it("leaves out what comes before a recording that starts late", () => {
+    const map = SyncMap.fromPoints([
+      { scoreTime: 8, audioTime: 0.1 },
+      { scoreTime: 100, audioTime: 92.1 },
+    ]);
+    expect([0, 4, 7.8].some((t) => map.holds(t))).toBe(false);
+    // A hair before the first sample is as good as the first sample.
+    expect([7.88, 8, 100].every((t) => map.holds(t))).toBe(true);
+  });
+
+  it("holds all of a song that fits its recording", () => {
+    const [tab, recording] = [200, 230];
+    const maps = [
+      SyncMap.fromConstantOffset(1.2, tab),
+      SyncMap.fromOffset(0, tab, recording),
+      SyncMap.fromPoints([
+        { scoreTime: 0, audioTime: 0 },
+        { scoreTime: 100, audioTime: 101 },
+        { scoreTime: 180, audioTime: 160 },
+      ]).withTerminalAnchor(tab, recording),
+    ];
+    for (const map of maps) {
+      expect([0, 0.5, 120, 199, tab].every((t) => map.holds(t))).toBe(true);
     }
   });
 });

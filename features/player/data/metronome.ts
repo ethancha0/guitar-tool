@@ -150,6 +150,8 @@ const TICK_MS = 50;
 export class SongMetronome {
   private readonly out: GainNode;
   private clicks: MetronomeClick[] = [];
+  /** The clicks that the recording has music for, and when each falls in it. */
+  private mapped: MetronomeClick[] = [];
   private audioTimes: number[] = [];
   private map: SyncMap | null = null;
   private anchor: Anchor | null = null;
@@ -233,9 +235,11 @@ export class SongMetronome {
 
   private remap(): void {
     const map = this.map;
-    this.audioTimes = map
-      ? this.clicks.map((c) => map.scoreTimeToAudioTime(c.scoreTime))
-      : this.clicks.map((c) => c.scoreTime);
+    // Clicks the recording has no music for would all sound at once at its end.
+    this.mapped = map ? this.clicks.filter((c) => map.holds(c.scoreTime)) : this.clicks;
+    this.audioTimes = this.mapped.map((c) =>
+      map ? map.scoreTimeToAudioTime(c.scoreTime) : c.scoreTime,
+    );
     this.reschedule();
   }
 
@@ -275,7 +279,7 @@ export class SongMetronome {
     while (this.next < this.audioTimes.length) {
       const t = this.audioTimes[this.next];
       if (t > horizon) break;
-      const click = this.clicks[this.next];
+      const click = this.mapped[this.next];
       this.next++;
       if (this.stopAt !== null && t > this.stopAt - 0.01) continue;
       const when = a.ctxTime + (t - a.mediaTime) / a.rate;

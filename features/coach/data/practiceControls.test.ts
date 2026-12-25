@@ -50,7 +50,7 @@ describe("the recording follows the click", () => {
     expect(runwayBars(400, 2, 1)).toBe(45);
   });
   /** A band that starts 10 s in and plays a tenth slower than written. */
-  const map = { scoreTimeToAudioTime: (s: number) => 10 + s * 1.1, slopeAtScoreTime: () => 1.1 };
+  const map = { scoreTimeToAudioTime: (s: number) => 10 + s * 1.1, slopeAtScoreTime: () => 1.1, holds: () => true };
   it("is at the same beat whatever the speed", () => {
     expect(musicAt(map, 20, 0.5, 0)).toEqual({ at: 32, rate: 0.55 });
     expect(musicAt(map, 20, 0.5, 4).at).toBeCloseTo(34.2);
@@ -66,6 +66,12 @@ describe("the recording follows the click", () => {
     expect(Math.abs(pos - musicAt(map, 0, 0.75, 8).at)).toBeLessThan(0.02);
     expect(steer(0.1, 1, false).jump).toBe(true);
     expect(steer(-0.4, 1, true).jump).toBe(true);
+  });
+  // What is left of the tab is folded into the recording's last few milliseconds, a rate no browser plays.
+  it("stands still once a recording that stops before the tab does is over", () => {
+    const short = SyncMap.fromConstantOffset(1, 30).withTerminalAnchor(60, 40);
+    expect(musicAt(short, 30, 1, 5).rate).toBeCloseTo(1);
+    expect(musicAt(short, 30, 1, 12).rate).toBe(0);
   });
   it("keeps an even pace through a song that swings", () => {
     const points = [0, 0.25, 0.5, 0.75].flatMap((at) =>

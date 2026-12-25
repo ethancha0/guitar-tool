@@ -14,7 +14,6 @@ instead of adding to them, and keep it under 130 lines.
 | --- | --- |
 | What is being fixed next, and how to tell it's done | [sync-fix-plan.md](sync-fix-plan.md) |
 | The measurements behind this file, and what each import error means | [sync-audit-4.md](sync-audit-4.md) |
-| Why alphaTab needs corrected sync points | [sync-audit-3.md](sync-audit-3.md) |
 | Aligner options, tuning, running it by hand or on GitHub | [align/README.md](../align/README.md) |
 
 ## The path of one song
@@ -94,7 +93,9 @@ Songsterr lets another site's pages search it. If not, the import dialog offers 
 - **Take the position from an `AudioClock`, and leave `settle` on.** `currentTime` read as
   playback starts runs 25-88 ms ahead of the sound, and stays there.
 - **Sync points go through `compensateFlatSyncPoints`.** alphaTab cuts each gap to whole
-  milliseconds, which adds up to half a second over a song.
+  milliseconds, which adds up to half a second over a song ([why](sync-audit-3.md)).
+- **Ask `SyncMap.holds` before you sound or score a note.** What a recording leaves out at
+  its start or end is folded into its first or last milliseconds, all at once.
 - **The second pass looks near the first, then up to 32 beats from its own result.**
   Searching the whole recording at once jumped one song 8 s to the wrong place.
 - **A run that was cut off is not a refusal** (`dtwReason`: `interrupted` or `mismatch`).

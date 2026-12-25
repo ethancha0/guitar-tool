@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { andAtFromTripletFeel, buildClickGrid, firstAtOrAfter, heardBpm } from "./metronome";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  andAtFromTripletFeel,
+  buildClickGrid,
+  firstAtOrAfter,
+  heardBpm,
+  SongMetronome,
+} from "./metronome";
+import { SyncMap } from "./syncMap";
+import { FakeAudio, FakeContext } from "./testing/fakePlayback";
 
 // Two bars of 4/4 at 120 BPM: a beat every 0.5 s.
 const beats = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5];
@@ -97,5 +105,40 @@ describe("firstAtOrAfter", () => {
     expect(firstAtOrAfter([0, 1, 2, 3], 1)).toBe(1);
     expect(firstAtOrAfter([0, 1, 2, 3], 9)).toBe(4);
     expect(firstAtOrAfter([], 0)).toBe(0);
+  });
+});
+
+describe("SongMetronome with the recording", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  const clicksOver = (map: SyncMap, from: number, sec: number) => {
+    const ctx = new FakeContext();
+    const metronome = new SongMetronome(ctx.real);
+    metronome.setClicks(buildClickGrid(beats, bars));
+    metronome.setSyncMap(map);
+    metronome.setEnabled(true);
+    const audio = new FakeAudio(ctx, 0);
+    metronome.attach(audio.real);
+    audio.start(from);
+    ctx.run(sec);
+    return ctx.heard("clicks").map((c) => c.at - audio.heardAt(0));
+  };
+
+  it("clicks on the beats, where the recording has them", () => {
+    const heard = clicksOver(SyncMap.fromConstantOffset(1, 4), 0, 6);
+    expect(heard).toHaveLength(8);
+    heard.forEach((at, i) => expect(at).toBeCloseTo(1 + beats[i], 2));
+  });
+
+  // Every beat it doesn't have maps to its first or last moment.
+  it("doesn't click for what a recording leaves out at its start or end", () => {
+    const stopsEarly = SyncMap.fromConstantOffset(1, 1).withTerminalAnchor(4, 2.7);
+    expect(clicksOver(stopsEarly, 0, 6)).toHaveLength(4);
+    const startsLate = SyncMap.fromPoints([
+      { scoreTime: 2, audioTime: 0.2 },
+      { scoreTime: 4, audioTime: 2.2 },
+    ]);
+    expect(clicksOver(startsLate, 0, 6)).toHaveLength(4);
   });
 });

@@ -589,6 +589,8 @@ export class TrackSynth {
       const audioTime = map.scoreTimeToAudioTime(note.scoreTime);
       if (audioTime > horizon) break;
       this.nextIndex++;
+      // Notes the recording leaves out would all sound at once at its start or end.
+      if (!map.holds(note.scoreTime)) continue;
       if (this.stopAt !== null && audioTime > this.stopAt - 0.01) continue;
 
       const when = anchor.ctxTime + (audioTime - anchor.mediaTime) / anchor.rate;

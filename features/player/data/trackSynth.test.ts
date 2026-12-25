@@ -342,6 +342,15 @@ describe("TrackSynth with the recording", () => {
     expect(heard().map((h) => [h.note, h.late])).toEqual([[10.5, 0], [11, 0], [11.5, 0]]);
   });
 
+  // They all map to its last few milliseconds, where they would sound at once.
+  it("leaves out the notes after the end of a recording that stops early", () => {
+    const { synth, audio, heard } = play([10.5, 11.5, 12, 12.5], 0);
+    synth.setSyncMap(SyncMap.fromConstantOffset(2, 8).withTerminalAnchor(300, 11));
+    audio.start(10);
+    ctx.run(3);
+    expect(heard().map((h) => h.note)).toEqual([10.5]);
+  });
+
   it("moves what is queued when the map changes, and keeps what sounds", () => {
     const { synth, audio, heard } = play([10.5, 10.8], 0);
     audio.start(10);

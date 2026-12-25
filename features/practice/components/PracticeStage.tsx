@@ -891,7 +891,8 @@ export function PracticeStage({
         if (!diagOpenRef.current) {
           const hitWindow = settingsRef.current.hitWindowSec;
           const missed = notesRef.current.filter(
-            (n) => n.state === null && now > n.t + hitWindow,
+            // A recording that stops before the tab does can't make you miss the rest.
+            (n) => n.state === null && now > n.t + hitWindow && map.holds(n.t),
           );
           if (missed.length > 0) {
             const missedIds = new Set(missed.map((n) => n.id));

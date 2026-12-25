@@ -130,10 +130,12 @@ function mapThroughAnchors(
 
   const points = [...placed];
   if (first.scoreTime > 0.001) {
-    points.unshift({
-      scoreTime: 0,
-      audioTime: Math.max(0, first.audioTime - first.scoreTime * rate),
-    });
+    const start = first.audioTime - first.scoreTime * rate;
+    if (start >= 0) points.unshift({ scoreTime: 0, audioTime: start });
+    // The recording leaves out the start of the tab.
+    else if (first.audioTime > 0.001) {
+      points.unshift({ scoreTime: first.scoreTime - first.audioTime / rate, audioTime: 0 });
+    }
   }
   const end = Math.max(scoreEndSec, last.scoreTime + 1);
   points.push({

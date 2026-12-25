@@ -59,8 +59,15 @@ export class SyncMapError extends Error {
 const EPS = 1e-9;
 /** Keep the terminal sync point this far inside the media duration (seconds). */
 const TERMINAL_EPS = 0.005;
+/**
+ * A last segment this much steeper than the rest is no music: it is the part of the
+ * tab that the recording doesn't have, folded into its last milliseconds.
+ */
+const FOLDED_SLOPE = 0.2;
 /** The typical slope is measured over this much at a time: within a beat, swing bends it. */
 const SLOPE_SPAN_SEC = 4;
+/** A note this little before the recording starts still counts as its first moment. */
+const START_SLACK_SEC = 0.05;
 /** Two score times closer than this are the same vertex. */
 const SAME_TIME_SEC = 1e-3;
 /**
@@ -183,6 +190,34 @@ export class SyncMap {
 
   audioTimeToScoreTime(audioTime: number): number {
     return this.interp(audioTime, "audio");
+  }
+
+  /**
+   * Whether the recording has this moment of the tab. A recording can start later or
+   * stop earlier than the tab does. What it leaves out all maps to its first or last
+   * moment, so nothing should sound or be scored there.
+   */
+  holds(scoreTime: number): boolean {
+    this.held ??= this.heldRange();
+    return scoreTime >= this.held.from && scoreTime <= this.held.until;
+  }
+
+  private held?: { from: number; until: number };
+
+  private heldRange(): { from: number; until: number } {
+    const pts = this.points;
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    const lastStart = pts[pts.length - 2];
+    const lastSlope =
+      (last.audioTime - lastStart.audioTime) / (last.scoreTime - lastStart.scoreTime);
+    const folded = pts.length > 2 && lastSlope < this.medianSlope() * FOLDED_SLOPE;
+    return {
+      from:
+        first.scoreTime -
+        (first.audioTime + START_SLACK_SEC) / this.slopeAtScoreTime(first.scoreTime),
+      until: folded ? lastStart.scoreTime + SAME_TIME_SEC : Infinity,
+    };
   }
 
   /** Local playback-rate ratio d(audioTime)/d(scoreTime) at a score position. */
@@ -381,8 +416,13 @@ export class SyncMap {
    * from the tab — becomes end-of-song drift. Appending an explicit terminal
    * point makes that branch degenerate for the whole musical part of the song.
    *
-   * The terminal audio time is extrapolated with the final local slope, so a
-   * long unnotated outro is left *outside* the mapping instead of stretching it.
+   * The terminal audio time is extrapolated with the typical slope, so a long
+   * unnotated outro is left *outside* the mapping instead of stretching it.
+   *
+   * When the recording stops before the tab does, the curve keeps its pace to the
+   * recording's end. The rest of the tab is folded into the last few milliseconds: it
+   * has to be mapped somewhere, because alphaTab only ends the song (and rewinds a
+   * loop) once its cursor gets there. `holds` tells the two apart.
    */
   withTerminalAnchor(scoreEndSec: number, audioDurationSec?: number): SyncMap {
     const last = this.points[this.points.length - 1];
@@ -393,23 +433,30 @@ export class SyncMap {
     // the recording's outro); using it would fling the terminal point seconds
     // past the end of the song.
     const slope = this.medianSlope();
+    const points = [...this.points];
     let audioEnd = last.audioTime + (scoreEndSec - last.scoreTime) * slope;
     if (
       audioDurationSec != null &&
       Number.isFinite(audioDurationSec) &&
-      audioDurationSec > last.audioTime + 1e-3
+      audioDurationSec > last.audioTime + 3e-3 &&
+      audioEnd > audioDurationSec - TERMINAL_EPS
     ) {
       // Stay strictly inside the media: alphaTab's tail branch divides by
       // (backingTrackDuration − lastSyncTime), which is 0/0 → NaN if our last
       // point sits exactly on the duration.
-      audioEnd = Math.min(audioEnd, audioDurationSec - TERMINAL_EPS);
+      audioEnd = Math.max(audioDurationSec - TERMINAL_EPS, last.audioTime + 2e-3);
+      const audioStop = audioEnd - TERMINAL_EPS;
+      if (audioStop > last.audioTime + 1e-3) {
+        points.push({
+          scoreTime: last.scoreTime + (audioStop - last.audioTime) / slope,
+          audioTime: audioStop,
+        });
+      }
     }
     if (audioEnd <= last.audioTime + 1e-3) return this;
 
-    return new SyncMap(
-      [...this.points, { scoreTime: scoreEndSec, audioTime: audioEnd }],
-      this.diagnostics,
-    );
+    points.push({ scoreTime: scoreEndSec, audioTime: audioEnd });
+    return new SyncMap(points, this.diagnostics);
   }
 
   /** Median local slope — a robust stand-in for the song's tempo ratio. */
@@ -785,7 +832,8 @@ const BEND_SEC = 0.01;
 
 /**
  * The map's own points between `times`, wherever a straight line from one time to the
- * next would miss them: the late sixteenths of a song that swings.
+ * next would miss them: the late sixteenths of a song that swings, and the moment a
+ * recording stops before the tab does.
  */
 function bendsBetween(map: SyncMap, times: readonly number[]): number[] {
   const out: number[] = [];
