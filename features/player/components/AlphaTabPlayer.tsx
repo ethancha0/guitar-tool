@@ -70,6 +70,12 @@ import {
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
 import { decodeAudio } from "@/features/player/data/waveform";
 import { toPlaybackAudio } from "@/features/player/data/playbackAudio";
+import {
+  ALPHATAB_ASSETS,
+  loadAlphaTab,
+  MOBILE_NOTATION_SCALE,
+  MOBILE_STRETCH_FORCE,
+} from "@/features/player/data/alphaTabSetup";
 import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
 import { OffsetSyncGenerator } from "@/features/player/data/syncGenerator";
 import {
@@ -166,32 +172,12 @@ const TabDamageNotice = dynamic(() =>
 /** Gates the console debug handles only; the panel has its own opt-in. */
 const IS_DEV = process.env.NODE_ENV !== "production";
 
-// alphaTab's worker/worklet scripts must be same-origin, so its runtime assets
-// (script, worker, worklet, music font) are copied to `public/alphatab` and
-// served locally. See README.
-const ALPHATAB_ASSETS = "/alphatab";
-
 const OFFSET_CLAMP_MS = 5000;
 const PERSIST_DEBOUNCE_MS = 400;
-/**
- * alphaTab draws at CSS-pixel scale, so on a phone a staff sized for a 1000px
- * sheet leaves fret numbers around 7px tall. Enlarging the notation (and
- * letting alphaTab reflow fewer bars per system) is what makes the tab
- * readable at arm's length — see the Songsterr mobile layout.
- */
-const MOBILE_NOTATION_SCALE = 1.35;
 // alphaTab's space under each line of music, and with room for the counting
 // line ("1 & 2 &") that `CountingOverlay` draws there.
 const SYSTEM_PADDING_DEFAULT = 10;
 const SYSTEM_PADDING_WITH_COUNTS = 24;
-/**
- * alphaTab's Gourlay spacing springs are tuned for a wide sheet, so on a phone
- * a bar of eighth notes stretches across the whole width and a system holds one
- * bar. Weakening the springs packs the notes tighter *without* shrinking the
- * glyphs, which is how Songsterr fits two bars per row at a comparable size.
- */
-const MOBILE_STRETCH_FORCE = 0.55;
-
 /** True for keys that belong to a field or an open dialog, not to the player. */
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -564,35 +550,9 @@ export function AlphaTabPlayer({
 
     (async () => {
       try {
-        const alphaTab = await import("@coderline/alphatab");
+        const alphaTab = await loadAlphaTab();
         if (disposed || !hostRef.current) return;
         alphaTabRef.current = alphaTab;
-
-        // Turbopack rewrites `import.meta.url` inside alphaTab's ESM build so it
-        // fails to recognise itself as a browser module, then falls back to a
-        // classic worker that `importScripts()` an ES module and silently hangs.
-        // Force the module-worker code path and point its worker/worklet lookups
-        // at the copies we serve from `public/alphatab`.
-        const NativeURL = window.URL;
-        const env = alphaTab.Environment as unknown as { webPlatform: number };
-        env.webPlatform = alphaTab.WebPlatform.BrowserModule;
-        Object.defineProperty(alphaTab.Environment, "alphaTabUrl", {
-          configurable: true,
-          get() {
-            return function alphaTabUrl(relative: string, base: string) {
-              if (
-                typeof relative === "string" &&
-                /alphaTab\.(worker|worklet)/.test(relative)
-              ) {
-                return new NativeURL(
-                  `${ALPHATAB_ASSETS}/${relative.replace(/^\.?\//, "")}`,
-                  window.location.origin,
-                );
-              }
-              return new NativeURL(relative, base);
-            };
-          },
-        });
 
         api = new alphaTab.AlphaTabApi(hostRef.current, {
           core: {
