@@ -83,7 +83,7 @@ Not checked: Safari, Firefox, Bluetooth, live recordings, Songsterr, YouTube dow
   up to 1.1 s from where the browser says after a jump. Its WAV copy lands within 1 ms.
 - **Ask Songsterr from the browser, and take its no** (`client.ts`). It refuses servers and
   automated tools. [Its rules](sync-fix-plan.md#songsterrs-rules) allow the search, but not
-  our download or the bookmark. Ask the owner before building on those.
+  our download or the bookmark. The owner knows, and decided to keep both (2026-12-25).
 - **A YouTube download needs Node** (`--js-runtimes`) and a yt-dlp from the last few weeks.
   A search needs neither. YouTube still refuses some cloud machines: then try cookies.
 - **Take the position from an `AudioClock`, and leave `settle` on.** `currentTime` read as

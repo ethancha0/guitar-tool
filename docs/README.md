@@ -24,7 +24,7 @@ alone does not show.
 | UX refresh (not built): prompts for profile and practice history, home, player, logo | [ux-refresh-prompts.md](ux-refresh-prompts.md) | Redesigning the navigation, library, progress page, playback bar or logo |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
 | What each Songsterr or YouTube error means | [sync-audit-4.md, last section](sync-audit-4.md#youtube-search-and-the-songsterr-downloader) | Import errors |
-| What Songsterr lets an app do, and the open question about it | [sync-fix-plan.md, 1.2](sync-fix-plan.md#songsterrs-rules) | `lib/songsterr/`, its bookmark |
+| What Songsterr lets an app do, and what the owner decided | [sync-fix-plan.md, 1.2](sync-fix-plan.md#songsterrs-rules) | `lib/songsterr/`, its bookmark |
 
 ## Keeping them useful
 

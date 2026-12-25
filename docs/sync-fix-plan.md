@@ -26,7 +26,7 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | Item | Result |
 | --- | --- |
 | 1.1 Repeats, endings, grace notes | A repeated section plays as often as Songsterr says, each ending on its own time round, also with three or more of them. Grace notes take no time from the bar. Every bar of the five sample tabs adds up. For a song imported earlier, the player says when its tab is damaged and offers "Get it again": the song keeps its recording, gets the new tab and is lined up again. It works through the bookmark too |
-| 1.2 Songsterr from the browser | Search, track downloads and conversion run in the browser. The search uses the address Songsterr documents for other apps. Our server is only asked for lookups when the browser can't read the answer, and never after a clear no. Then the dialog offers the bookmark, and says that a Guitar Pro file from Songsterr Plus works too. Links that name a revision (`…-tab-s14t5/r77`) are read, and difficulty goes up to 8, not 5. Tried in a real browser, with Songsterr's answers played back from saved files or made after its own description. **Not tried against Songsterr itself**: it refuses the machine this was built on. Its rules also leave [a question for you](#songsterrs-rules) |
+| 1.2 Songsterr from the browser | Search, track downloads and conversion run in the browser. The search uses the address Songsterr documents for other apps. Our server is only asked for lookups when the browser can't read the answer, and never after a clear no. Then the dialog offers the bookmark, and says that a Guitar Pro file from Songsterr Plus works too. Links that name a revision (`…-tab-s14t5/r77`) are read, and difficulty goes up to 8, not 5. Tried in a real browser, with Songsterr's answers played back from saved files or made after its own description. **Not tried against Songsterr itself**: it refuses the machine this was built on. Its rules don't allow the download, and [you decided to keep it](#songsterrs-rules) |
 | 1.3 YouTube on the live site | Every call gives yt-dlp Node to work with. The worker logs its warnings, names its version with each error, and has it update itself once a day. Its self-update is tried only with a stand-in. **Searching works against the real YouTube**: from the app's dialog, through the worker, 8 results in under 3 s. A download couldn't be tried, because YouTube took the machine this was built on for a robot, whichever version asked. The worker can meet the same ([5.10](#phase-5-suspected-not-proven)). **Live once you deploy the worker** |
 | 1.4 YouTube on a development machine | A search takes the results as listed, so one bad video no longer fails it, and keeps them when yt-dlp ends with an error. Against the real YouTube that takes under 2 s. It took 9.6, because every video was opened. An installed yt-dlp comes before the bundled one. The year next to a result is gone, because the list doesn't have it |
 | 1.5 Say what went wrong | The dialog names parts that didn't download, with "Try again", and above all the part you picked. It also names bars of that part that don't add up. A link to one revision gets that revision. When Songsterr doesn't answer, YouTube is searched for the same words anyway. "Blocked" and "out of date" are two messages |
@@ -56,7 +56,7 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 
 | | What | Decides |
 | --- | --- | --- |
-| j | Decide if the app may take tabs from Songsterr without a Plus plan. [What its rules say](#songsterrs-rules) | Whether the download and the bookmark stay |
+| j | ~~Decide if the app may take tabs from Songsterr without a Plus plan~~ Decided: [they stay](#songsterrs-rules) | Whether the download and the bookmark stay |
 | a | Merge the branch, and deploy the YouTube worker (the command is under 1.3). Then, on the live site, search Songsterr once, search YouTube once and import from YouTube once. If one fails, note exactly what it says, and open the worker's health page (`https://learn-guitar-ytdlp.fly.dev/health`, going by `fly.toml`) | Whether 1.2 and 1.3 work on the live site. From the machine this was built on, only YouTube's search could be tried |
 | b | Only if the Songsterr search fails: with the app open, run the line below in the browser console and note what it prints | Whether Songsterr turns browsers away too |
 | c | ~~Send BRB: the tab and the recording~~ Sent, and it lines up | Whether 3.1 can ship |
@@ -122,12 +122,12 @@ updated the day before, say:
 - Going around Plus breaks its terms, and can cost you your access.
 
 The app's search keeps to that. The download reads raw tab data, and so does the bookmark,
-from the page you have open. Both were built before these rules could be read. So either:
+from the page you have open. Both were built before these rules could be read.
 
-- **Take them out.** The dialog would find the song and open its page. You download the
-  Guitar Pro file there, with Plus, and choose it in the app. Choosing a file works today,
-  and it skips our converter, where most of the import faults were.
-- **Keep them** for your own practice, knowing the above.
+**Decided on 2026-12-25: both stay,** for the owner's own practice, knowing the above. The
+other choice was to take them out. The dialog would then find the song and open its page,
+and the owner would download the Guitar Pro file there with Plus and choose it in the app.
+That works today too.
 
 ### 1.3 YouTube on the live site
 
