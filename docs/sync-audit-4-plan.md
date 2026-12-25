@@ -1,7 +1,7 @@
 # Sync audit 4: plan
 
-_Status: plan only, written 2026-12-25. Nothing here has been fixed. Results go in
-`sync-audit-4.md`._
+_Status: carried out 2026-12-25 on three songs. Results are in
+[sync-audit-4.md](sync-audit-4.md)._
 
 **Question:** when the player hears a bass note in the recording, how far away is
 that note on the tab, and what would bring it closer?
