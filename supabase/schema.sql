@@ -348,3 +348,18 @@ create policy "Users manage their song cuts"
   to authenticated
   using (user_id = (select auth.uid()))
   with check (user_id = (select auth.uid()));
+
+-- Since 2026-10-30 Supabase opens no new table to the app by itself, so each one is
+-- opened here. The policies above still decide which rows a user can reach.
+grant select, insert, update, delete on
+  public.songs,
+  public.practice_sessions,
+  public.practice_days,
+  public.coach_sessions,
+  public.coach_takes,
+  public.coach_weak_spots,
+  public.coach_song_plans,
+  public.song_sections,
+  public.song_cuts
+  to authenticated;
+grant select, insert on public.coach_usage to authenticated;
