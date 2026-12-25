@@ -35,7 +35,7 @@ export function parseDoc(x: unknown): CutsDoc | null {
   };
 }
 
-const sortSections = (s: SongSection[]) =>
+export const sortSections = (s: SongSection[]) =>
   [...s].sort((a, b) => a.startBar - b.startBar || a.endBar - b.endBar);
 
 // --- sections --------------------------------------------------------------
