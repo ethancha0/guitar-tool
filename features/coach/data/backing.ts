@@ -15,6 +15,7 @@
 import { fetchSyncMapFromAccount } from "@/features/library/data/supabaseSongStore";
 import { getAudioSync, type StoredSyncMap } from "@/features/library/data/songStore";
 import { heardAheadSec } from "@/features/player/data/audioClock";
+import { playLikeASong } from "@/features/player/data/audioEngine";
 import { getBackingAudio } from "@/features/player/data/audioStore";
 import { setPreservesPitch } from "@/features/player/data/backingSync";
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
@@ -102,6 +103,8 @@ export class SongBacking {
     let over = false;
     el.pause();
     el.muted = true;
+    // As the click does, or the two are apart.
+    playLikeASong(el);
     return {
       tick: (t) => {
         if (over) return false;

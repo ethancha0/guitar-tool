@@ -103,10 +103,10 @@ SR = 22050
 ALIGNER_VERSION = 4
 #: The finished map is judged on `refineMatch`, how well the tab and the recording match
 #: along it. Under this they aren't the same music, or the map is in the wrong place, and
-#: there is no map. Of 234 pairings the 106 right ones scored 0.189 or more, and the 128
-#: wrong ones 0.111 or less. Right tabs with half of their notes at a wrong pitch still
-#: scored 0.14.
-MATCH_LIMIT = 0.14
+#: there is no map. Right pairings score 0.189 or more (0.214 or more in a later check),
+#: wrong ones 0.111 or less (0.133 or less, of 49 in that check). Right tabs with half of
+#: their notes at a wrong pitch score 0.14, and are refused.
+MATCH_LIMIT = 0.16
 #: Under this the map comes with a warning. None of those pairings fell in between.
 SURE_MATCH = 0.17
 #: The recording is only taken to be in another key when the tab matches this much better

@@ -25,8 +25,10 @@ alone does not show.
 | Song cuts: sections, shortened arrangements, how they play and join | [song-cuts.md](song-cuts.md) | `features/cuts/`, `app/cuts/`, `cut` in `AlphaTabPlayer.tsx`, `songPlaces.ts`, `noBass.ts`, `scripts/mac-audio/`, the `song_sections` and `song_cuts` tables |
 | Sync and imports, in depth: how the parts work together, what is stored where, recipes, traps | [sync-system.md](sync-system.md) | Changing something `sync.md` only touches on |
 | Sync: checking the 2026-12 rebuild independently | [sync-handoff.md](sync-handoff.md) | A chat that didn't build it. It has the claims, how to test them, what is untested, and the text to start with |
+| Sync: what that check found | [sync-review.md](sync-review.md) | Merging the rebuild, or fixing what it lists. Its tools are in `scripts/sync-review/` |
 | Sync: the evidence, and what is planned | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md), [4: scored on real bass lines](sync-audit-4.md) ([its plan](sync-audit-4-plan.md)), [fix plan](sync-fix-plan.md) | Auditing again, or doubting a number in `sync.md` |
 | UX refresh (only practice time and its heatmap are built): prompts for profile and practice history, home, player, logo | [ux-refresh-prompts.md](ux-refresh-prompts.md) | Redesigning the navigation, library, progress page, playback bar or logo |
+| Phones: looping by touch, sliders, volume on iOS | [touch-controls.md](touch-controls.md) | `Slider.tsx`, `useTouchBarSelect.ts`, `LoopControl.tsx`, `useMediaLevel` in `audioEngine.ts` |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
 | What each Songsterr or YouTube error means | [sync-audit-4.md, last section](sync-audit-4.md#youtube-search-and-the-songsterr-downloader) | Import errors |
 | What Songsterr lets an app do, and what the owner decided | [sync-fix-plan.md, 1.2](sync-fix-plan.md#songsterrs-rules) | `lib/songsterr/`, its bookmark |

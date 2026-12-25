@@ -16,10 +16,14 @@
 
 import { useSyncExternalStore } from "react";
 import {
+  applyRemoteSyncMap,
   getAudioSync,
+  hasUnsavedPlaces,
   isPlayableMap,
   isSolvedMap,
+  mergePlaces,
   patchAudioSync,
+  pushSyncMap,
   syncMapStamp,
   type AlignFailure,
   type StoredSyncMap,
@@ -31,10 +35,9 @@ import { getBackingAudio } from "./audioStore";
 import { ALIGNER_VERSION } from "./alignerVersion";
 import {
   fetchAlignmentFromAccount,
-  saveSyncMapToAccount,
   type AccountAlignment,
+  type AlignmentRunRecord,
 } from "@/features/library/data/supabaseSongStore";
-import { applyRemoteSyncMap } from "@/features/library/data/songStore";
 
 /**
  * How long to watch the account row for a map CI is solving, and how often: as
@@ -233,6 +236,7 @@ async function alignByDispatch(
 /** What the account has on the song as this device knows it. Nothing if it can't say. */
 function accountAlignment(songId: string): Promise<AccountAlignment> {
   return fetchAlignmentFromAccount(songId, getAudioSync(songId)?.tab).catch(() => ({
+    known: false,
     map: null,
     lastRun: null,
   }));
@@ -243,18 +247,18 @@ function accountAlignment(songId: string): Promise<AccountAlignment> {
  * stayed on the device until places lined up by hand counted without a map.
  */
 async function shareCorrections(songId: string): Promise<void> {
-  const { syncMap, tab } = getAudioSync(songId) ?? {};
-  if (!syncMap?.anchors?.length) return;
+  const syncMap = getAudioSync(songId)?.syncMap;
+  if (!syncMap?.anchors?.length && !hasUnsavedPlaces(songId)) return;
   const { map: theirs } = await accountAlignment(songId);
-  if (theirs && syncMapStamp(theirs) >= syncMapStamp(syncMap)) return;
-  await saveSyncMapToAccount(songId, syncMap, tab).catch((err) =>
+  if (theirs && syncMap && syncMapStamp(theirs) >= syncMapStamp(syncMap)) return;
+  await pushSyncMap(songId).catch((err) =>
     console.error("[alignmentQueue] could not save the corrections to the account", err),
   );
 }
 
 /** The places lined up by hand, as something to compare. */
-function places(map: StoredSyncMap | undefined): string {
-  return JSON.stringify((map?.anchors ?? []).map((a) => [a.scoreTime, a.audioTime]));
+function places(anchors: readonly SyncAnchor[] | undefined): string {
+  return JSON.stringify((anchors ?? []).map((a) => [a.scoreTime, a.audioTime]));
 }
 
 /**
@@ -278,16 +282,17 @@ async function pollForDispatchedMap(
 ): Promise<AlignmentJob | null> {
   // Counted on this device's clock, which may not agree with the server's.
   const askedAt = Date.now() - waited;
-  const placesThen = places(getAudioSync(songId)?.syncMap);
+  const placesThen = getAudioSync(songId)?.syncMap?.anchors;
   for (;;) {
     const { map, lastRun } = await accountAlignment(songId);
     if (!wanted()) return null;
     if (map && isSolvedMap(map) && map.createdAt > since) {
-      const mine = getAudioSync(songId)?.syncMap;
+      const mine = getAudioSync(songId)?.syncMap?.anchors;
       applyRemoteSyncMap(songId, map);
       // The run may have read the places just before the last one was set here.
-      if (places(mine) !== placesThen && places(mine) !== places(map)) {
-        patchAudioSync(songId, { syncMap: { ...map, anchors: mine?.anchors } });
+      const anchors = mergePlaces(placesThen, mine, map.anchors);
+      if (places(anchors) !== places(map.anchors)) {
+        patchAudioSync(songId, { syncMap: { ...map, anchors } });
       }
       return setJob(songId, {
         state: "done",
@@ -420,6 +425,17 @@ async function alignHere(req: AlignmentRequest, wanted: Wanted): Promise<Alignme
   }
 }
 
+/** A refusal that still holds, and that this device doesn't know of. */
+function refusedByThis(run: AlignmentRunRecord, songId: string): boolean {
+  const { syncMap, dtwReason } = getAudioSync(songId) ?? {};
+  return (
+    run.reason === "mismatch" &&
+    dtwReason !== "mismatch" &&
+    (run.alignerVersion ?? 0) >= ALIGNER_VERSION &&
+    !(syncMap && isSolvedMap(syncMap) && syncMap.createdAt > run.at)
+  );
+}
+
 /**
  * Make sure an opened song ends up with the best mapping there is.
  *
@@ -432,7 +448,8 @@ async function alignHere(req: AlignmentRequest, wanted: Wanted): Promise<Alignme
  * - **A map from an older aligner:** re-align once, playing the old map until
  *   the new one lands, so existing songs pick up improvements.
  * - **A song an older aligner refused:** the same, whether it has no map or was
- *   lined up by hand since.
+ *   lined up by hand since. One that this aligner refused isn't asked about again, on
+ *   any device.
  *
  * This deliberately takes no cancel signal. It used to live in a player effect
  * that cancelled it whenever a dependency changed, and the recording's duration
@@ -446,6 +463,9 @@ export async function recoverAlignment(
 ): Promise<void> {
   if (typeof window === "undefined" || isBusy(songId)) return;
 
+  // A place that couldn't be saved when it was set, for want of a connection.
+  if (hasUnsavedPlaces(songId)) await pushSyncMap(songId).catch(() => {});
+
   const { map: remote, lastRun } = await accountAlignment(songId);
   // Read after the lookup: another run may have finished during it.
   const local = getAudioSync(songId)?.syncMap;
@@ -453,7 +473,8 @@ export async function recoverAlignment(
     remote &&
     (!local ||
       (isPlayableMap(remote) && !isPlayableMap(local)) ||
-      syncMapStamp(remote) > syncMapStamp(local))
+      syncMapStamp(remote) > syncMapStamp(local)) &&
+    !hasUnsavedPlaces(songId)
   ) {
     applyRemoteSyncMap(songId, remote);
   }
@@ -469,6 +490,10 @@ export async function recoverAlignment(
       await resumeDispatchedAlignment(songId);
       return;
     }
+  }
+  // Refused by this aligner when another device asked, so it isn't asked again here.
+  else if (lastRun && refusedByThis(lastRun, songId)) {
+    failed(songId, lastRun.message, lastRun.reason);
   }
 
   const settings = getAudioSync(songId);

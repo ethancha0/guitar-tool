@@ -31,15 +31,15 @@ describe("fetchAlignmentFromAccount", () => {
 
   it("tells a refusal from a map", async () => {
     syncMapOnTheRow = { points: [], lastRun };
-    expect(await fetchAlignmentFromAccount("song")).toEqual({ map: null, lastRun });
+    expect(await fetchAlignmentFromAccount("song")).toEqual({ known: true, map: null, lastRun });
   });
 
   // It was taken for no map, so work done by hand stayed on one device.
   it("returns places lined up by hand, with or without a refusal", async () => {
     syncMapOnTheRow = { ...byHand, lastRun };
-    expect(await fetchAlignmentFromAccount("song")).toEqual({ map: byHand, lastRun });
+    expect(await fetchAlignmentFromAccount("song")).toEqual({ known: true, map: byHand, lastRun });
     syncMapOnTheRow = byHand;
-    expect(await fetchAlignmentFromAccount("song")).toEqual({ map: byHand, lastRun: null });
+    expect(await fetchAlignmentFromAccount("song")).toEqual({ known: true, map: byHand, lastRun: null });
   });
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
 /**
  * The player's Web Audio context, and the two iOS workarounds it needs.
@@ -81,31 +81,39 @@ export function unlockAudio(): AudioContext | null {
 /**
  * Whether this browser honours `HTMLMediaElement.volume`.
  *
- * iOS silently ignores the write, so the check is to set a value and read it
- * back. Measured once and cached: the answer is a property of the platform.
+ * iOS ignores the write, but not at once: reading straight back gives the new
+ * value, and a moment later it is 1 again (measured on iOS 27). So the probe
+ * starts when this module loads and is read later. Until then the answer is
+ * "yes"; `useMediaLevel` re-runs when it changes.
  */
 let mediaVolumeSettable: boolean | null = null;
+const VOLUME_PROBE_MS = 250;
+
+function probeMediaVolume(): void {
+  try {
+    const probe = document.createElement("audio");
+    probe.volume = 0.5;
+    setTimeout(() => {
+      mediaVolumeSettable = Math.abs(probe.volume - 0.5) < 1e-6;
+      notify();
+    }, VOLUME_PROBE_MS);
+  } catch {
+    mediaVolumeSettable = false;
+  }
+}
+
+if (typeof document !== "undefined") probeMediaVolume();
 
 export function mediaVolumeIsSettable(): boolean {
-  if (mediaVolumeSettable !== null) return mediaVolumeSettable;
-  if (typeof document === "undefined") return true;
   // `?webaudio-volume=1` forces the iOS path on a desktop browser, which is the
   // only way to exercise it without a phone in hand.
   if (
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("webaudio-volume") === "1"
   ) {
-    mediaVolumeSettable = false;
     return false;
   }
-  try {
-    const probe = document.createElement("audio");
-    probe.volume = 0.5;
-    mediaVolumeSettable = Math.abs(probe.volume - 0.5) < 1e-6;
-  } catch {
-    mediaVolumeSettable = false;
-  }
-  return mediaVolumeSettable;
+  return mediaVolumeSettable ?? true;
 }
 
 /**
@@ -116,7 +124,7 @@ export function mediaVolumeIsSettable(): boolean {
  * One-way door: once an element has a `MediaElementAudioSourceNode` it *only*
  * plays through the graph, so a suspended context would mute the recording
  * outright. Callers must only do this once the context is running — see
- * `AlphaTabPlayer`.
+ * `useMediaLevel`.
  */
 const captured = new WeakMap<HTMLMediaElement, GainNode>();
 
@@ -137,6 +145,17 @@ export function captureMediaElement(audio: HTMLMediaElement): GainNode | null {
   }
 }
 
+/**
+ * For clicks that a delay is measured or a player is scored with: send them the way the
+ * player sends songs here. A song that goes through the context is heard later than the
+ * element says, so a delay measured on one way is wrong for the other.
+ */
+export function playLikeASong(audio: HTMLMediaElement): void {
+  if (!mediaVolumeIsSettable() && getAudioContext()?.state === "running") {
+    captureMediaElement(audio);
+  }
+}
+
 /** Its sound goes through the shared context, so it is in step with what else plays there. */
 export function playsThroughContext(audio: HTMLMediaElement): boolean {
   return captured.has(audio);
@@ -154,4 +173,55 @@ export function useAudioContextState(): string {
     };
   }, []);
   return state;
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** {@link mediaVolumeIsSettable}, for what has to be done again once the probe has answered. */
+export function useMediaVolumeSettable(): boolean {
+  return useSyncExternalStore(subscribe, mediaVolumeIsSettable, () => true);
+}
+
+/**
+ * Keep an `<audio>` element at `level` (0 to 1), whatever the platform.
+ *
+ * Where `audio.volume` is ignored (iOS), the element is routed through a
+ * `GainNode` the first time the context is running, and the level is set there
+ * from then on. `reapply` is anything else that may have reset the volume.
+ */
+export function useMediaLevel(
+  audioRef: RefObject<HTMLMediaElement | null>,
+  level: number,
+  hasAudio: boolean,
+  reapply?: unknown,
+): void {
+  const state = useAudioContextState();
+  const settable = useMediaVolumeSettable();
+  const gainRef = useRef<GainNode | null>(null);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (gainRef.current) {
+      const now = getAudioContext()?.currentTime ?? 0;
+      gainRef.current.gain.setTargetAtTime(level, now, 0.015);
+      return;
+    }
+    if (settable) {
+      audio.volume = level;
+      return;
+    }
+    if (!hasAudio || state !== "running") return;
+    const gain = captureMediaElement(audio);
+    if (!gain) return;
+    gain.gain.value = level;
+    gainRef.current = gain;
+    // Only the gain node attenuates from now on.
+    audio.volume = 1;
+  }, [audioRef, level, hasAudio, reapply, state, settable]);
 }

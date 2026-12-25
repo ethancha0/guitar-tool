@@ -332,11 +332,13 @@ export async function replaceTabInAccount(
  * open would helpfully restore the very thing the user just discarded.
  *
  * `tab` is the tab the map is for. Nothing is saved once the song has another.
+ * `lastRun` is the failed run on the row, which this would otherwise wipe.
  */
 export async function saveSyncMapToAccount(
   songId: string,
   map: StoredSyncMap | null,
   tab?: string,
+  lastRun?: AlignmentRunRecord | null,
 ): Promise<void> {
   if (!isSupabaseConfigured()) return;
   const supabase = createClient();
@@ -345,7 +347,10 @@ export async function saveSyncMapToAccount(
   } = await supabase.auth.getUser();
   if (!user) return;
 
-  const write = supabase.from("songs").update({ sync_map: map }).eq("id", songId);
+  const write = supabase
+    .from("songs")
+    .update({ sync_map: lastRun ? { points: [], ...map, lastRun } : map })
+    .eq("id", songId);
   const { error } = await (tab ? write.eq("tab_path", tab) : write);
 
   if (error && isMissingColumn(error, "sync_map")) {
@@ -367,25 +372,29 @@ export interface AlignmentRunRecord {
   message: string;
   /** What `message` comes down to, when the run could tell. */
   reason?: AlignFailure;
+  /** `ALIGNER_VERSION` of the aligner that refused it. Older runs didn't say. */
+  alignerVersion?: number;
   /** Runner clock, epoch ms. */
   at: number;
   url?: string;
 }
 
 export interface AccountAlignment {
+  /** The account has this song, with this tab. */
+  known: boolean;
   map: StoredSyncMap | null;
   lastRun: AlignmentRunRecord | null;
 }
 
 /**
  * A song's alignment as the account has it: its map and its last failed run. Neither,
- * if the song has another tab there than `tab`.
+ * if the song has another tab there than `tab`. Throws when the account can't be read.
  */
 export async function fetchAlignmentFromAccount(
   songId: string,
   tab?: string,
 ): Promise<AccountAlignment> {
-  const none = { map: null, lastRun: null };
+  const none = { known: false, map: null, lastRun: null };
   if (!isSupabaseConfigured()) return none;
   const supabase = createClient();
   const {
@@ -394,7 +403,9 @@ export async function fetchAlignmentFromAccount(
   if (!user) return none;
 
   const { data, error } = await selectSongRow(songId);
-  if (error || !data?.sync_map || (tab && data.tab_path !== tab)) return none;
+  if (error && error.code !== "PGRST116") throw error;
+  if (!data || (tab && data.tab_path !== tab)) return none;
+  if (!data.sync_map) return { ...none, known: true };
   const { lastRun, ...map } = data.sync_map as StoredSyncMap & {
     lastRun?: AlignmentRunRecord;
   };
@@ -403,6 +414,7 @@ export async function fetchAlignmentFromAccount(
   const something =
     Array.isArray(map.points) && (map.points.length >= 2 || !!map.anchors?.length);
   return {
+    known: true,
     map: something ? map : null,
     lastRun: lastRun?.state === "failed" ? lastRun : null,
   };

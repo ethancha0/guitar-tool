@@ -21,6 +21,7 @@ vi.mock("./audioStore", () => ({ getBackingAudio: () => getBackingAudio() }));
 vi.mock("@/features/library/data/supabaseSongStore", () => ({
   fetchSyncMapFromAccount: () => fetchSyncMapFromAccount(),
   fetchAlignmentFromAccount: async () => ({
+    known: true,
     map: await fetchSyncMapFromAccount(),
     lastRun,
   }),

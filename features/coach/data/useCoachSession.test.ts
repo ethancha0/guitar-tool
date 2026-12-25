@@ -8,7 +8,7 @@ import type { LiveEvent, LiveRequest } from "./protocol";
 vi.mock("react", async () => await import("./testing/miniReact"));
 vi.mock("@/features/player/data/audioEngine", async () => {
   const { audioContext } = await import("./testing/world");
-  return { getAudioContext: () => audioContext, unlockAudio: () => audioContext, playsThroughContext: () => false };
+  return { getAudioContext: () => audioContext, unlockAudio: () => audioContext, playLikeASong: () => undefined, playsThroughContext: () => false };
 });
 vi.mock("./coachApi", async () => {
   const { world } = await import("./testing/world");

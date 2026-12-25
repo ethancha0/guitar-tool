@@ -56,7 +56,7 @@ Targets at bass notes: median 10, 90% within 25. On Nemo and If I Don't Text You
 what is left there is the player's own timing, which the tab shouldn't follow. The cursor
 is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60 loose. At a virtual
 sound card, in Chromium, clicks and takes are within 10 ms of the recording, the synth within
-15, and beat 1 after a count-in, or anything with a slowed song, within 20.
+15, and beat 1 after a count-in, or anything with a slowed song, within 20 (one count-in of 16 was 26 early).
 With a fifth of the tab's notes at a wrong pitch, a fifth moved and a fifth missing, all
 seven still lined up, two of them with about 4% of the beats out.
 
@@ -102,8 +102,14 @@ Not checked: Safari, Firefox, iPhones, real Bluetooth, live songs, Songsterr, Yo
 - **Seconds in one tab mean nothing in another.** A song can get a new tab on any device,
   also while a run is out. So sync settings and saves name the tab they are for.
 - **A wrong map is worse than none.** Under `MATCH_LIMIT` (`align.py`) there is none. Right
-  songs match 0.19 or more, wrong ones 0.11 or less. Only beats with something of the tab
-  to hear count: a bass can rest for half a song. Before changing that, run `stress.py`.
+  songs match 0.189 or more, wrong ones up to 0.133, and the limit is 0.16. Only beats with
+  something of the tab to hear count: a bass can rest for half a song. Before changing that,
+  run `stress.py`.
+- **Save places through `pushSyncMap`,** which first reads what the account has. Another device
+  may have the song open, and writing this one's copy over it loses the places set there.
+- **Send any clicks that a player is timed against through `playLikeASong`.** On an iPhone the
+  song goes through the audio context and is heard later than its element says. A delay
+  measured on the other path is wrong for the song. Checked in Chromium, not on an iPhone.
 
 ## Dead ends
 
