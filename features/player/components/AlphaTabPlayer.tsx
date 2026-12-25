@@ -16,7 +16,6 @@ import { Button, engagedKey } from "@/components/ui/Button";
 import { AnimatePresence } from "motion/react";
 import { SongBar } from "@/components/layout/SongBar";
 import { PlayPauseSymbol } from "@/components/ui/PlayPauseSymbol";
-import { Select } from "@/components/ui/Select";
 import { SymbolSwap } from "@/components/ui/SymbolSwap";
 import { Slider } from "@/components/ui/Slider";
 import { cn } from "@/lib/cn";
@@ -142,6 +141,8 @@ import { useTakeAnalyses } from "@/features/player/data/playAlong/useTakeAnalyse
 import { soundTip } from "@/features/player/data/playAlong/soundTip";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+import { cutHref, PartMenu } from "@/features/cuts/components/PartMenu";
+import { useCutList } from "@/features/cuts/data/cutsStore";
 import { usePlayhead } from "@/features/player/data/playAlong/usePlayhead";
 import { takeRate } from "@/features/player/data/playAlong/takeRecorder";
 import {
@@ -1594,6 +1595,7 @@ export function AlphaTabPlayer({
   const takeAnalyses = useTakeAnalyses(pa.takes);
   const reviewPlayhead = usePlayhead(takePlayer.position, takePlayer.sounding !== null);
   const router = useRouter();
+  const cuts = useCutList(songId);
   // The take that ended the coach's current attempt, and how it sounded.
   const attemptTake = pa.attempt ? pa.takes.find((t) => t.attemptId === pa.attempt!.id) : undefined;
   const attemptAnalysis = attemptTake ? takeAnalyses.get(attemptTake.id) : undefined;
@@ -2138,13 +2140,12 @@ export function AlphaTabPlayer({
             view="score"
             leading={
               trackNames.length > 0 && (
-                <Select
-                  variant="glass"
-                  aria-label="Part"
-                  value={selectedTrack}
-                  onChange={selectTrack}
-                  options={trackNames.map((label, value) => ({ value, label }))}
-                  className="hidden md:inline-flex [&>button]:h-12"
+                <PartMenu
+                  trackNames={trackNames}
+                  cuts={cuts}
+                  shown={{ track: selectedTrack }}
+                  onTrack={selectTrack}
+                  onCut={(id) => router.push(cutHref(songId, id))}
                 />
               )
             }

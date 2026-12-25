@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
-import { parseCut, parseSection } from "./cutTypes";
+import { parseCut, parseSection, type SongCut } from "./cutTypes";
 import { docForSong, EMPTY_DOC, parseDoc, sortSections, type CutsDoc } from "./cutsDoc";
 import { cutText, mergeDocs, sameDoc, sectionText } from "./cutsMerge";
 
@@ -264,6 +264,29 @@ export interface SongCutsHandle {
   canUndo: boolean;
   /** Nothing has ever been kept for this song, so the tab's markers can fill it in. */
   fresh: boolean;
+}
+
+const NO_CUTS: SongCut[] = [];
+
+/** A song's cuts, to choose from: this browser's at once, then with the account's added. */
+export function useCutList(songId: string): SongCut[] {
+  const [list, setList] = useState<{ songId: string; cuts: SongCut[] } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const show = (doc: CutsDoc | null) => !cancelled && setList({ songId, cuts: doc?.cuts ?? NO_CUTS });
+    const read = () => show(readKept(songId)?.doc ?? null);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === KEY) read();
+    };
+    read();
+    void syncSongCuts(songId).then(({ doc }) => show(doc));
+    window.addEventListener("storage", onStorage);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [songId]);
+  return list?.songId === songId ? list.cuts : NO_CUTS;
 }
 
 /** A song's sections and cuts, or null while they load. */
