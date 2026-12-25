@@ -1,12 +1,14 @@
 "use client";
 
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 export interface SelectOption<T> {
   value: T;
   label: string;
+  /** A heading over the first option that has it. */
+  group?: string;
 }
 
 interface SelectProps<T> {
@@ -21,6 +23,7 @@ interface SelectProps<T> {
 }
 
 const ROW_PX = 44;
+const HEADING_PX = 32;
 const EDGE_PX = 12;
 
 /**
@@ -44,6 +47,8 @@ export function Select<T extends string | number>({
   const typed = useRef({ text: "", at: 0 });
 
   const selected = options.findIndex((o) => o.value === value);
+  const startsGroup = (o: SelectOption<T>, i: number) =>
+    o.group !== undefined && o.group !== options[i - 1]?.group;
   const items = () =>
     Array.from(
       menuRef.current?.querySelectorAll<HTMLButtonElement>("[role=option]") ??
@@ -56,7 +61,8 @@ export function Select<T extends string | number>({
     if (!menu || !box) return;
     const below = window.innerHeight - box.bottom - EDGE_PX;
     const above = box.top - EDGE_PX;
-    const wanted = Math.min(options.length * ROW_PX + 16, 360);
+    const headings = options.filter(startsGroup).length;
+    const wanted = Math.min(options.length * ROW_PX + headings * HEADING_PX + 16, 360);
     const up = below < wanted && above > below;
     const alignRight = box.left + box.width / 2 > window.innerWidth / 2;
 
@@ -177,25 +183,31 @@ export function Select<T extends string | number>({
         className="menu glass glass-thick max-w-[calc(100vw-24px)] rounded-[26px] p-2 text-ink"
       >
         {options.map((option, i) => (
-          <button
-            key={option.value}
-            type="button"
-            role="option"
-            aria-selected={i === selected}
-            tabIndex={-1}
-            onClick={() => choose(option.value)}
-            className="press press-row flex min-h-11 w-full items-center gap-2.5 rounded-[18px] px-3 text-left text-[15px] outline-none hover:bg-ink/[0.07] focus-visible:bg-ink/[0.07]"
-          >
-            <Check
-              aria-hidden
-              strokeWidth={2.25}
-              className={cn(
-                "h-[18px] w-[18px] shrink-0",
-                i !== selected && "invisible",
-              )}
-            />
-            <span className="min-w-0 flex-1">{option.label}</span>
-          </button>
+          <Fragment key={option.value}>
+            {startsGroup(option, i) && (
+              <div role="presentation" className="flex h-8 items-end px-3 pb-1 text-[13px] font-semibold text-ink-muted">
+                {option.group}
+              </div>
+            )}
+            <button
+              type="button"
+              role="option"
+              aria-selected={i === selected}
+              tabIndex={-1}
+              onClick={() => choose(option.value)}
+              className="press press-row flex min-h-11 w-full items-center gap-2.5 rounded-[18px] px-3 text-left text-[15px] outline-none hover:bg-ink/[0.07] focus-visible:bg-ink/[0.07]"
+            >
+              <Check
+                aria-hidden
+                strokeWidth={2.25}
+                className={cn(
+                  "h-[18px] w-[18px] shrink-0",
+                  i !== selected && "invisible",
+                )}
+              />
+              <span className="min-w-0 flex-1">{option.label}</span>
+            </button>
+          </Fragment>
         ))}
       </div>
     </span>

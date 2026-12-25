@@ -51,6 +51,10 @@ recording) → **sections** (bar ranges on the grid) → **cut** (sections in or
 - **Tab.** A Guitar Pro file is made of the cut's bars, and a second alphaTab draws it. That
   alphaTab follows the transport and can't drive it (`CutScore.tsx`). The file format keeps the
   bars of every track in one list, so ids must be unique across tracks, or their notes mix.
+- **Playing a cut.** `/cuts/<song>?play=<cut id>` hides the editor, so the cut's tab fills the page.
+  It is reached from the part menu in the player (`PartMenu.tsx`, which lists the tab's parts, then
+  the cuts that have something in them) and from **Full tab** on the cuts page. The tab shows the part
+  last chosen in the player. The player's own tools (record, Play Along, metronome, loops) aren't there.
 - **Saving.** `cutsStore.ts`: on the device always, and in `song_sections` and `song_cuts` for a
   song in the account. If the tables aren't there it stays on the device and says so.
   **A new table also needs its line in the `grant` at the end of `supabase/schema.sql`:** since

@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, FolderDown, Pencil, Plus, Sparkles, Trash2, Undo2 } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Copy, FolderDown, Maximize2, Pencil, Plus, Sparkles, Trash2, Undo2 } from "lucide-react";
 
+import { setPreferredTrackIndex } from "@/features/library/data/songStore";
 import { getAudioContext } from "@/features/player/data/audioEngine";
 import { scheduleClick } from "@/features/player/data/clickTrack";
 import { samplesToWav } from "@/features/player/data/playbackAudio";
@@ -50,6 +52,7 @@ import { CutRow } from "./CutRow";
 import { CutScore, printTab, type ScoreHandle } from "./CutScore";
 import { FilesDialog } from "./FilesDialog";
 import { JoinPanel } from "./JoinPanel";
+import { cutHref, PartMenu } from "./PartMenu";
 import { PracticePanel } from "./PracticePanel";
 import { blockClass, blockStyle, formatTime } from "./SectionBlock";
 import { SectionPanel } from "./SectionPanel";
@@ -83,15 +86,50 @@ export function CutsView({
 }) {
   const state = useCutSong(songId, tabData);
   const cuts = useSongCuts(songId);
+  const router = useRouter();
+  const playId = useSearchParams().get("play");
+  /** The cut whose tab fills the page. Without one, the page is for making cuts. */
+  const playing = cuts?.doc.cuts.find((c) => c.id === playId && c.entries.length > 0);
+  // Without the router, so the page keeps its state and the sound goes on.
+  const open = useCallback(
+    (cutId?: string) => window.history.pushState(null, "", cutHref(songId, cutId)),
+    [songId],
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-ground">
-      <SongBar songId={songId} {...heading} />
+      <SongBar
+        songId={songId}
+        {...heading}
+        mobileSubtitle={playing?.name}
+        leading={
+          playing &&
+          state.status === "ready" && (
+            <PartMenu
+              trackNames={state.song.timeline.trackNames}
+              cuts={cuts?.doc.cuts ?? []}
+              shown={{ cutId: playing.id }}
+              onTrack={(index) => {
+                setPreferredTrackIndex(songId, index);
+                router.push(`/player/${encodeURIComponent(songId)}`);
+              }}
+              onCut={open}
+            />
+          )
+        }
+      />
       {state.status === "error" ? (
         <Message title={state.title} detail={state.detail} backToLibrary />
       ) : state.status === "loading" || !cuts ? (
         <Message title="Loading the recording…" />
       ) : (
-        <Editor key={songId} song={state.song} cuts={cuts} title={heading.title} />
+        <Editor
+          key={songId}
+          song={state.song}
+          cuts={cuts}
+          title={heading.title}
+          playingId={playing?.id ?? null}
+          onOpen={open}
+        />
       )}
     </div>
   );
@@ -106,7 +144,20 @@ interface Drag {
   y: number;
 }
 
-function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; title: string }) {
+function Editor({
+  song,
+  cuts,
+  title,
+  playingId,
+  onOpen,
+}: {
+  song: CutSong;
+  cuts: SongCutsHandle;
+  title: string;
+  /** Set when only this cut's tab is shown, for playing along. */
+  playingId: string | null;
+  onOpen: (cutId?: string) => void;
+}) {
   const { songId, grid, facts, tab, builder, buffer, trackIndex } = song;
   const { doc, update, fresh, fillIn } = cuts;
   const { sections } = doc;
@@ -115,6 +166,8 @@ function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; ti
   // --- the cut on screen ----------------------------------------------------
 
   const [activeId, setActiveId] = useState<string | null>(null);
+  // Going back to editing stays on the cut that was played.
+  if (playingId && activeId !== playingId) setActiveId(playingId);
   const [draft] = useState(() => newCut(songId, "My cut"));
   const cut = doc.cuts.find((c) => c.id === activeId) ?? doc.cuts[0] ?? draft;
   const timeline = useMemo(
@@ -210,6 +263,8 @@ function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; ti
   const { transport: listener, state: listening } = useCutPlayer();
   const listenTl = useRef<CutTimeline>(EMPTY_TIMELINE);
   const previewNext = useRef<string | null>(null);
+  /** The cut in the transport. Another one starts from its top. */
+  const heardCut = useRef(cut.id);
 
   const preview = useCallback(
     (id: string) => {
@@ -251,12 +306,14 @@ function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; ti
     if (!transport) return;
     transport.setSound("original", soundFor(buffer, 0, timeline, cut.ending));
     transport.setCut(timeline, cut.ending);
+    if (heardCut.current !== cut.id) transport.seek(0);
+    heardCut.current = cut.id;
     // A changed join is played back at once, to hear what the change did.
     const id = previewNext.current;
     previewNext.current = null;
     if (id) preview(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `preview` changes with `timeline`
-  }, [transport, timeline, cut.ending, buffer]);
+  }, [transport, timeline, cut.id, cut.ending, buffer]);
 
   // --- without the bass -----------------------------------------------------
 
@@ -320,6 +377,14 @@ function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; ti
     else transport.pause();
   }, [transport, listener]);
 
+  // The space bar should play, not press again what opened or closed the full tab.
+  const playButton = useRef<HTMLButtonElement>(null);
+  const openedId = useRef(playingId);
+  useEffect(() => {
+    if (openedId.current !== playingId) playButton.current?.focus({ preventScroll: true });
+    openedId.current = playingId;
+  }, [playingId]);
+
   function listenTo(s: SongSection) {
     if (!listener) return;
     if (!listener.paused) return listener.pause();
@@ -349,14 +414,14 @@ function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; ti
       if (e.code === "Space") {
         e.preventDefault();
         toggle();
-      } else if (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
+      } else if (!playingId && e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
         e.preventDefault();
         cuts.undo();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggle, cuts]);
+  }, [toggle, cuts, playingId]);
 
   // --- the cut's tab --------------------------------------------------------
 
@@ -474,7 +539,12 @@ function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; ti
         )}
       </div>
 
-      <div className="flex max-h-[58dvh] shrink-0 flex-col gap-3 overflow-y-auto border-t border-rule bg-paper px-3 py-3 md:px-5">
+      <div
+        className={cn(
+          "flex max-h-[58dvh] shrink-0 flex-col gap-3 overflow-y-auto border-t border-rule bg-paper px-3 py-3 md:px-5",
+          playingId && "hidden",
+        )}
+      >
         {!grid.synced && (
           <p role="status" className="rounded-md bg-accent-wash px-4 py-2 text-sm text-accent">
             This song isn’t lined up with its recording yet, so bar lines, and joins with them, can be off. Open it in the player to line it up.
@@ -660,7 +730,7 @@ function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; ti
         </section>
       </div>
 
-      <CutBar transport={transport} state={state} duration={timeline.duration} onToggle={toggle}>
+      <CutBar transport={transport} state={state} duration={timeline.duration} onToggle={toggle} playRef={playButton}>
         {noBassFile && (
           <Button
             variant={noBassWanted ? "default" : "secondary"}
@@ -669,6 +739,24 @@ function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; ti
             onClick={() => setNoBassWanted(!noBassWanted)}
           >
             No bass
+          </Button>
+        )}
+        {playingId ? (
+          <Button variant="secondary" size="sm" onClick={() => onOpen()}>
+            <Pencil className="h-3.5 w-3.5" /> Edit cut
+          </Button>
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            title="Show only the tab, to play along"
+            disabled={!timeline.parts.length}
+            onClick={() => {
+              listener?.pause();
+              onOpen(cut.id);
+            }}
+          >
+            <Maximize2 className="h-3.5 w-3.5" /> Full tab
           </Button>
         )}
         <Button variant="secondary" size="sm" onClick={() => setFilesOpen(true)}>
