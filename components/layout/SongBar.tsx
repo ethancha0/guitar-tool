@@ -39,7 +39,7 @@ export function SongBar({
   actions?: React.ReactNode;
 }) {
   return (
-    <header className="relative z-20 grid shrink-0 grid-cols-[48px_minmax(0,1fr)_48px] items-center gap-3 px-3 pb-2 pt-[calc(env(safe-area-inset-top)+10px)] md:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] md:px-5 md:pt-3">
+    <header className="relative z-20 grid shrink-0 grid-cols-[48px_minmax(0,1fr)_48px] items-center gap-3 px-3 pb-2 pt-[calc(env(safe-area-inset-top)+10px)] md:grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] md:px-5 md:pt-3">
       <div className="flex min-w-0 items-center gap-2.5">
         <Link
           href="/library"
