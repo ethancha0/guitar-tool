@@ -291,7 +291,7 @@ All of it is.
 | --- | --- | --- | --- |
 | `stress.py`: good recordings refused or misplaced | 13 of 18 | 0 of 18 | 0 of 18. With the four new songs and the cut recordings of 3.9, 3 of 63 are refused, all three of them cut |
 | Wrong songs accepted, `stress.py` and the wider set | 2 of 13 | 0 | 0 of 7, and 0 of 128 |
-| BRB | Refused | Right, or still refused. Never wrong | Right, 90% of beats within 6 ms |
+| BRB | An earlier pair of tab and recording was refused. The one sent for this lined up, 90% of beats within 22 ms | Right, or still refused. Never wrong | Right, 90% of beats within 6 ms |
 | KICK BACK, 90% of beats within | 78 ms | 30 ms | 7 ms |
 | MIRROR, 90% of bass notes within | 54 ms | 25 ms | 23 ms |
 | The other songs, median at beats | 1-5 ms | No worse | 1-4 ms |
