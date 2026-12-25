@@ -115,7 +115,7 @@ bars, checks what was written, and writes one Guitar Pro file with the versions 
 | Gives | Versions of the song that is open | A file, imported as a new song with its recording |
 | Practice | Plays every version | Plays only the original bass. The score plays all |
 | Notes | Plain | Hammer-ons, slides, dead notes, slaps and pops too (`marks.ts`), which the app plays |
-| Chords | Read from the bass line alone | The notes of the other parts stand next to each bar (`listen.ts`) |
+| Chords | Read from the bass line alone | Named: the key, and the notes of the other parts next to each bar (`listen.ts`) |
 | Changes | Make a version again | Ask in words, for a few bars too |
 
 - **Pack it** with `npm run build:skill`. That writes `build/bass-versions.skill`, a zip. Do it again and
@@ -259,7 +259,8 @@ they are and with four more bass parts (made by simple rules, the solo at random
 - Without the skill, "hard" came out easier than the original, the solo had chords, and in one file the
   new line replaced the original bass. Every file opened, and no hand movement was too far.
 - What the runs reported was built in afterwards: chords next to the bars, note names, marks, a list of
-  what changes, and no copying over bars that were made to differ.
+  what changes, and no copying over bars that were made to differ. The second task, done once more with
+  the finished skill: 6 of 6, in 8 minutes.
 
 ### Finding the notes
 

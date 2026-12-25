@@ -17,7 +17,7 @@ This prints the bass as numbered bars, the rules, what each version should be, a
 
 - **Which versions:** the ones the person asked for. If they describe a player instead ("I've played for a year"), make the one that suits that player and offer the others. If they say neither, make the ones it calls worth making and say which it left out: an easy part has no easier version. `--levels easy,solo` prints the rules for those only.
 - **Which part:** if it chose the wrong one or found no bass, add `--part 2` (a number from its list) here and to every command below.
-- **Which chords:** after each bar stand the notes that the other parts hold longest in it, because a plain bass line doesn't say whether a chord is major or minor. Where they leave the third out too, take it from the key.
+- **Which chords:** after each bar stand the notes that the other parts hold longest in it, because a plain bass line doesn't say whether a chord is major or minor. Where they leave the third out too, take it from the key, which the script names as far as the notes tell.
 - **Another name:** the script goes by what is in the file, not by its ending. If a chat didn't take the `.gp` file and the person zipped or renamed it, unzip it and try what you have.
 - **No Guitar Pro file:** it can't read recordings, MIDI, PDFs, pictures or text tabs. Say so and ask for a Guitar Pro file. Writing the song down from memory gives a tab that looks right and isn't.
 
@@ -54,7 +54,7 @@ It names each bar that breaks a rule, and why. Correct the bar in the file it is
 
 Bars under "Look at these again" keep the rules but have a note that fits neither the original nor the key. That is usually a slip of the string or fret. Leave one only if you meant it.
 
-It can't find every slip, because the wrong string often gives another note of the key. So look at each passage of a solo, and anything else you aren't sure of, as note names on the beat, next to the chords:
+Only the clear cases are listed, on strong beats and long notes, and the wrong string often gives another note of the key. So look at each passage of a solo, and anything else you aren't sure of, as note names on the beat, next to the chords:
 
 ```bash
 node <folder of this skill>/scripts/bass-versions.mjs show "song.gp" work --version solo --bars 9-24
@@ -75,9 +75,10 @@ If a few bars won't come right, `--replace` puts a plain, playable bar in their 
 Keep it short:
 
 - What each version is like, in a line each: what it keeps, what is new, where it gets hard.
-- The order to practise them in: easy, medium, the original, hard. Hard is harder than the original, which the name alone doesn't say.
+- The order to practise them in, with the original at its place: easy, medium, the original, hard. An original that is easy itself comes first. The names alone don't say that hard is harder than the original.
 - That you haven't heard it. The script checks that it can be played, not that it sounds good, so ask which bars they would change.
-- How to use it: the file opens in Guitar Pro 7 and 8, where all parts sound at once, so they should mute the basses they aren't playing. In the Fretly app they import it as a new song, together with the recording, and choose the version among the parts. The app's Practice mode plays the original bass only.
+- How to use it: the file opens in Guitar Pro 7 and 8, not in older ones. All parts sound at once there, so they should mute the basses they aren't playing.
+- If they use the Fretly app: import the file as a new song, together with the recording, and choose the version among the parts. The app's Practice mode plays the original bass only.
 
 ## Changing a version later
 

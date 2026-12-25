@@ -192,6 +192,16 @@ describe("the command line", () => {
     expect(sh("read", "a (versions).gp", "--version", "easy").text).toBe("1: [[0,1,5,8],[8,1,3,8]]  with E\n2: [[0,1,5,8],[8,1,3,8]]  with E");
   });
 
+  it("writes a tempo once that an old file gave twice", () => {
+    const score = song(":4 5.4 5.4 5.4 5.4");
+    score.masterBars[0].tempoAutomations.push(score.masterBars[0].tempoAutomations[0]);
+    const tab = openTab(lib, new lib.exporter.Gp7Exporter().export(score, new lib.Settings()));
+    expect(tab.score.masterBars[0].tempoAutomations).toHaveLength(2);
+    const { bytes } = writeTab(lib, tab, drafts(tab, { hard: { 1: [[0, 1, 5, 16]] } }));
+    const again = openTab(lib, bytes);
+    expect(again.score.masterBars[0].tempoAutomations.map((tempo) => tempo.value)).toEqual([120]);
+  });
+
   it("never writes over the tab it was given", () => {
     const all: Record<string, Uint8Array | string> = { ...files(), "n/1.json": '{"easy": {"2": [[0,1,3,16]]}}' };
     const sh = shell(all);

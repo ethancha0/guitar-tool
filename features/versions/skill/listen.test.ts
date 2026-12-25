@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lib, song } from "@/features/versions/data/testSong";
-import { harmony, noteLines, offNotes } from "./listen";
+import { harmony, keyOf, noteLines, offNotes } from "./listen";
 import { draftsOf, openTab, readAnswers, review, run, showNotes, type Tab } from "./tool";
 
 const drafts = (tab: Tab, written: object) =>
@@ -44,6 +44,18 @@ describe("listening for Claude", () => {
     expect(offNotes(tab, drafts(tab, { easy: { 2: [[0, 1, 3, 16]] } }))).toEqual([
       "easy bar 2 starts on G, the original has E",
     ]);
+  });
+
+  it("names the key, and lets the whole song decide where a passage leaves it open", () => {
+    // Twelve bars on G and D alone, which fit many keys, then a scale of G major.
+    const bars = [...Array(12).fill(":2 0.2 3.4"), ":4 3.4 0.3 2.3 3.3", ":4 0.2 2.2 4.2 0.1"].join(" | ");
+    const tab = openTab(lib, new lib.exporter.Gp7Exporter().export(song(bars), new lib.Settings()));
+    expect(keyOf(minor())).toBe("C major / A minor, or G major / E minor");
+    tab.others = [];
+    expect(keyOf(tab)).toBe("G major / E minor");
+    const solo = (fret: number) => offNotes(tab, drafts(tab, { solo: { 2: [[0, 4, fret, 8]] } }));
+    expect([solo(4), solo(5)]).toEqual([[], []]);
+    expect(solo(3)).toEqual(["solo bar 2 has A# on slot 0, which is not in the key or in the parts around it"]);
   });
 
   it("shows what was written next to the chords", () => {

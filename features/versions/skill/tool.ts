@@ -23,7 +23,7 @@ import { checkVersion, levelsFor, rateOriginal, tidyVersion, type Problem } from
 import { planSections, type Section } from "@/features/versions/data/sections";
 import { addVersions, type AlphaTabLib } from "@/features/versions/data/writeVersions";
 import { versionsPrompt } from "@/lib/versions/prompt";
-import { harmony, noteLines, offNotes } from "./listen";
+import { harmony, keyOf, noteLines, offNotes } from "./listen";
 import { MARKS_TEXT, checkMarks, isMarked, plain, readMarks, remark, writeMarks, type MarkedBar } from "./marks";
 
 type Score = InstanceType<AlphaTabLib["model"]["Score"]>;
@@ -150,6 +150,7 @@ export function describe(tab: Tab, { levels, bars, version }: ReadOptions = {}):
     `"${score.title || "No title"}"${score.artist ? ` by ${score.artist}` : ""}: ${total} bars, ${slow === fast ? fast : `${slow} to ${fast}`} BPM`,
     `Parts:\n${listParts(score, bass)}`,
     ...(has.length ? [`Versions it already has: ${has.join(", ")}. Bars you don't write again stay as they are.`] : []),
+    `Key, judging by the notes: ${keyOf(tab)}.`,
     `Difficulty of the original: ${rated}.${levels || !fresh.length ? "" : ` Worth making: ${fresh.join(", ")}.`}`,
     `Passages, one at a time: bars ${toWrite.map((s) => span(s.from, s.to)).join(", ")}.`,
     ...(silent.length ? [`The bass rests in bars ${spans(silent)}: nothing to write there.`] : []),
@@ -401,6 +402,10 @@ export function writeTab(lib: AlphaTabLib, tab: Tab, drafts: Draft[]): Written {
     track.name = trackName(source.name, level);
     track.shortName = LEVEL_NAMES[level];
     writeMarks(track, levels[level]!, grids);
+  }
+  // alphaTab reads the first tempo of a Guitar Pro 3 to 5 file twice.
+  for (const bar of score.masterBars) {
+    bar.tempoAutomations = [...new Map(bar.tempoAutomations.map((tempo) => [tempo.ratioPosition, tempo])).values()];
   }
   score.tracks.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
   score.tracks.forEach((t, i) => (t.index = i));

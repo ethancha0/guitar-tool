@@ -75,24 +75,38 @@ function sounding(part: BassPart, bars: Bar[]): Set<number>[] {
   return sets;
 }
 
+/** The notes played in each bar, by the bass and the other parts. */
+const playedIn = (tab: Tab, bass = sounding(tab.part, tab.part.bars)): number[][] =>
+  otherNotes(tab).map((halves, i) => [...new Set([...bass[i], ...halves.flatMap((half) => [...half.keys()])])]);
+
+/** The twelve major scales, each also that of the minor key three frets below. */
 const SCALES = Array.from({ length: 12 }, (_, key) => [0, 2, 4, 5, 7, 9, 11].map((step) => (key + step) % 12));
+
+/** The scales that hold most of the notes in these bars; more than one where that leaves it open. */
+function scalesOf(bars: number[][], among = SCALES): number[][] {
+  const count = Array<number>(12).fill(0);
+  for (const name of bars.flat()) count[name]++;
+  const held = among.map((scale) => scale.reduce((sum, name) => sum + count[name], 0));
+  return among.filter((_, i) => held[i] === Math.max(...held));
+}
+
+/** The key as far as the notes tell: "G major / E minor". */
+export const keyOf = (tab: Tab): string =>
+  scalesOf(playedIn(tab)).map(([key]) => `${noteName(key)} major / ${noteName(key + 9)} minor`).join(", or ");
+
 /** How many bars before and after a bar tell its key. */
 const NEAR = 4;
 
 /**
  * The notes that fit each bar: what the original parts play in it and right
- * beside it, and the scales that hold most of what they play nearby. A bass
- * with power chords leaves several scales open, and all of them count.
+ * beside it, and the scale of the bars around it. A bass with power chords
+ * leaves several scales open, and then the rest of the song decides.
  */
 function fitting(tab: Tab, bass: Set<number>[]): Set<number>[] {
-  const others = otherNotes(tab);
-  const played = bass.map((own, i) => [...new Set([...own, ...others[i].flatMap((half) => [...half.keys()])])]);
+  const played = playedIn(tab, bass);
   return played.map((_, i) => {
-    const count = Array<number>(12).fill(0);
-    for (const name of played.slice(Math.max(0, i - NEAR), i + NEAR + 1).flat()) count[name]++;
-    const held = SCALES.map((scale) => scale.reduce((sum, name) => sum + count[name], 0));
-    const scales = SCALES.filter((_, key) => held[key] === Math.max(...held));
-    return new Set([...played.slice(Math.max(0, i - 1), i + 2), ...scales].flat());
+    const near = scalesOf(played.slice(Math.max(0, i - NEAR), i + NEAR + 1));
+    return new Set([...played.slice(Math.max(0, i - 1), i + 2), ...scalesOf(played, near)].flat());
   });
 }
 
