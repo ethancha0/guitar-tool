@@ -196,20 +196,25 @@ function masterBars(
 
 function cutTrack(track: Obj, played: PlayedBar[], order: number[], ids: { next: number }): Obj {
   const out = new Map(track);
-  const staves = list(track, "staves").map((staff) => {
+  const program = instruments(track, played);
+  const staves = list(track, "staves").map((staff, staffIndex) => {
     const source = list(staff, "bars");
     const bars: Obj[] = [];
     let run: Obj[] = [];
     let at = -2;
+    let runFrom = 0;
     for (const index of order) {
       const { barIndex } = played[index];
       const follows = barIndex === at + 1;
       if (!follows) {
         ids.next = relink(run, ids.next);
         run = [];
+        runFrom = barIndex;
       }
       const bar = copy(source[barIndex]) as Obj;
-      if (!follows) writeOutSimile(bar, source, barIndex);
+      // The bar it repeats isn't in this part, or not where the mark looks for it.
+      if (barIndex - simileReach(bar) < runFrom) writeOutSimile(bar, source, barIndex);
+      if (staffIndex === 0) program.carry(bar, index);
       run.push(bar);
       bars.push(bar);
       at = barIndex;
@@ -223,12 +228,50 @@ function cutTrack(track: Obj, played: PlayedBar[], order: number[], ids: { next:
   return out;
 }
 
+/** `AutomationType.Instrument`. */
+const INSTRUMENT = 2;
+const instrumentIn = (beat: Obj) =>
+  list(beat, "automations").findLast((a) => a.get("type") === INSTRUMENT)?.get("value") as number | undefined;
+
+/** A change of instrument lasts until the next one, so a bar needs the last one before it too. */
+function instruments(track: Obj, played: PlayedBar[]) {
+  const source = list(list(track, "staves")[0] ?? new Map(), "bars");
+  let now = (track.get("playbackinfo") as Obj | undefined)?.get("program");
+  let playing = now;
+  const spans = played.map(({ barIndex }) => {
+    const start = now;
+    for (const beat of beatsOf(source[barIndex])) now = instrumentIn(beat) ?? now;
+    return { start, end: now };
+  });
+  return {
+    /** Writes the change into a bar of the cut, when what comes before it there left another. */
+    carry(bar: Obj, index: number) {
+      const { start, end } = spans[index];
+      const first = beatsOf(bar)[0];
+      if (start !== playing && first && instrumentIn(first) === undefined) {
+        const change = new Map<string, unknown>([
+          ["islinear", false],
+          ["type", INSTRUMENT],
+          ["value", start],
+          ["ratioposition", 0],
+          ["text", ""],
+          ["isvisible", true],
+        ]);
+        first.set("automations", [...list(first, "automations"), change]);
+      }
+      playing = end;
+    },
+  };
+}
+
+/** How far back a "same as before" mark looks: 1 repeats one bar, 2 and 3 are halves of a mark for two. */
+const simileReach = (bar: Obj) => (!bar.get("similemark") ? 0 : bar.get("similemark") === 1 ? 1 : 2);
+
 /** "Same as the last bar" means nothing after a different bar, so write the notes in. */
 function writeOutSimile(bar: Obj, source: Obj[], barIndex: number) {
   let from = barIndex;
   while (from > 0 && source[from].get("similemark")) {
-    // 1 repeats the bar before. 2 and 3 are the halves of a mark repeating two bars.
-    from -= source[from].get("similemark") === 1 ? 1 : 2;
+    from -= simileReach(source[from]);
   }
   if (from === barIndex || from < 0) return;
   bar.set("voices", copy(source[from].get("voices")));

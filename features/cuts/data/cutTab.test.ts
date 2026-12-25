@@ -19,6 +19,18 @@ const frets = (tab: Awaited<ReturnType<typeof extractTrackTab>>) =>
 /** Bar n plays fret n on the E string (MIDI 28 + n), so a bar can be told from its notes. */
 const bar = (n: number) => `:1 ${n}.4`;
 
+/** The notes alphaTab plays, repeat marks followed. */
+async function played(bytes: Uint8Array): Promise<number[]> {
+  const alphaTab = await import("@coderline/alphatab");
+  const settings = new alphaTab.Settings();
+  const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, settings);
+  const file = new alphaTab.midi.MidiFile();
+  new alphaTab.midi.MidiFileGenerator(score, settings, new alphaTab.midi.AlphaSynthMidiFileHandler(file)).generate();
+  return file.events.flatMap((e) =>
+    e.type === alphaTab.midi.MidiEventType.NoteOn ? [(e as unknown as { noteKey: number }).noteKey] : [],
+  );
+}
+
 /** What stands in each bar of each staff, in text. */
 async function written(bytes: Uint8Array): Promise<string[][]> {
   const alphaTab = await import("@coderline/alphatab");
@@ -149,6 +161,47 @@ describe("createCutTabBuilder", () => {
     expect(before).toHaveLength(5);
     expect(new Set(before.flat()).size).toBeGreaterThan(15);
     expect(await written(cut.bytes)).toEqual(before.map((bars) => [1, 2, 3, 0, 1].map((i) => bars[i])));
+  });
+
+  it("writes out a two-bar repeat mark whose bars aren't in the part", async () => {
+    const song = await gp(
+      `\\tempo 120 ${BASS} ${bar(0)} | ${bar(1)} | ${bar(10)} | ${bar(11)} | \\simile firstofdouble r | \\simile secondofdouble r | \\simile simple r | ${bar(5)}`,
+    );
+    const play = async (parts: Array<[number, number]>) => {
+      const cut = await (await createCutTabBuilder(song)).build(
+        parts.map(([startBar, endBar]) => ({ name: "x", startBar, endBar })),
+      );
+      return played(cut.bytes);
+    };
+    const whole = [28, 29, 38, 39, 38, 39, 39, 33];
+    expect(await play([[0, 8]])).toEqual(whole);
+    for (const parts of [[[0, 1], [4, 6]], [[4, 8]], [[5, 8]], [[3, 8]], [[6, 7], [2, 7]]] as Array<Array<[number, number]>>) {
+      expect(await play(parts)).toEqual(parts.flatMap(([a, b]) => whole.slice(a, b)));
+    }
+  });
+
+  it("keeps the instrument each bar is played with", async () => {
+    const alphaTab = await import("@coderline/alphatab");
+    const song = await gp(
+      `\\tempo 120 \\track "Bass" \\instrument 33 \\staff {tabs} \\tuning (G2 D2 A1 E1) ${bar(0)} | 1.4{instrument 36} | ${bar(2)} | 3.4{instrument 34} | ${bar(4)}`,
+    );
+    const programs = (bytes: Uint8Array) => {
+      const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, new alphaTab.Settings());
+      const track = score.tracks[0];
+      let now = track.playbackInfo.program;
+      return track.staves[0].bars.map((b) => {
+        for (const a of b.voices[0].beats[0].automations) {
+          if (a.type === alphaTab.model.AutomationType.Instrument) now = a.value;
+        }
+        return now;
+      });
+    };
+    const before = programs(song);
+    expect(before.slice(1)).toEqual([36, 36, 34, 34]);
+    const builder = await createCutTabBuilder(song);
+    const order = [4, 2, 0, 2, 3, 1];
+    const cut = await builder.build(order.map((b) => ({ name: `${b}`, startBar: b, endBar: b + 1 })));
+    expect(programs(cut.bytes)).toEqual(order.map((b) => before[b]));
   });
 
   it("doesn't change what it reads", async () => {
