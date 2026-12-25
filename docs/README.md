@@ -18,10 +18,11 @@ alone does not show.
 | Voice coach audit 2: the lesson followed moment by moment, what to delete or merge, a recorded-lesson script | [ai-coach-audit-2.md](ai-coach-audit-2.md) | The matcher, what counts as clean, the count-in and interruptions, live mode against quiet mode; update the Status column when you fix a finding |
 | Voice coach ideas: five worked out, fifteen set aside, with sources | [coach-ideas.md](coach-ideas.md) | Any new coach feature: check it isn't already weighed here |
 | Voice coach plan: what "best" means, what to build, research | [ai-coach-plan.md](ai-coach-plan.md) | Any new coach feature, voice, model or camera work |
-| Score-to-recording sync | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md), [4: scored on real bass lines](sync-audit-4.md) ([its plan](sync-audit-4-plan.md)). **Next: [fix plan](sync-fix-plan.md)** | `SyncMap`, anchors, alphaTab sync points, `align/`, how a recording is loaded for playback |
+| **Sync and imports: read this first** | [sync.md](sync.md) | `align/`, `SyncMap`, anchors, alphaTab sync points, how a recording is loaded for playback, `lib/songsterr/`, `lib/youtube/`, `services/yt-dlp-worker/` |
+| Sync: the evidence, and what is planned | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md), [4: scored on real bass lines](sync-audit-4.md) ([its plan](sync-audit-4-plan.md)), [fix plan](sync-fix-plan.md) | Auditing again, or doubting a number in `sync.md` |
 | UX refresh (not built): prompts for profile and practice history, home, player, logo | [ux-refresh-prompts.md](ux-refresh-prompts.md) | Redesigning the navigation, library, progress page, playback bar or logo |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
-| Songsterr and YouTube search: why they fail, what each error means | [sync-audit-4.md, last section](sync-audit-4.md#youtube-search-and-the-songsterr-downloader), [fix plan, phase 1](sync-fix-plan.md#phase-1-imports) | `lib/songsterr/`, `lib/youtube/`, `services/yt-dlp-worker/` |
+| What each Songsterr or YouTube error means | [sync-audit-4.md, last section](sync-audit-4.md#youtube-search-and-the-songsterr-downloader) | Import errors |
 
 ## Keeping them useful
 

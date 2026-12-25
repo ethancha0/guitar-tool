@@ -1,0 +1,101 @@
+# Sync and imports: read this first
+
+How a bass tab ends up in time with a recording, how well that works, and what is known
+to be wrong. This is the short, current version. The audits behind it are evidence and
+stay as they were written.
+
+_Describes aligner version 3. Last checked 2026-12-25._
+
+**Keep this file true.** In the same commit as a change: move a fixed fault out of the
+table, correct a number you measured again, add a dead end you tried. Replace lines
+instead of adding to them, and keep it under 130 lines.
+
+| Need | Read |
+| --- | --- |
+| What is being fixed next, and how to tell it's done | [sync-fix-plan.md](sync-fix-plan.md) |
+| The measurements behind this file, and what each import error means | [sync-audit-4.md](sync-audit-4.md) |
+| Why alphaTab needs corrected sync points | [sync-audit-3.md](sync-audit-3.md) |
+| Aligner options, tuning, running it by hand or on GitHub | [align/README.md](../align/README.md) |
+
+## The path of one song
+
+```
+tab   Songsterr -> lib/songsterr (JSON to .gp), or an uploaded file
+sound YouTube   -> services/yt-dlp-worker -> lib/youtube, or an uploaded file
+align alignmentQueue.ts -> /api/align (dev), or GitHub Actions align-song.yml (live site)
+        gp-to-midi.mjs   tab -> score.mid + bars.json
+        align.py         renders the tab, finds a rough path (first pass)
+        refine.py        re-decides every beat near that path (second pass)
+map   points (tab time, recording time) -> songs.sync_map -> buildPlaybackSyncMap
+play  <audio> is the clock. alphaTab's cursor follows it through the map.
+      AudioClock gives scoring, metronome and synth the same position to the millisecond.
+```
+
+No map: the player uses the tab's written tempo from 0:00, which is seconds out.
+
+## How good it is
+
+Three real songs, against bass notes timed without the aligner:
+
+| | MIRROR | あの夢をなぞって | KICK BACK |
+| --- | --- | --- | --- |
+| Map at beats: median, 90% within (ms) | 1.3, 3.9 | 4.8, 11 | 3.6, 78 |
+| At bass notes: median, 90% within (ms) | 11.6, 54 | 15.5, 34 | 10.2, 48 |
+
+Targets at bass notes: median 10, 90% within 25. alphaTab follows the map within 0.5 ms,
+and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60 loose.
+
+## Known faults
+
+| Fault | Plan |
+| --- | --- |
+| A jump or loop in a variable-bitrate mp3 plays up to 1.1 s from where it says | 2.1 |
+| Good recordings refused: an intro, a missing start or end | 3.1 |
+| Songsterr tabs lose repeats and endings, and notes after a grace note come late | 1.1 |
+| Songsterr very likely refuses the live site's server | 1.2 |
+| yt-dlp runs without the JavaScript runtime YouTube needs, and goes stale | 1.3 |
+| Practice view clock 81-88 ms ahead, reference synth 25-88 ms early | 2.2, 2.3 |
+| More than about 8 tracks: the aligner hears the wrong instruments | 3.2 |
+| Recording in another key: refused or misplaced | 3.3 |
+| Swing the tab doesn't show: the tab is early between beats | 3.4 |
+| Refused songs are never retried after an aligner update | 3.7 |
+| "May be a beat off" and unreliable bars shown on good songs | 4.1 |
+
+Not checked: Safari, Firefox, Bluetooth, live recordings, tabs with repeats.
+
+## Don't break these
+
+- **Songs never go in the repo.** It is public. They stay in `align/fixtures/`
+  (gitignored). Only numbers are committed.
+- **Raise `ALIGNER_VERSION`** (`align.py` and `alignerVersion.ts`) with any change to what
+  the aligner puts out, once per release. Every song is lined up again when it goes up.
+- **Every `AudioClock` needs `settle: true`.** Without it the clock runs 50 ms or more
+  ahead after each start.
+- **Sync points go through `compensateFlatSyncPoints`.** alphaTab cuts each gap to whole
+  milliseconds, which adds up to half a second over a song.
+- **The second pass searches near the first.** Searching the whole recording jumped one
+  song 8 s to the wrong place.
+- **A wrong map is worse than none.** Never loosen what is refused without running
+  `stress.py`, which also tries wrong songs.
+
+## Dead ends
+
+- Share of "ambiguous" beats as a sign of a bad map: right maps reach 0.82, wrong songs
+  start at 0.80.
+- Marking single bars by how badly they match: 12% of the marks were right.
+- Moving the map by whole beats and comparing: finds a shifted map, not a wrong song.
+- Tuning by the distance to the nearest attack (`evaluate.py`): a map a whole beat out
+  still scores well. Snapping points to attacks (`--snap`) brought nothing.
+
+## Check your work
+
+```bash
+npx vitest run features/player lib/songsterr lib/youtube
+python align/bench.py align/fixtures/*    # how far each beat is from where it sounds
+python align/stress.py align/fixtures/*   # damaged and wrong recordings: refused? misplaced?
+```
+
+The Python ones need songs with a `truth.json`, which only exist where someone put them
+(values in [sync-audit-4.md](sync-audit-4.md#how-it-was-measured)). For playback, measure
+the sound that comes out of a real browser: unit tests can't hear a jump land in the
+wrong place. Say so if you didn't.
