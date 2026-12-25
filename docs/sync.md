@@ -54,7 +54,7 @@ and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 
 | Songsterr tabs lose repeats and endings, and notes after a grace note come late | 1.1 |
 | Songsterr very likely refuses the live site's server | 1.2 |
 | yt-dlp runs without the JavaScript runtime YouTube needs, and goes stale | 1.3 |
-| Practice view clock 81-88 ms ahead, reference synth 25-88 ms early | 2.2, 2.3 |
+| Reference synth 25-88 ms early | 2.3 |
 | More than about 8 tracks: the aligner hears the wrong instruments | 3.2 |
 | Recording in another key: refused or misplaced | 3.3 |
 | Swing the tab doesn't show: the tab is early between beats | 3.4 |
@@ -69,8 +69,8 @@ Not checked: Safari, Firefox, Bluetooth, live recordings, tabs with repeats.
   (gitignored). Only numbers are committed.
 - **Raise `ALIGNER_VERSION`** (`align.py` and `alignerVersion.ts`) with any change to what
   the aligner puts out, once per release. Every song is lined up again when it goes up.
-- **Every `AudioClock` needs `settle: true`.** Without it the clock runs 50 ms or more
-  ahead after each start.
+- **Take the position from an `AudioClock`, and leave `settle` on.** `currentTime` read as
+  playback starts runs 25-88 ms ahead of the sound, and stays there.
 - **Sync points go through `compensateFlatSyncPoints`.** alphaTab cuts each gap to whole
   milliseconds, which adds up to half a second over a song.
 - **The second pass searches near the first.** Searching the whole recording jumped one

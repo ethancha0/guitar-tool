@@ -93,8 +93,9 @@ export class AudioClock {
       webAudio?: boolean;
       context?: AudioContext;
       /**
-       * Measure the position again once the sound is moving. Off, the clock runs
-       * about 50 ms ahead, by a different amount after every play and seek.
+       * Measure the position again once the sound is moving. On unless turned
+       * off: without it the clock runs 50 ms or more ahead, by a different
+       * amount after every play and seek.
        */
       settle?: boolean;
       /**
@@ -106,7 +107,7 @@ export class AudioClock {
   ) {
     this.el = el;
     this.onAnchor = opts.onAnchor;
-    this.settles = opts.settle ?? false;
+    this.settles = opts.settle ?? true;
     this.ctx =
       opts.context ??
       new (window.AudioContext ??

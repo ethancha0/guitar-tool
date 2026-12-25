@@ -84,7 +84,7 @@ describe("AudioClock settling", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  const make = (lag: number, settle: boolean) => {
+  const make = (lag: number, settle?: boolean) => {
     const el = new FakeAudio(ctx, lag);
     const refined: boolean[] = [];
     const clock = new AudioClock(el as unknown as HTMLAudioElement, {
@@ -104,9 +104,10 @@ describe("AudioClock settling", () => {
     clock.dispose();
   });
 
-  it("is exact once the sound is moving, at any speed", () => {
+  // The practice view forgot to ask for it, and judged every note 81-88 ms late.
+  it("is exact once the sound is moving, at any speed, without being asked", () => {
     for (const rate of [1, 0.7]) {
-      const { el, error, clock, refined } = make(0.06, true);
+      const { el, error, clock, refined } = make(0.06);
       el.playbackRate = rate;
       el.start(10);
       run(0.5);
