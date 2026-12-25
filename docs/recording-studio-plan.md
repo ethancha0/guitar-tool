@@ -206,9 +206,12 @@ page, or Finder.
 time. Before that, hits came 22 ms early at half speed. The plan had these play through.
 
 **Decoded song against the playing one,** measured in Chromium with a click file: the same
-to the millisecond for WAV, M4A, WebM, Ogg and for MP3 from the start. An MP3 with a LAME
-header plays 23 to 27 ms late after a jump. Not corrected in the code; Line up for me
-takes it out. YouTube imports are M4A.
+to the millisecond for WAV, M4A, WebM, Ogg and for MP3 from the start. After a jump an MP3
+can play up to 1.1 s from where it says. Since December 2026 the player and the Recordings
+page play an exact copy of it instead (`playbackAudio.ts`), so new takes fit the decoded
+song. An older take of an MP3 that began after a jump is out by as much as that jump was.
+Line up for me only looks 250 ms either side, so slide such a take by hand. YouTube
+imports are M4A.
 
 ## 4. Saving the mix and 1080p video (built)
 

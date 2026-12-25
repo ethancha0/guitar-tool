@@ -69,7 +69,7 @@ import {
 } from "@/features/player/data/syncMap";
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
 import { decodeAudio } from "@/features/player/data/waveform";
-import { toPlaybackAudio } from "@/features/player/data/playbackAudio";
+import { toPlaybackAudio, withAudioType } from "@/features/player/data/playbackAudio";
 import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
 import { OffsetSyncGenerator } from "@/features/player/data/syncGenerator";
 import {
@@ -320,6 +320,8 @@ export function AlphaTabPlayer({
   const hostRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const backingAudioRef = useRef<HTMLAudioElement>(null);
+  /** Where the recording's own file is, for takes made before its jumps were exact. */
+  const songFileUrl = useRef<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const apiRef = useRef<any>(null);
   // The loaded alphaTab module, kept for its enums after setup.
@@ -931,6 +933,7 @@ export function AlphaTabPlayer({
       const audio = backingAudioRef.current;
       if (cancelled || !audio) return;
       url = URL.createObjectURL(playback.blob);
+      songFileUrl.current = URL.createObjectURL(withAudioType(stored));
       audio.src = url;
       setPreservesPitch(audio);
       audio.load();
@@ -980,6 +983,8 @@ export function AlphaTabPlayer({
       if (metaTimer) clearTimeout(metaTimer);
       cleanupAudio?.();
       if (url) URL.revokeObjectURL(url);
+      if (songFileUrl.current) URL.revokeObjectURL(songFileUrl.current);
+      songFileUrl.current = null;
     };
   }, [songId]);
 
@@ -1602,7 +1607,7 @@ export function AlphaTabPlayer({
   usePracticeTime({ key: `song:${songId}`, input: pa.input, inputLive: pa.inputStatus === "live", playing });
 
   // Reviewing a take: hearing back what was just played.
-  const takePlayer = useTakePlayer(backingAudioRef, synthTone);
+  const takePlayer = useTakePlayer(backingAudioRef, synthTone, songFileUrl);
   const [reviewId, setReviewId] = useState<number | null>(null);
   const [reviewNote, setReviewNote] = useState<TakeNote | null>(null);
   const [listenMode, setListenMode] = useState<ListenMode>("bass");

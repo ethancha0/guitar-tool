@@ -15,6 +15,7 @@ import type { Recording } from "@/features/player/data/playAlong/recordings";
 import { takeStore } from "@/features/player/data/playAlong/takeStore";
 import { useRecordingPlayer } from "@/features/player/data/playAlong/useRecordingPlayer";
 import { useTakePlayer } from "@/features/player/data/playAlong/useTakePlayer";
+import { toPlaybackAudio, withAudioType } from "@/features/player/data/playbackAudio";
 import { loadRecording } from "./useRecordingList";
 
 export function useOpenTake(meta: RecordingMeta, songTitle: string) {
@@ -45,9 +46,11 @@ export function useOpenTake(meta: RecordingMeta, songTitle: string) {
     setSettings(loadPlayAlongSettings());
     // The song is a bonus: without it the bass still plays.
     Promise.all([loadRecording(meta), getBackingAudio(meta.songId).catch(() => null)])
-      .then(([rec, song]) => {
+      .then(async ([rec, file]) => {
         if (cancelled) return;
         if (!rec) return setError("This take is no longer here.");
+        const song = file && (rec.exactSong ? (await toPlaybackAudio(file)).blob : withAudioType(file));
+        if (cancelled) return;
         if (song) {
           url = URL.createObjectURL(song);
           songRef.current = new Audio();

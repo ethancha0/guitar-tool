@@ -29,6 +29,7 @@ const rec = (over: Partial<Recording> = {}): Recording => ({
       endCtx: 12,
       markers: [{ ctxTime: 10.5, mediaTime: 4, rate: 1, running: true }],
       latencySec: 0.1,
+      exactSong: true,
     },
     [],
     null,

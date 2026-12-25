@@ -56,6 +56,11 @@ Rules the code depends on:
   below.
 - **Clean is rendered whenever the panel shows a take,** on or off, so switching it
   on while playing is instant.
+- **A take without `exactSong` plays with the song's own file,** not with the exact copy
+  that the player uses ([sync.md](sync.md)). Before December 2026 an mp3 was played as it
+  is, up to 1.1 s from where the browser said after a jump. The take's markers have that
+  error in them, and the same file mostly makes the same one again. In tests 11 of 13 such
+  takes were within 13 ms of the song, and two were 0.37 s out.
 
 Differs from the plan below:
 

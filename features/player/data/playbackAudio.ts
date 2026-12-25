@@ -61,12 +61,16 @@ export function wavBlob(pcm: AudioBuffer): Blob {
   return new Blob(parts, { type: "audio/wav" });
 }
 
-/** `recording` in a form that plays where the browser says it does. Never rejects. */
-export async function toPlaybackAudio(recording: Blob): Promise<PlaybackAudio> {
-  // Re-wrapped so the object URL always carries a type the browser will decode.
-  const typed = recording.type.startsWith("audio/")
+/** The same bytes, in a blob whose URL always carries a type the browser will decode. */
+export function withAudioType(recording: Blob): Blob {
+  return recording.type.startsWith("audio/")
     ? recording
     : new Blob([recording], { type: "audio/mpeg" });
+}
+
+/** `recording` in a form that plays where the browser says it does. Never rejects. */
+export async function toPlaybackAudio(recording: Blob): Promise<PlaybackAudio> {
+  const typed = withAudioType(recording);
   try {
     const head = new Uint8Array(await typed.slice(0, 3).arrayBuffer());
     if (!isMp3(head) || typed.size > MAX_MP3_BYTES) return { blob: typed, durationSec: null };
