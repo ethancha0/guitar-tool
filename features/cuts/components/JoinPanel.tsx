@@ -36,6 +36,7 @@ export function JoinPanel({
   onJoin,
   onPreview,
   onAutoNudge,
+  children,
 }: {
   timeline: CutTimeline;
   index: number;
@@ -46,6 +47,8 @@ export function JoinPanel({
   onJoin: (change: Partial<JoinSettings>) => void;
   onPreview: () => void;
   onAutoNudge: () => void;
+  /** Below the controls. */
+  children?: React.ReactNode;
 }) {
   const part = timeline.parts[index];
   const before = timeline.parts[index - 1];
@@ -144,6 +147,7 @@ export function JoinPanel({
           </div>
         </div>
       )}
+      {children}
     </div>
   );
 }

@@ -69,6 +69,15 @@ All fixed rules, no model.
   hit, up to 0.35 s before the bar line. It also lines up the two downbeats when both are clear.
   Tested on made-up sounds only, never by ear on a song.
 
+## Practice loop
+
+`practiceLoop.ts` says how fast each pass is and where its count-in clicks go;
+`CutTransport.playRange` schedules a pass before the one playing ends, so the loop has no gap of its
+own. A loop sets its own speed, and the old one comes back when it stops. The count-in is in the
+time of the bar that follows, not the one the song has before it.
+
+There is no accuracy per section, on purpose: see note detection above.
+
 ## Measured
 
 In Chromium, on made-up sounds: live playback is the same as the rendered cut to
@@ -87,6 +96,6 @@ the copy is out of date.
 | --- | --- | --- |
 | 1 (done) | Sections, cuts, playback with crossfades, the cut's own tab | |
 | 2 (done) | Suggested cuts, scored joins, auto-nudge, endings | |
-| 3 | Loop a join, count-in, speed-up | No accuracy per section, for the reason above |
+| 3 (done) | Loop a join, count-in, speed-up | No accuracy per section, for the reason above |
 | 4 | No-bass track from a local script, toggle, export | Stem separation has to run on the Mac |
 | 5 | Section detection from a local script, as drafts | The best models are research code; none is made for a Mac |

@@ -162,6 +162,20 @@ describe("playing a cut", () => {
     expect(t.paused).toBe(true);
   });
 
+  it("gives each pass its speed, and the old one back afterwards", async () => {
+    const { ctx, t } = setup();
+    t.playbackRate = 0.8;
+    await t.playRange({ from: 4, to: 6, pass: (n) => ({ rate: 0.5 + n * 0.25, leadSec: 0 }) });
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(t.looping).toBe(true);
+    expect(ctx.sources.slice(0, 2).map((s) => s.rate)).toEqual([0.5, 0.75]);
+    // At half speed two seconds take four, and the next pass follows without a gap.
+    expect(ctx.sources[1].when - ctx.sources[0].when).toBeCloseTo(4, 6);
+    t.pause();
+    expect(t.playbackRate).toBe(0.8);
+    expect(t.currentTime).toBe(4);
+  });
+
   it("changes speed without losing its place", async () => {
     const { t, live } = setup();
     await t.play();

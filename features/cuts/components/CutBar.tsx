@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { PlayPauseSymbol } from "@/components/ui/PlayPauseSymbol";
 import { Slider } from "@/components/ui/Slider";
 import { SpeedStepper } from "@/features/player/components/SpeedStepper";
-import { percentToSpeed, SPEED_PERCENT_STEP, speedToPercent } from "@/features/player/data/playbackSpeed";
+import { clampSpeed, SPEED_PERCENT_STEP, speedToPercent } from "@/features/player/data/playbackSpeed";
 import type { CutTransport } from "../data/cutTransport";
 import type { CutPlayerState } from "../data/useCutPlayer";
 import { formatTime } from "./SectionBlock";
@@ -34,7 +34,7 @@ export function CutBar({
     setScrub(null);
   };
   const speed = (by: number) => {
-    transport.setRate(percentToSpeed(percent + by));
+    transport.setRate(clampSpeed((percent + by) / 100));
   };
 
   return (
@@ -67,7 +67,7 @@ export function CutBar({
       />
       <SpeedStepper
         percent={percent}
-        disabled={empty}
+        disabled={empty || state.looping}
         onSlower={() => speed(-SPEED_PERCENT_STEP)}
         onFaster={() => speed(SPEED_PERCENT_STEP)}
       />

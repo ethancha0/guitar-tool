@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Pencil, Plus, Sparkles, Trash2, Undo2 } from "lucide-react";
 
+import { getAudioContext } from "@/features/player/data/audioEngine";
+import { scheduleClick } from "@/features/player/data/clickTrack";
+import { clampSpeed, speedToPercent } from "@/features/player/data/playbackSpeed";
 import { SongBar } from "@/components/layout/SongBar";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -29,8 +32,9 @@ import {
   type CutsDoc,
 } from "../data/cutsDoc";
 import { useSongCuts, type CutsSaveState, type SongCutsHandle } from "../data/cutsStore";
-import { buildCutTimeline, cutToSong, EMPTY_TIMELINE, joinWindow, type CutTimeline } from "../data/cutTimeline";
+import { buildCutTimeline, cutBarAt, cutToSong, EMPTY_TIMELINE, joinWindow, type CutTimeline } from "../data/cutTimeline";
 import { scoreJoins } from "../data/joinScore";
+import { DEFAULT_PRACTICE, passCountIn, passPercent } from "../data/practiceLoop";
 import { sectionHues } from "../data/sectionKinds";
 import { suggestionEntries, type Suggestion } from "../data/suggestCuts";
 import { soundFor, useCutPlayer } from "../data/useCutPlayer";
@@ -39,6 +43,7 @@ import { CutBar } from "./CutBar";
 import { CutRow } from "./CutRow";
 import { CutScore } from "./CutScore";
 import { JoinPanel } from "./JoinPanel";
+import { PracticePanel } from "./PracticePanel";
 import { blockClass, blockStyle, formatTime } from "./SectionBlock";
 import { SectionPanel } from "./SectionPanel";
 import { SongTimeline } from "./SongTimeline";
@@ -209,6 +214,31 @@ function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
     },
     [timeline, transport, listener],
   );
+
+  const [practice, setPractice] = useState(DEFAULT_PRACTICE);
+  function loop(index: number) {
+    if (!transport) return;
+    if (transport.looping) return transport.pause();
+    const range = joinWindow(timeline, index, practice.bars, practice.bars);
+    const ctx = getAudioContext();
+    if (!range || !ctx) return;
+    const first = timeline.bars[cutBarAt(timeline, range.from)]?.songBar ?? 0;
+    listener?.pause();
+    void transport.playRange({
+      ...range,
+      pass: (n) => {
+        const rate = clampSpeed(passPercent(practice, n) / 100);
+        const clicks = practice.countIn ? passCountIn(grid, first, rate) : [];
+        return {
+          rate,
+          leadSec: clicks[0]?.leadSec ?? 0,
+          onScheduled: (out, at) => {
+            for (const c of clicks) scheduleClick(ctx, at(range.from) - c.leadSec, c.accent, out);
+          },
+        };
+      },
+    });
+  }
 
   useEffect(() => {
     if (!transport) return;
@@ -523,7 +553,17 @@ function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
               }}
               onPreview={() => entryId && preview(entryId)}
               onAutoNudge={() => entryId && autoNudge(entryId)}
-            />
+            >
+              {entryIndex > 0 && (
+                <PracticePanel
+                  plan={practice}
+                  running={state.looping}
+                  speed={speedToPercent(state.rate)}
+                  onChange={(change) => setPractice((p) => ({ ...p, ...change }))}
+                  onToggle={() => loop(entryIndex)}
+                />
+              )}
+            </JoinPanel>
           )}
           {timeline.parts.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-6">

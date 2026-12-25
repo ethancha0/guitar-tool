@@ -88,6 +88,8 @@ export class CutTransport extends EventTarget {
   /** Where it is while it isn't playing. */
   private at = 0;
   private rate = 1;
+  /** The speed to go back to after a loop that set its own. */
+  private rateBefore: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastUpdate = 0;
   private level = 1;
@@ -203,6 +205,11 @@ export class CutTransport extends EventTarget {
     this.master.gain.setTargetAtTime(this.level, now, 0.015);
   }
 
+  /** True while a loop runs. It sets its own speed. */
+  get looping(): boolean {
+    return !!this.range?.pass;
+  }
+
   /** True while part of the cut is being played on its own. */
   get inRange(): boolean {
     return this.range !== null;
@@ -225,6 +232,7 @@ export class CutTransport extends EventTarget {
     if (!this.tl.pieces.length || !this.sounds.original) return;
     const turn = ++this.turn;
     this.range = range;
+    this.rateBefore = range?.pass ? this.rate : null;
     this.passes = 0;
     this.at = from;
     this.playing = true;
@@ -260,6 +268,11 @@ export class CutTransport extends EventTarget {
     this.stopRuns(this.ctx.currentTime);
     if (this.range) this.at = this.range.from;
     this.range = null;
+    if (this.rateBefore !== null && this.rateBefore !== this.rate) {
+      this.rate = this.rateBefore;
+      this.emit("ratechange");
+    }
+    this.rateBefore = null;
     this.emit("pause");
     this.emit("timeupdate");
   }

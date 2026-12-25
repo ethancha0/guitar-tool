@@ -18,18 +18,20 @@ export interface CutPlayerState {
   /** Cut time, about four times a second. For anything smoother read the transport. */
   position: number;
   rate: number;
+  /** A practice loop is running. */
+  looping: boolean;
 }
 
 export function useCutPlayer(): { transport: CutTransport | null; state: CutPlayerState } {
   const [transport, setTransport] = useState<CutTransport | null>(null);
-  const [state, setState] = useState<CutPlayerState>({ playing: false, position: 0, rate: 1 });
+  const [state, setState] = useState<CutPlayerState>({ playing: false, position: 0, rate: 1, looping: false });
 
   useEffect(() => {
     const ctx = getAudioContext();
     if (!ctx) return;
     const t = new CutTransport(ctx, { stretcher: createStretcher(ctx) });
     const read = () =>
-      setState({ playing: !t.paused, position: t.currentTime, rate: t.playbackRate });
+      setState({ playing: !t.paused, position: t.currentTime, rate: t.playbackRate, looping: t.looping });
     for (const e of EVENTS) t.addEventListener(e, read);
     setTransport(t);
     // iOS only starts sound from a tap, and parks it again after a call or a lock.
