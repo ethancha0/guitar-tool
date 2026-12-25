@@ -19,6 +19,26 @@ const frets = (tab: Awaited<ReturnType<typeof extractTrackTab>>) =>
 /** Bar n plays fret n on the E string (MIDI 28 + n), so a bar can be told from its notes. */
 const bar = (n: number) => `:1 ${n}.4`;
 
+/** What stands in each bar of each staff, in text. */
+async function written(bytes: Uint8Array): Promise<string[][]> {
+  const alphaTab = await import("@coderline/alphatab");
+  const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, new alphaTab.Settings());
+  return score.tracks.flatMap((t) =>
+    t.staves.map((staff) =>
+      staff.bars.map((b) =>
+        b.voices
+          .filter((v) => !v.isEmpty)
+          .map((v) =>
+            v.beats
+              .map((x) => `${x.duration}:${x.notes.map((n) => n.realValue).sort().join("+") || "r"}`)
+              .join(" "),
+          )
+          .join(" / "),
+      ),
+    ),
+  );
+}
+
 describe("createCutTabBuilder", () => {
   it("puts the bars in the cut's order, a part used twice included", async () => {
     const song = await gp(`\\tempo 120 ${BASS} ${[0, 1, 2, 3, 4, 5].map(bar).join(" | ")}`);
@@ -110,6 +130,25 @@ describe("createCutTabBuilder", () => {
       { name: "a", startBar: 0, endBar: 2 },
     ]);
     expect(barStarts(cut).map((t) => Math.round(t * 1000))).toEqual([0, 2000, 2500]);
+  });
+
+  it("keeps every track, staff and voice to itself", async () => {
+    // Everything different per track, so a note in the wrong place shows.
+    const song = await gp(
+      `\\tempo 120
+       \\track "Guitar" \\staff {tabs} \\tuning (E4 B3 G3 D3 A2 E2) :4 1.1 2.1 3.1 r | :8 4.1 5.1 4.1 5.1 :2 6.1 | :1 7.1 | :2 (8.1 9.2) r
+       \\track "Bass" \\staff {tabs} \\tuning (G2 D2 A1 E1) :1 11.4 | :2 12.4 r | :4 13.4 14.4 15.4 16.4 | :1 r
+       \\track "Keys" \\staff {score} :1 C4 | :2 D4 E4 | :1 F4 | :1 G4 \\staff {score} \\clef F4 :2 C2 D2 | :1 E2 | :2 r F2 | :1 G2
+       \\track "Two voices" \\staff {tabs} \\tuning (E4 B3 G3 D3 A2 E2) \\voice :4 1.6 2.6 3.6 4.6 | :1 5.6 | :1 6.6 | :1 7.6 \\voice :1 r | :2 17.1 18.1 | :1 19.1 | :1 r`,
+    );
+    const cut = await (await createCutTabBuilder(song)).build([
+      { name: "B", startBar: 1, endBar: 4 },
+      { name: "A", startBar: 0, endBar: 2 },
+    ]);
+    const before = await written(song);
+    expect(before).toHaveLength(5);
+    expect(new Set(before.flat()).size).toBeGreaterThan(15);
+    expect(await written(cut.bytes)).toEqual(before.map((bars) => [1, 2, 3, 0, 1].map((i) => bars[i])));
   });
 
   it("doesn't change what it reads", async () => {

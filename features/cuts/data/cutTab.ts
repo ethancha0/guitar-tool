@@ -116,7 +116,9 @@ export async function createCutTabBuilder(gpBytes: Uint8Array): Promise<CutTabBu
 
       const out = new Map(song);
       out.set("masterbars", masterBars(song, played, order, names));
-      out.set("tracks", list(song, "tracks").map((t) => cutTrack(t, played, order)));
+      // A Guitar Pro file keeps the bars of all tracks in one list, so no two may share an id.
+      const ids = { next: 0 };
+      out.set("tracks", list(song, "tracks").map((t) => cutTrack(t, played, order, ids)));
       out.delete("backingtrack");
       if (title) out.set("subtitle", title);
 
@@ -192,9 +194,8 @@ function masterBars(
   });
 }
 
-function cutTrack(track: Obj, played: PlayedBar[], order: number[]): Obj {
+function cutTrack(track: Obj, played: PlayedBar[], order: number[], ids: { next: number }): Obj {
   const out = new Map(track);
-  let nextId = 0;
   const staves = list(track, "staves").map((staff) => {
     const source = list(staff, "bars");
     const bars: Obj[] = [];
@@ -204,7 +205,7 @@ function cutTrack(track: Obj, played: PlayedBar[], order: number[]): Obj {
       const { barIndex } = played[index];
       const follows = barIndex === at + 1;
       if (!follows) {
-        nextId = relink(run, nextId);
+        ids.next = relink(run, ids.next);
         run = [];
       }
       const bar = copy(source[barIndex]) as Obj;
@@ -213,7 +214,7 @@ function cutTrack(track: Obj, played: PlayedBar[], order: number[]): Obj {
       bars.push(bar);
       at = barIndex;
     }
-    nextId = relink(run, nextId);
+    ids.next = relink(run, ids.next);
     const s = new Map(staff);
     s.set("bars", bars);
     return s;
