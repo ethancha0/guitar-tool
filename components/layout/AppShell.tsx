@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { TopBar } from "./TopBar";
 
 /** Routes that take the whole window and draw their own `SongBar`. */
-const IMMERSIVE = ["/player/", "/practice/"];
+const IMMERSIVE = ["/player/", "/practice/", "/cuts/"];
 
 /**
  * The chrome around every route. The content column is a flex column so

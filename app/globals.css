@@ -38,6 +38,10 @@
   --mark-yellow: 138 97 0;
   --mark-pink: 168 28 120;
 
+  /* Blocks of a song's sections (the cuts page). Each brings its own hue. */
+  --section-l: 0.88;
+  --section-c: 0.075;
+
   --shadow-float: 0 12px 40px rgb(0 0 0 / 0.12), 0 1px 3px rgb(0 0 0 / 0.08);
 
   /* Glass: the material of anything that floats over content. */
@@ -89,6 +93,9 @@
   --mark-mint: 111 224 184;
   --mark-yellow: 255 212 94;
   --mark-pink: 255 134 203;
+
+  --section-l: 0.42;
+  --section-c: 0.075;
 
   --shadow-float: 0 16px 48px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.07);
 

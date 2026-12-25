@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Music, Scissors } from "lucide-react";
 import { buttonVariants } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 
@@ -32,7 +32,8 @@ export function SongBar({
   title: string;
   subtitle: string;
   mobileSubtitle?: string;
-  view: View;
+  /** Which of the switch's two pages this is. None on the cuts page, so neither is lit. */
+  view?: View;
   leading?: React.ReactNode;
   /** Icon buttons, drawn together in one glass capsule. */
   actions?: React.ReactNode;
@@ -69,11 +70,29 @@ export function SongBar({
         </p>
       </div>
 
+      {/* On a phone there is room for one: the cuts, or the way back from them. */}
+      <Link
+        href={`/${view ? "cuts" : "player"}/${encodeURIComponent(songId)}`}
+        aria-label={view ? "Cuts of this song" : "Whole song"}
+        className={buttonVariants({ variant: "glass", size: "icon", className: "h-12 w-12 md:hidden" })}
+      >
+        {view ? <Scissors className="h-5 w-5" strokeWidth={2} /> : <Music className="h-5 w-5" strokeWidth={2} />}
+      </Link>
+
       <div className="hidden items-center justify-end gap-2.5 md:flex">
         {actions && (
           <div className="glass flex h-12 items-center rounded-full px-0.5">
             {actions}
           </div>
+        )}
+        {view && (
+          <Link
+            href={`/cuts/${encodeURIComponent(songId)}`}
+            title="Make a shorter version of this song"
+            className={buttonVariants({ variant: "glass", className: "h-12 px-[18px] text-sm font-semibold" })}
+          >
+            Cuts
+          </Link>
         )}
         <Link
           href={`/coach?song=${encodeURIComponent(songId)}`}
@@ -92,8 +111,8 @@ export function SongBar({
  * Segmented control between the two pages. The thumb slides on the click rather
  * than waiting for the next page, which can take a moment to load.
  */
-function ViewSwitch({ songId, view }: { songId: string; view: View }) {
-  const [shown, setShown] = useState<View>(view);
+function ViewSwitch({ songId, view }: { songId: string; view?: View }) {
+  const [shown, setShown] = useState(view);
 
   return (
     <nav
@@ -105,6 +124,7 @@ function ViewSwitch({ songId, view }: { songId: string; view: View }) {
         className={cn(
           "absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-ink/10 transition-[translate] duration-500 [transition-timing-function:var(--spring-snappy)] motion-reduce:transition-none dark:bg-ink/[0.17]",
           shown === "practice" && "[translate:100%_0]",
+          !shown && "invisible",
         )}
       />
       {VIEWS.map(({ id, label, path }) => (

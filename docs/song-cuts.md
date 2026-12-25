@@ -31,11 +31,43 @@ real bass playing a real song. A per-section percentage would blame the player f
 detector's misses. What it needs first: about two minutes of raw bass over one song, with the
 notes that were really played marked, scoring at 95% or better on both "found" and "right".
 
+## How it works
+
+`Song`'s recording and tab → **grid** (`songGrid.ts`: every played bar, with its time in the
+recording) → **sections** (bar ranges on the grid) → **cut** (sections in order) → **timeline**
+(`cutTimeline.ts`) → the sound (`cutTransport.ts`), the tab (`cutTab.ts`) and the cursor.
+
+- **Bars are played bars.** Repeats and endings are written out, so bar 13 can be the second
+  time through written bar 5. `startBar` counts from 0 and `endBar` is the bar after the last.
+- **One module converts time**: `cutToSong`, `songToCut`, `cutBarAt`, `cutSyncPoints` in
+  `cutTimeline.ts`. It reads each bar's place in the recording off the sync map, so nothing
+  assumes a tempo. Two parts the song itself plays in a row are one piece of sound, no join.
+- **A join has two dials.** *Switch* (`nudgeMs`) moves the moment one part hands over to the
+  next, with the beat left alone. *Next part* (`timingMs`) brings the next part in early or late.
+- **Sound.** Every piece is a source node scheduled on the `AudioContext` clock, faded by gain
+  curves. `cutMix.ts` says how loud each piece is, and both live playback and export read it.
+- **Speed.** Off 100% the pieces play slower, pitch and all, and one stretcher puts the pitch
+  back. It answers 0.12 s late, so runs through it start that much earlier.
+- **Tab.** A Guitar Pro file is made of the cut's bars, and a second alphaTab draws it. That
+  alphaTab follows the transport and can't drive it (`CutScore.tsx`).
+- **Saving.** `cutsStore.ts`: on the device always, and in `song_sections` and `song_cuts` for a
+  song in the account. If the tables aren't there it stays on the device and says so.
+
+**Measured** in Chromium on made-up sounds: live playback is the same as the rendered cut to
+within 0.0004 of full scale, for every ending. At 50% and 75% notes land within 2 ms and the
+pitch within 1 Hz of 110. The cursor is within 20 ms of the sound. Not tried: Safari, a real phone.
+
+**Why `signalsmith-stretch`**: MIT, 110 kB, no dependencies, takes a live input. SoundTouch's
+ports are LGPL or MPL, Rubber Band is GPL, and Tone.js is a whole framework. The page loads it only
+when a speed other than 100% is used, and full-song playback doesn't use it. Its worklet is served from
+`public/worklets/`, because the bundler breaks the one it would build itself. A test fails when
+the copy is out of date.
+
 ## Plan
 
 | Phase | What | Blockers and risks |
 | --- | --- | --- |
-| 1 | Sections, cuts, playback with crossfades, the cut's own tab | Web Audio can't slow down without lowering the pitch: needs one package (`signalsmith-stretch`, MIT) |
+| 1 (done) | Sections, cuts, playback with crossfades, the cut's own tab | |
 | 2 | Suggested cuts, scored joins, auto-nudge, endings | Rules need to know which part is the chorus, so they lean on section names |
 | 3 | Loop a join, count-in, speed-up | No accuracy per section, for the reason above |
 | 4 | No-bass track from a local script, toggle, export | Stem separation has to run on the Mac |
