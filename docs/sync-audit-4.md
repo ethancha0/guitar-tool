@@ -1,7 +1,8 @@
 # Sync audit 4: how close the tab is to the bass you hear
 
 _Run 2026-12-25, following [the plan](sync-audit-4-plan.md). Nothing below is fixed
-yet and no app code changed. One test tool was added, `align/stress.py`. The last
+yet and no app code changed. What to do about it is in the
+[fix plan](sync-fix-plan.md). One test tool was added, `align/stress.py`. The last
 section covers [YouTube search and the Songsterr downloader](#youtube-search-and-the-songsterr-downloader)._
 
 ## The answer
@@ -68,6 +69,8 @@ two songs and not for KICK BACK, where 13.6% of beats are (cause 5 below).
 - **Fix tried:** decode the mp3 once and play a WAV copy. Every jump is then within
   1 ms. It takes 0.5 s and 34 MB of memory for KICK BACK, and it also repairs songs
   that are already imported. Converting to m4a on import would work for new ones.
+- **Also tried:** the same mp3 data put in an m4a file without re-encoding, 3 MB. All
+  18 jumps land within 1 ms, but playing from 0:00 starts 24 ms out.
 - **Where:** the recording is loaded at `AlphaTabPlayer.tsx:927`,
   `PracticeStage.tsx:194` and `features/coach/data/backing.ts:75`.
 
@@ -93,12 +96,14 @@ two songs and not for KICK BACK, where 13.6% of beats are (cause 5 below).
   passed. It was moved for a good reason: on BRB, the second pass turned a wrong path
   into a wrong map that looked right.
 - **Fix tried:** always run the second pass, then ask how well the recording matches
-  the tab along the finished map. Across 70 maps, the 51 right ones score 0.113 or more
-  and the 19 wrong ones 0.081 or less. So a limit of 0.1 separates them all, where the
-  shipped check refuses good songs and let 2 of 13 wrong songs through with a warning.
-- **Before shipping it:** the gap is narrow and comes from four songs, and BRB itself
-  has not been tested, because the files weren't here. Speed alone isn't what broke
-  it: all three songs still align at 1.4% fast.
+  the tab along the finished map. `refine.py` already reports that number
+  (`refineEvidenceMedian`), but nothing reads it. Across 64 maps, the 45 right ones
+  score 0.117 or more and the 19 wrong ones 0.068 or less. So a limit of 0.09 separates
+  them all, where the shipped check refuses good songs and let 2 of 13 wrong songs
+  through with a warning.
+- **Before shipping it:** the maps come from only four tabs, and BRB itself has not been
+  tested, because the files weren't here. Speed alone isn't what broke it: all three
+  songs still align at 1.4% fast.
 - **To check a fix:** `python align/stress.py align/fixtures/*` damages each song in
   these ways and runs the real `align.py`. Today it refuses 11 of 18 good recordings,
   publishes 2 more with the tab in the wrong place (cause 7), and refuses all 3 wrong
@@ -134,10 +139,10 @@ two songs and not for KICK BACK, where 13.6% of beats are (cause 5 below).
 
 ### 5. The aligner listens for the wrong instruments
 
-- alphaTab gives every track two MIDI channels, whatever the file says. MIDI has 16, so in a tab with more
-  than about 8 tracks the numbers wrap and tracks share an instrument. KICK BACK has
-  15 tracks and 13 of them share. Its bass part is played to the aligner by a reverse
-  cymbal.
+- alphaTab gives every track two MIDI channels, whatever the file says. MIDI has 16, so
+  in a tab with more than about 8 tracks the numbers wrap and tracks share an
+  instrument. KICK BACK has 15 tracks and 13 of them share. Its bass part is played to
+  the aligner by a reverse cymbal.
 - As a result the map runs up to 138 ms early in bars 1-3 and 90-113.
 - **Fix tried:** one channel per track. Beats over 60 ms out: 12.8% to 1.7%. 90% of
   beats within: 78 to 30 ms. The other two songs have no clash and should be left as
@@ -173,7 +178,9 @@ two songs and not for KICK BACK, where 13.6% of beats are (cause 5 below).
   recordings with a live feel, a pause or a drifting tempo. A seventh was refused.
 - A refused song offers "Try again", which runs the same files to the same answer. The
   page for fixing it by hand isn't linked there.
-- **Fix:** use the match from fix 2 for the message and for the bars.
+- **Fix:** use the match from fix 2 for the message, and stop marking bars on a song
+  that matches well. Marking bars by their own match was tried and doesn't work (see
+  Tried and dropped).
 
 ### 9. Slow runs reported as failures
 
@@ -188,6 +195,10 @@ two songs and not for KICK BACK, where 13.6% of beats are (cause 5 below).
   166-170 in 0.13 s).
 - A dropped connection is saved as a failed alignment, which is never retried on open.
   It happened once here, with three songs aligning together.
+- A refused song isn't retried after an aligner update either (`alignmentQueue.ts:389`),
+  so a better aligner never reaches it.
+- "Re-run DTW" on the sync-debug page saves its map without a version number
+  (`SyncAnchorEditor.tsx:110`), so the app takes it for an old one and redoes it.
 - Beats are misplaced inside a bar whose tempo changes partway (S1 in the plan).
 - 26c62a6 changed the aligner without raising `ALIGNER_VERSION`, so songs aligned
   between the two aren't redone.
@@ -227,6 +238,9 @@ beats. Part of that is how the bass was played: it sits 12-13 ms behind the beat
   and wrong songs start at 0.80.
 - **How far the match drops when the map is moved by whole beats:** it catches a map
   that is some beats out, but doesn't tell wrong songs from right ones.
+- **Marking the bars that match badly:** only 12% of the beats it marked were really
+  out. On KICK BACK it found 4 of 84, because the misplaced beats there match _better_
+  than the rest.
 
 ## How it was measured
 
@@ -267,8 +281,9 @@ Songsterr request into the visitor's own browser. This app still asks from the s
 Not proven: that project read the song's web page, and this app asks Songsterr's JSON
 API. If the import dialog says "Songsterr returned 429" or 403, that settles it.
 
-**YouTube has several faults that can stop it.** Which one is at work isn't known. A blocked Songsterr can also make both look broken, because the dialog starts
-the YouTube search from the Songsterr result. The YouTube box still works on its own.
+**YouTube has several faults that can stop it.** Which one is at work isn't known. A
+blocked Songsterr can also make both look broken, because the dialog starts the YouTube
+search from the Songsterr result. The YouTube box still works on its own.
 
 Neither site could be reached from where this ran. The rest comes from the code, that
 project's history, yt-dlp's own source, and tests that don't need the network.

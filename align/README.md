@@ -161,6 +161,16 @@ positions it fitted would report a residual of zero and win on arithmetic. The
 sweep therefore scores every row at beats *excluding* the bar downbeats the
 snapper may touch, which turns the score back into a generalisation question.
 
+Two scripts run the real `align.py` on every fixture that also has a `truth.json`
+(`offsetSec`, `tempoPpm`):
+
+```bash
+python align/bench.py align/fixtures/*    # how far each beat is from where it sounds
+python align/stress.py align/fixtures/*   # the same after cutting, padding, speeding up
+                                          # or transposing the recording, and with the
+                                          # wrong song: is it refused, or misplaced?
+```
+
 ## Why the soundfont matters
 
 Not a nicety. Holding the recording, the DTW configuration and every downstream

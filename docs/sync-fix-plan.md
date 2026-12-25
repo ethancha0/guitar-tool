@@ -1,0 +1,278 @@
+# Sync and imports: the fix plan
+
+_Status: written and approved 2026-12-25, being built. It covers everything
+[sync audit 4](sync-audit-4.md) found, proven or only suspected. Each numbered item is
+its own commit with its own tests._
+
+## The short version
+
+Phases 1 and 2 can start now, in either order. Phase 3 needs one song first (BRB).
+
+| Phase | What changes for the player | Needed first |
+| --- | --- | --- |
+| 1. Imports | Songsterr and YouTube work on the live site. Repeats and grace notes come in right | Error messages, one line in the browser console, one deploy |
+| 2. Playback | The tab stays with the recording after a jump or a loop. The practice view judges timing fairly | Nothing |
+| 3. Aligner version 4 | Songs with an intro, a missing end or another key line up instead of being refused | BRB, and a few more songs |
+| 4. Messages and waiting | No more false "may be a beat off". A failure says what to do next | Nothing, but 4.1 builds on 3.1 |
+| 5. Suspected, not proven | Depends on what the checks find | A phone, headphones, a few minutes |
+
+## What only you can do
+
+| | What | Decides |
+| --- | --- | --- |
+| a | On the live site, note the exact error for one Songsterr search, one YouTube search and one YouTube download. Open the worker's `/health` page | Which of 1.2 and 1.3 is the real cause |
+| b | With the app open, run the line below in the browser console | Which form 1.2 takes |
+| c | Send BRB: the tab and the recording | Whether 3.1 can ship |
+| d | Send the older test songs from `align/fixtures/` on your computer, or run `bench.py` there before and after | That phase 3 breaks nothing |
+| e | Send 2-4 more songs: one live, one with repeats or tempo changes, one swung, one slapped | 3.4, 5.3 to 5.5, 5.8 |
+| f | Listen to the three ear-check clips (sent in the chat, not in the repo). Is every click on a bass note? | Whether the bass-note scores can be trusted |
+
+```js
+fetch("https://www.songsterr.com/api/songs?pattern=muse&size=1").then((r) => r.json()).then(console.log, console.error)
+```
+
+## Phase 1: imports
+
+Everything here can be built before your answers arrive, except 1.2, whose shape depends
+on (b).
+
+### 1.1 Songsterr tabs: repeats, endings, grace notes
+
+- **Problem:** repeats are dropped (a tab came out 16 s short), and notes after a grace
+  note come up to 0.5 s late.
+- **Fix:** read Songsterr's real fields: `repeat`, the `alternateEnding` list and
+  `graceNote`. Bring the change and its tests over from
+  [songsterr-downloader](https://github.com/Metaphysics0/songsterr-downloader)
+  (commit 097ee38) and keep its MIT notice.
+- **Where:** `lib/songsterr/revision.ts` (types), `lib/songsterr/gp7.ts:290` (bars) and
+  `mapBeat` (beats).
+- **Also:** add up every bar after converting, and warn in the import dialog when one
+  holds more or less than its time signature. That catches the next field Songsterr adds.
+- **Songs already imported** can't be repaired from what is stored. The app knows which
+  came from Songsterr (`songsterrSource`), so offer to fetch those tabs again.
+- **Done when:** the tests pass, the sample song's bars with grace notes are exactly
+  full, and the cursor plays a repeated section twice.
+
+### 1.2 Songsterr: ask from the browser
+
+- **Problem:** Songsterr very likely refuses the live site's server since November.
+- **Fix:** do the lookup, the track downloads and the conversion in the browser, as
+  songsterr-downloader now does. The code in `lib/songsterr/` uses only `fetch` and
+  alphaTab, so it can move. The made-up browser headers in `http.ts` go. Keep the server
+  route for local development, where that project says links still work.
+- **If the console line prints a song:** the search box stays as it is.
+- **If it prints an error:** the search box opens Songsterr in a new tab, and a bookmark
+  button clicked on the song's page sends the tab to the app. Check that data strictly,
+  because anyone could make such a link. Their `tab-meta.ts` does this. A phone can't
+  easily use the bookmark, so uploading a `.gp` file stays the way in there.
+- **Done when:** three songs import on the live site.
+
+### 1.3 YouTube on the live site
+
+- **Problem:** yt-dlp has no JavaScript runtime, which YouTube needs, and it is as old as
+  the worker's last deploy.
+- **Fix:** pass `--js-runtimes node` in every call. Stop hiding its warnings: log them,
+  and send the yt-dlp version along with each error. Let the worker update yt-dlp once a
+  day (`yt-dlp -U`), so it doesn't go stale again. That isn't tried yet, and the worker's
+  user needs permission to replace the file.
+- **Where:** `commonYtDlpArgs` in `services/yt-dlp-worker/ytdlp.mjs`, its `Dockerfile`,
+  `lib/youtube/download.ts`, `lib/youtube/search.ts`.
+- **Then you deploy it**, from `services/yt-dlp-worker`:
+
+  ```bash
+  fly deploy --no-cache
+  ```
+
+- **Done when:** a search and a download work on the live site, and `/health` shows a
+  version from this month.
+- **If YouTube still refuses,** it is a real block. Cookies from a throwaway account can
+  help then, but only once the runtime is there. Uploading the audio always works.
+
+### 1.4 YouTube on a development machine
+
+- **Problem:** one unavailable video fails the whole search, and the yt-dlp that came
+  with `npm install` is never updated.
+- **Fix:** add `--flat-playlist`, keep the results when the exit code is 1, and use an
+  installed yt-dlp before the bundled one.
+- **Done when:** a search with an unavailable video in it still shows the others.
+
+### 1.5 Say what went wrong
+
+- A track that fails to download is only mentioned in the server's log. Show it in the
+  dialog, above all when it is the bass.
+- A link to one revision of a tab downloads the latest, because the dialog sends only the
+  song's number (`ImportSongDialog.tsx:727`). Send the revision too.
+- A failed Songsterr lookup also stops the YouTube search. Run the two separately.
+- "YouTube refused this server's IP address" appears for an outdated yt-dlp too. Tell
+  them apart, and put the runtime before cookies in the worker's README.
+- **Done when:** each case has a test and its own message.
+
+## Phase 2: playback
+
+### 2.1 Jumps and loops in mp3s
+
+- **Problem:** after a jump in a variable-bitrate mp3 the browser plays a spot up to
+  1.1 s from the one it reports.
+- **Fix:** when a recording is an mp3, decode it and play a WAV copy. One helper, used at
+  the three places a recording is loaded. The stored file, the upload and the aligner
+  keep the original, so songs already imported are fixed too.
+- **Where:** `AlphaTabPlayer.tsx:927`, `PracticeStage.tsx:194`,
+  `features/coach/data/backing.ts:75`. `encodeWav` is mono today and needs stereo.
+- **Cost:** about 0.5 s while the tab loads, and 10 MB of memory per minute of music.
+- **If that is too much for a phone:** the same mp3 data in an m4a file jumps just as
+  exactly at a tenth of the size, but starts 24 ms out from 0:00. That would need solving.
+- **Done when:** 20 jumps and 5 loops in each variable-bitrate test song land within
+  10 ms.
+
+### 2.2 Practice view clock
+
+- **Problem:** it runs 81-88 ms ahead, so notes played in time are judged late.
+- **Fix:** add `settle: true` to the clock at `PracticeStage.tsx:353`, as every other
+  view has.
+- **Done when:** the clock is within 10 ms of the sound after 20 starts.
+
+### 2.3 Reference synth
+
+- **Problem:** it sounds 25-88 ms before the recording. This is item 2.1b in
+  [play-along-plan.md](play-along-plan.md).
+- **Fix:** start it from the settled clock, not from the position read at the moment of
+  play (`AlphaTabPlayer.tsx:554`, `PracticeStage.tsx:445`).
+- **Done when:** the two sound within 10 ms of each other after 20 starts and jumps.
+
+## Phase 3: aligner version 4
+
+All of it goes out together and the version goes up once, so each song is lined up again
+once, not six times.
+
+### 3.1 Judge the finished map, not the first pass
+
+- **Problem:** an early check refuses recordings that the second pass gets right.
+- **Fix:** always run the second pass, then refuse when `refineEvidenceMedian` is under
+  0.09. `refine.py` already reports that number. Over 64 maps the right ones score 0.117
+  or more, the wrong ones 0.068 or less. If the second pass can't run, keep today's check.
+- **Where:** `align.py:897-934`.
+- **BRB comes first.** The early check was added because of it. If its wrong map scores
+  above the limit, stop and find a second sign before shipping this.
+
+### 3.2 The right instruments
+
+- **Problem:** in tabs with more than about 8 tracks, instruments share a MIDI channel
+  and the aligner hears the wrong ones.
+- **Fix:** in `gp-to-midi.mjs`, give each track its own channel, but only when two
+  different instruments would share one. Drums stay on channel 10. With more tracks than
+  channels, tracks with the same instrument share, and never the bass.
+
+### 3.3 Recordings in another key
+
+- **Problem:** a recording a semitone off is refused or lined up in the wrong place.
+- **Fix:** ask SyncToolbox for the best shift (`compute_optimal_chroma_shift`) before the
+  first pass, and move the tab's notes by it in both passes.
+- **Also:** tell the player how far off it is. The tab's notes will clash with that
+  recording, and a player who retunes to match it gets marked wrong when Play Along
+  checks notes.
+
+### 3.4 Swing
+
+- **Problem:** sixteenths written straight but played late make the tab early between
+  beats.
+- **Fix:** measure how late the written sixteenths sound in the mix, compared with the
+  same measurement on the tab's own rendering. Add points inside the beat only when the
+  delay is 12 ms or more, on 40 or more beats, more than 4 standard errors clear of the
+  written spot, and within 10 ms in at least 70% of 32-beat blocks.
+- One more swung song has to pass before this ships.
+
+### 3.5 Tempo changes inside a bar
+
+- **Fix:** add up the time through each change instead of using one tempo for the whole
+  bar (`gp-to-midi.mjs:119`).
+
+### 3.6 Squeezed endings
+
+- **Fix:** when the recording stops before the tab, end the map at the last bar it holds
+  (`clip_to_score_end`). Check what the cursor does after that point.
+
+### 3.7 Version 4
+
+- Raise `ALIGNER_VERSION` in `align.py` and `alignerVersion.ts`.
+- **Retry refused songs too.** Today a refused song is never tried again
+  (`alignmentQueue.ts:389`), so a better aligner wouldn't reach the songs that need it
+  most. Save the version with the failure and retry once per version.
+- Stamp the version on maps made with "Re-run DTW" (`SyncAnchorEditor.tsx:110`).
+
+### Phase 3 is done when
+
+| Check | Now | Pass |
+| --- | --- | --- |
+| `stress.py`: good recordings refused or misplaced | 13 of 18 | 0 of 18 |
+| Wrong songs accepted, `stress.py` and the wider set | 2 of 13 | 0 |
+| BRB | Refused | Right, or still refused. Never wrong |
+| KICK BACK, 90% of beats within | 78 ms | 30 ms |
+| MIRROR, 90% of bass notes within | 54 ms | 25 ms |
+| The other songs, median at beats | 1-5 ms | No worse |
+| A made-up tab with a tempo change on beat 3 | Beats misplaced | Within 1 ms of alphaTab |
+
+Even then KICK BACK and あの夢をなぞって miss the target at the bass notes: 90% within
+about 45 and 34 ms, against 25. Check the note marks by ear (f) before working on that.
+
+## Phase 4: messages and waiting
+
+### 4.1 Warn only when it's true
+
+- Show "may be a beat off" only when the match is close to the limit. Repetition and
+  tempo changes stop being reasons: they flagged two of three good songs.
+- Stop marking bars as unreliable on a song that matches well. 121 of 124 such marks were
+  false, and marking bars by their own match was tried and doesn't work.
+- The repetition warning was added for one song with a wrong section. Check that song
+  again if its files are still around (d).
+
+### 4.2 A refused song
+
+- Say why, and link to the page for lining it up by hand (sync-debug). First check that
+  the page works for a song that has no map yet.
+- Keep "Try again" only for failures where trying again can help.
+
+### 4.3 A dropped connection
+
+- Don't save it as a failed alignment. Keep a reason next to the message, and retry when
+  the song is next opened.
+- The same goes for the one re-run a song gets after an aligner update. Today a dropped
+  connection uses it up (`alignmentQueue.ts:365`).
+
+### 4.4 Slow runs
+
+- Wait as long as the job is allowed to run, 20 minutes instead of 10
+  (`DISPATCH_TIMEOUT_MS` in `alignmentQueue.ts`).
+- Cache the fluidsynth packages in `align-song.yml`. One install took 9 min 18 s.
+- **Done when:** the install step takes under 30 s on a second run.
+
+## Phase 5: suspected, not proven
+
+Find out first, then decide.
+
+| | What might be wrong | How to find out | If it is |
+| --- | --- | --- | --- |
+| 5.1 | **Safari, iPhone, Firefox.** Only Chromium was tested. Jumps may be off there too, or 2.1's copy too heavy for a phone | Open a song with a variable-bitrate mp3, jump to three places, and see if the cursor is on the note you hear | 2.1 should fix it. If memory is the problem, use the m4a form |
+| 5.2 | **Speakers and Bluetooth.** Everything was measured without a sound card. Bluetooth adds delay | Play the sync-debug page's clicks through each | A cursor delay setting per device |
+| 5.3 | **Repeats.** Songsterr imports lost them until 1.1, and none of the audit's tabs has one. The cursor, loops and practice view are untested with a real one | Import a tab with repeats and endings, and loop the second time round | Fix what shows up |
+| 5.4 | **Live or drifting recordings.** Made-up ones line up. No real one has been tried | One live song through `bench.py` | Let the second pass change tempo more freely |
+| 5.5 | **Swing that changes, or triplet shuffle.** 3.4 was built on one song | Two or three swung songs | Measure it per section |
+| 5.6 | **Long YouTube songs.** An m4a over about 4 min 40 s may pass Vercel's 4.5 MB reply limit | Import a six-minute song on the live site | The browser fetches the audio straight from the worker, with a short-lived link |
+| 5.7 | **Several songs at once.** One of three failed with "Failed to fetch", cause unknown | Import five together after 4.3 | Follow the logged request |
+| 5.8 | **The match limit in 3.1.** It rests on four tabs, and the lowest right map (0.117) isn't far from the highest wrong one (0.068) | Put every new song through `stress.py` | Move the limit, or add a second sign |
+| 5.9 | **My note marks.** Nobody has checked them by ear | The three clips (f) | Score the bass notes again. The beat scores don't depend on them |
+
+## Housekeeping
+
+- Three tests read `align/fixtures/monster/monster.gp`, which is only on your computer, so
+  they fail on every fresh checkout. Have them build a small tab themselves. The other
+  1,058 pass.
+- 19 stray copies such as `lib/coach/pricing 2.ts` were committed on 2026-12-23. Nothing
+  imports them. 17 are identical to the real file, and `live 2.ts` and `livePrompts 2.ts`
+  are older versions. Delete them once you agree.
+
+## Not planned
+
+- **Following the bass player instead of the beat.** On あの夢をなぞって the bass sits
+  12-13 ms behind the beat. The tab should show where the note belongs.
+- **Getting past YouTube's or Songsterr's blocks with proxies.** Asking from your own
+  browser and uploading files cover it.
