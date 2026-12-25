@@ -16,6 +16,8 @@ import {
 } from "@/features/player/data/playbackSpeed";
 import { AudioOffsetControl } from "./AudioOffsetControl";
 import { LevelControl } from "./LevelControl";
+import { SynthToneControls } from "./SynthToneControls";
+import type { SynthToneState } from "@/features/player/data/useSynthTone";
 import {
   mediaVolumeIsSettable,
   useAudioContextState,
@@ -76,6 +78,9 @@ interface MixerProps {
   onSynth: (v: number) => void;
   onSynthMute: (muted: boolean) => void;
   synthTrackName?: string;
+  /** How the synth sounds, and a few notes to hear it by. */
+  synthTone: SynthToneState;
+  onSynthSample: () => void;
   tracks: MixerTrack[];
   shownTrackIndex: number;
   onShowTrack: (index: number) => void;
@@ -217,6 +222,8 @@ export function Mixer({
   onSynth,
   onSynthMute,
   synthTrackName,
+  synthTone,
+  onSynthSample,
   tracks,
   shownTrackIndex,
   onShowTrack,
@@ -276,6 +283,19 @@ export function Mixer({
             />
           )}
           <AudioEngineNote />
+        </PanelSection>
+      )}
+
+      {hasSynth && (
+        <PanelSection
+          title="Synth sound"
+          footer="The tone is shared by every song. What it’s played with is saved with this one."
+        >
+          <SynthToneControls
+            state={synthTone}
+            onSample={onSynthSample}
+            sampleDisabled={synthMuted || synth === 0}
+          />
         </PanelSection>
       )}
 

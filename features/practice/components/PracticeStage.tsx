@@ -43,9 +43,11 @@ import { OffsetSyncGenerator } from "@/features/player/data/syncGenerator";
 import { useSyncDiagnosticsEnabled } from "@/features/player/data/syncDiagnosticsFlag";
 import type { SyncMap } from "@/features/player/data/syncMap";
 import {
-  extractTrackNotes,
+  extractTrackTab,
   TrackSynth,
 } from "@/features/player/data/trackSynth";
+import { useSynthTone } from "@/features/player/data/useSynthTone";
+import { SynthToneControls } from "@/features/player/components/SynthToneControls";
 import { decodeAudio } from "@/features/player/data/waveform";
 import { toPlaybackAudio } from "@/features/player/data/playbackAudio";
 import {
@@ -271,6 +273,7 @@ export function PracticeStage({
   const [backingMuted, setBackingMuted] = useState(false);
   const [synthVol, setSynthVol] = useState(0.6);
   const [synthMuted, setSynthMuted] = useState(false);
+  const [synthProgram, setSynthProgram] = useState<number | undefined>();
   const [strikeVol, setStrikeVol] = useState(0.6);
   const [strikeMuted, setStrikeMuted] = useState(false);
   const mixerPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -447,12 +450,24 @@ export function PracticeStage({
     refSynthRef.current?.setVolume(refLevelRef.current);
   }, [synthVol, synthMuted]);
 
+  // Both play the same bass, set up the way the player's mixer left it.
+  const synthTone = useSynthTone(songId, synthProgram, persistSync);
+  useEffect(() => {
+    refSynthRef.current?.setSound(synthTone.settled);
+    strikeSynthRef.current?.setSound(synthTone.settled);
+  }, [synthTone.settled]);
+  useEffect(() => {
+    refSynthRef.current?.setTone(synthTone.tone);
+    strikeSynthRef.current?.setTone(synthTone.tone);
+  }, [synthTone.tone]);
+
   useEffect(() => {
     if (bassTrackIndex === null) return;
     let cancelled = false;
-    extractTrackNotes(base64ToBytes(tabData), bassTrackIndex)
-      .then((notes) => {
+    extractTrackTab(base64ToBytes(tabData), bassTrackIndex)
+      .then(({ notes, program }) => {
         if (cancelled) return;
+        setSynthProgram(program);
         // The chart leaves muted (x) notes out, so the reference tone does too.
         refSynthRef.current?.setNotes(notes.filter((n) => !n.dead));
       })
@@ -789,7 +804,7 @@ export function PracticeStage({
       // Idle, paused, or mid-strike with nothing in the hit window: no combo
       // break, but still an audible, pitched note (the lane's open string) so
       // a keystroke always sounds and a whiff is heard, not just seen.
-      const openString = () => synth?.playNote(OPEN_STRING_MIDI[lane], 0.55);
+      const openString = () => synth?.playNote(OPEN_STRING_MIDI[lane], 0.55, lane + 1);
       if (!scoring) {
         openString();
         return;
@@ -811,7 +826,7 @@ export function PracticeStage({
         prev.map((n) => (n.id === target.id ? { ...n, state: judgement } : n)),
       );
       registerJudgement(judgement, lane, offset, now);
-      synth?.playNote(target.midi);
+      synth?.playNote(target.midi, undefined, lane + 1);
     },
     [registerJudgement],
   );
@@ -1230,6 +1245,16 @@ export function PracticeStage({
                     onVolume={setSynthVol}
                     onMuteToggle={() => setSynthMuted((m) => !m)}
                     disabled={!syncSettingsLoaded}
+                  />
+                </PanelSection>
+                <PanelSection title="Bass sound">
+                  <SynthToneControls
+                    state={synthTone}
+                    onSample={() => {
+                      unlockAudio();
+                      refSynthRef.current?.playSample();
+                    }}
+                    sampleDisabled={synthMuted || synthVol === 0}
                   />
                 </PanelSection>
                 <PanelSection title="Timing">

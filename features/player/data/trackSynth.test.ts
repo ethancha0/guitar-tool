@@ -204,6 +204,16 @@ describe("extractTrackTab on small tabs", () => {
     expect(notes.map((n) => n.dead ?? false)).toEqual([false, true, false, true]);
     expect(notes.map((n) => n.scoreTime)).toEqual([0, 0.5, 1, 1.5]);
   });
+
+  it("reads the instrument, palm mutes and slap marks the synth goes by", async () => {
+    const tab = await extractTrackTab(
+      await gp(`\\tempo 120 \\track "Bass" \\staff {tabs} \\tuning G2 D2 A1 E1 \\instrument 36 :4 0.4 0.4{pm} 0.4 {s} 2.2 {p} |`),
+      0,
+    );
+    expect(tab.program).toBe(36);
+    expect(tab.notes.map((n) => n.palmMute ?? false)).toEqual([false, true, false, false]);
+    expect(tab.notes.map((n) => n.technique)).toEqual([undefined, undefined, "slap", "pop"]);
+  });
 });
 
 describe("TrackSynth with the recording", () => {
@@ -229,6 +239,8 @@ describe("TrackSynth with the recording", () => {
 
   const play = (times: number[], lag = 0.06) => {
     const synth = new TrackSynth(ctx.real);
+    // Its oscillators say which note they are. The string sounds are scheduled alike.
+    synth.setSound("plain");
     synth.setSyncMap(map);
     synth.setNotes(notesAt(...times));
     const audio = new FakeAudio(ctx, lag);
@@ -369,5 +381,20 @@ describe("TrackSynth with the recording", () => {
     synth.attach(audio.real);
     ctx.run(1);
     expect(heard().map((h) => [h.note, h.late])).toEqual([[11.5, 0]]);
+  });
+
+  it("sounds a string note once when the position is corrected, and drops queued ones on pause", () => {
+    const synth = new TrackSynth(ctx.real);
+    synth.setSyncMap(map);
+    synth.setNotes(notesAt(10.1, 10.32, 10.5, 11).map((n) => ({ ...n, technique: "hammer" as const })));
+    const audio = new FakeAudio(ctx, 0.06);
+    synth.attach(audio.real);
+    audio.start(10);
+    ctx.run(0.9);
+    const last = audio.heardAt(10.5);
+    audio.pause();
+    ctx.run(1);
+    expect(ctx.heardSamples()).toHaveLength(3);
+    expect(ctx.heardSamples()[2]).toBeCloseTo(last, 2);
   });
 });

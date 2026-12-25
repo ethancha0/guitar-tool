@@ -33,6 +33,9 @@ class Node {
   ratio = new Param();
   attack = new Param();
   release = new Param();
+  playbackRate = new Param();
+  curve: Float32Array | null = null;
+  buffer: { length: number } | null = null;
   type = "";
   connected = true;
   onended: (() => void) | null = null;
@@ -44,7 +47,7 @@ class Node {
   disconnect() {
     this.connected = false;
   }
-  start(when: number) {
+  start(when = 0) {
     this.at = Math.max(when, this.ctx.currentTime);
   }
   stop(when = 0) {
@@ -56,7 +59,9 @@ export class FakeContext {
   currentTime = 100;
   state = "running";
   destination = new Node(this);
+  sampleRate = 8000;
   private oscillators: Node[] = [];
+  private samples: Node[] = [];
   resume = () => Promise.resolve();
   createGain = () => new Node(this);
   createBiquadFilter = () => new Node(this);
@@ -66,13 +71,23 @@ export class FakeContext {
     this.oscillators.push(osc);
     return osc;
   };
+  createWaveShaper = () => new Node(this);
+  createBuffer = (_channels: number, length: number) => {
+    const data = new Float32Array(length);
+    return { length, getChannelData: () => data };
+  };
+  createBufferSource = () => {
+    const source = new Node(this);
+    this.samples.push(source);
+    return source;
+  };
 
   /** Let `sec` pass, a millisecond at a time. */
   run(sec: number): void {
     for (let i = 0; i < Math.round(sec * 1000); i++) {
       this.currentTime += 0.001;
       vi.advanceTimersByTime(1);
-      for (const o of this.oscillators) {
+      for (const o of [...this.oscillators, ...this.samples]) {
         if (o.until > this.currentTime || !o.onended) continue;
         const ended = o.onended;
         o.onended = null;
@@ -88,6 +103,14 @@ export class FakeContext {
       .filter((o) => o.type === type && o.at < o.until && o.at <= this.currentTime)
       .map((o) => ({ hz: o.frequency.value, at: o.at, until: o.until }))
       .sort((a, b) => a.at - b.at);
+  }
+
+  /** When each recorded sound (the string sounds' body or attack) was heard, in order. */
+  heardSamples(): number[] {
+    return this.samples
+      .filter((s) => s.connected && s.at < s.until && s.at <= this.currentTime)
+      .map((s) => s.at)
+      .sort((a, b) => a - b);
   }
 
   get real(): AudioContext {

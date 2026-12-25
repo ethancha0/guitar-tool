@@ -15,9 +15,16 @@ export function AuthButton() {
   async function signOut() {
     setBusy(true);
     const supabase = createClient();
-    const { error } = await supabase.auth.signOut();
+    // Only here. The default also ends the session on every other device.
+    const { error } = await supabase.auth.signOut({ scope: "local" });
     if (error) console.error("[AuthButton] sign-out failed", error);
     setBusy(false);
+  }
+
+  // "Sign in" before the stored session has been read tells someone who is
+  // signed in that they aren't, on every visit.
+  if (account.status === "loading") {
+    return <span aria-hidden className="h-11 w-[86px]" />;
   }
 
   if (account.status !== "signed-in") {

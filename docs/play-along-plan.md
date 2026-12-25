@@ -114,8 +114,8 @@ looped with count-in. Misses should match what you actually missed.
 
 ## Phase 3: features
 
-1. **Synth tones.** Warm fingerstyle, bright pick and a plain guide tone, plus an
-   octave-up switch, in the mixer. Saved across songs.
+1. **Synth tones.** Built 25 December 2026, see [bass-synth.md](bass-synth.md).
+   The octave-up switch isn't.
 2. **Metronome during the song.** Clicks follow the sync map, so they track the
    recording's real tempo. `scheduleClicks` already exists for the sync debug
    page. Needs its own volume and an accented first beat.
