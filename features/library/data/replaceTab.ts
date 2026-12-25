@@ -1,7 +1,10 @@
 "use client";
 
 import { getBackingAudio } from "@/features/player/data/audioStore";
+import { moveCutBars } from "@/features/cuts/data/cutsStore";
+import { moveSectionsToTab } from "@/features/cuts/data/moveBars";
 import { queueAlignment } from "@/features/player/data/alignmentQueue";
+import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
 import { readScoreTempo } from "@/features/player/data/trackSynth";
 import type { SongsterrSource } from "@/lib/songsterr/types";
 import {
@@ -12,12 +15,12 @@ import {
   setPreferredTrackIndex,
 } from "./songStore";
 import { replaceTabInAccount } from "./supabaseSongStore";
-import { bytesToBase64 } from "./tabFile";
+import { base64ToBytes, bytesToBase64 } from "./tabFile";
 
 /**
  * Gives a song another tab. It keeps its recording and everything else, and the two are
  * lined up again: the old map and any corrections in it are dropped, because they
- * count seconds in the old tab.
+ * count seconds in the old tab. Sections for song cuts are moved to the new tab's bars.
  */
 export async function replaceSongTab(
   songId: string,
@@ -68,6 +71,16 @@ export async function replaceSongTab(
       restart: true,
     });
   }
+  if (here?.tabData) {
+    await moveSections(songId, base64ToBytes(here.tabData), bytes).catch((err) =>
+      console.error("[replaceTab] could not move the song's sections", err),
+    );
+  }
+}
+
+async function moveSections(songId: string, before: Uint8Array, after: Uint8Array): Promise<void> {
+  const [from, to] = await Promise.all([extractScoreTimeline(before), extractScoreTimeline(after)]);
+  await moveCutBars(songId, (doc) => moveSectionsToTab(doc, from.bars, to.bars));
 }
 
 /** The song a new tab is being looked for. */

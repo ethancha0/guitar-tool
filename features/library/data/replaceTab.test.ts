@@ -121,6 +121,28 @@ afterEach(() => {
 });
 
 describe("replaceSongTab", () => {
+  it("moves the song's sections to the new tab's bars", async () => {
+    configured = false;
+    const alphaTab = await import("@coderline/alphatab");
+    const gp = (tex: string) => {
+      const settings = new alphaTab.Settings();
+      const score = alphaTab.importer.ScoreLoader.loadAlphaTex(tex, settings);
+      return new alphaTab.exporter.Gp7Exporter().export(score, settings) as Uint8Array<ArrayBuffer>;
+    };
+    const { store, replaceSongTab } = await load();
+    const flat = gp(":1 C4 | D4 | E4 | F4");
+    store.addImportedSong({ ...song, tabData: btoa(String.fromCharCode(...flat)) });
+    const section = { id: "x", songId: "song", name: "Chorus", startBar: 2, endBar: 4, source: "manual" };
+    window.localStorage.setItem(
+      "learn-bass.song-cuts",
+      JSON.stringify({ song: { sections: [section], cuts: [], updatedAt: 5 } }),
+    );
+    // The same bars, with the repeat of the first two put back.
+    await replaceSongTab("song", { file: new File([gp("\\ro :1 C4 | \\rc 2 D4 | E4 | F4")], "new.gp") });
+    const kept = JSON.parse(window.localStorage.getItem("learn-bass.song-cuts")!);
+    expect(kept.song.sections).toEqual([{ ...section, startBar: 4, endBar: 6 }]);
+  });
+
   it("swaps the tab, forgets the old map and lines the song up again", async () => {
     configured = false;
     const { store, replaceSongTab } = await load();

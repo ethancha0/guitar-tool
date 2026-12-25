@@ -108,7 +108,7 @@ interface Drag {
 
 function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; title: string }) {
   const { songId, grid, facts, tab, builder, buffer, trackIndex } = song;
-  const { doc, update } = cuts;
+  const { doc, update, fresh, fillIn } = cuts;
   const { sections } = doc;
   const barCount = grid.bars.length;
 
@@ -141,8 +141,8 @@ function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; ti
     [songId, tab.sections, grid.bars],
   );
   useEffect(() => {
-    if (cuts.fresh && markers.length) update((d) => ({ ...d, sections: markers }), { noUndo: true });
-  }, [cuts.fresh, markers, update]);
+    if (fresh && markers.length) fillIn((d) => ({ ...d, sections: markers }));
+  }, [fresh, markers, fillIn]);
 
   const hues = useMemo(() => sectionHues(sections.map((s) => s.name)), [sections]);
   const hueOf = (id: string) => hues[sections.findIndex((s) => s.id === id)] ?? 0;

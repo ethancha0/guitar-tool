@@ -53,6 +53,15 @@ recording) → **sections** (bar ranges on the grid) → **cut** (sections in or
   bars of every track in one list, so ids must be unique across tracks, or their notes mix.
 - **Saving.** `cutsStore.ts`: on the device always, and in `song_sections` and `song_cuts` for a
   song in the account. If the tables aren't there it stays on the device and says so.
+- **Every save is a merge** (`cutsMerge.ts`): this browser's copy, the account's, and the last one
+  they agreed on, section by section and cut by cut. So two tabs or devices keep each other's
+  work, and one save runs at a time. Saving the whole document instead lost cuts in three ways:
+  after one failed read, when two saves overlapped, and with two tabs. When both sides
+  changed the same cut, the copy being saved wins.
+- **Sections filled in from the tab aren't sent** until the user edits something, and give way to
+  whatever the account has.
+- **A new tab moves the sections** (`moveBars.ts`, from `replaceTab.ts`): each one follows its
+  written bars. The ones that had to be guessed come back as drafts.
 
 ## Suggestions and join scores
 

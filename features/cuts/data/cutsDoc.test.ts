@@ -15,7 +15,6 @@ import {
   splitSection,
   uncoveredBars,
 } from "./cutsDoc";
-import { pickCopy } from "./cutsStore";
 
 const section = (id: string, startBar: number, endBar: number, more: Partial<SongSection> = {}): SongSection => ({
   id, songId: "s", name: id, startBar, endBar, source: "manual", ...more,
@@ -105,15 +104,5 @@ describe("what was stored", () => {
     expect(broken.sections.map((s) => s.id)).toEqual(["ok"]);
     expect(broken.cuts[0].entries).toHaveLength(1);
     expect(broken.cuts[0].entries[0].join.nudgeMs).toBe(1000);
-  });
-
-  it("opens with the account's copy unless this device has newer changes it hasn't sent", () => {
-    const at = (updatedAt: number) => ({ ...EMPTY_DOC, updatedAt });
-    expect(pickCopy({ doc: at(5), syncedAt: 5 }, at(9))).toBe("remote");
-    expect(pickCopy({ doc: at(5), syncedAt: 5 }, at(0))).toBe("remote"); // deleted elsewhere
-    expect(pickCopy({ doc: at(8), syncedAt: 5 }, at(5))).toBe("local");
-    expect(pickCopy({ doc: at(8), syncedAt: 5 }, at(9))).toBe("remote");
-    expect(pickCopy(null, at(0))).toBe("remote");
-    expect(pickCopy({ doc: at(8), syncedAt: 0 }, null)).toBe("local");
   });
 });
