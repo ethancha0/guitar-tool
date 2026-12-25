@@ -80,9 +80,9 @@ import { installSyncDebug } from "@/features/player/data/syncDebug";
 import { verifySyncTransfer } from "@/features/player/data/syncVerify";
 import {
   TrackSynth,
-  extractTrackNotes,
-  type SynthNote,
+  extractTrackTab,
 } from "@/features/player/data/trackSynth";
+import { useSynthTone } from "@/features/player/data/useSynthTone";
 import {
   barAtTick,
   barRangeEndSec,
@@ -435,6 +435,7 @@ export function AlphaTabPlayer({
   const [synthVol, setSynthVol] = useState(0.6);
   const [synthMuted, setSynthMuted] = useState(false);
   const [synthNoteCount, setSynthNoteCount] = useState(0);
+  const [synthProgram, setSynthProgram] = useState<number | undefined>();
   const synthRef = useRef<TrackSynth | null>(null);
   const audioContextState = useAudioContextState();
   const synthPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1142,9 +1143,10 @@ export function AlphaTabPlayer({
   // Notes follow whichever track is on screen.
   useEffect(() => {
     let cancelled = false;
-    extractTrackNotes(base64ToBytes(tabData), selectedTrack)
-      .then((notes: SynthNote[]) => {
+    extractTrackTab(base64ToBytes(tabData), selectedTrack)
+      .then(({ notes, program }) => {
         if (cancelled) return;
+        setSynthProgram(program);
         synthRef.current?.setNotes(notes);
         setSynthNoteCount(notes.length);
         syncSynthPlayback();
@@ -1157,6 +1159,16 @@ export function AlphaTabPlayer({
       cancelled = true;
     };
   }, [tabData, selectedTrack, syncSynthPlayback]);
+
+  // How it sounds. Declared after the effect that builds the synth, so the
+  // first run already finds it.
+  const synthTone = useSynthTone(songId, synthProgram, persistSync);
+  useEffect(() => {
+    synthRef.current?.setSound(synthTone.settled);
+  }, [synthTone.settled]);
+  useEffect(() => {
+    synthRef.current?.setTone(synthTone.tone);
+  }, [synthTone.tone]);
 
   // The synth is positioned by the same mapping as the cursor.
   useEffect(() => {
@@ -1627,7 +1639,7 @@ export function AlphaTabPlayer({
   });
 
   // Reviewing a take: hearing back what was just played.
-  const takePlayer = useTakePlayer(backingAudioRef);
+  const takePlayer = useTakePlayer(backingAudioRef, synthTone);
   const [reviewId, setReviewId] = useState<number | null>(null);
   const [reviewNote, setReviewNote] = useState<TakeNote | null>(null);
   const [listenMode, setListenMode] = useState<ListenMode>("bass");
@@ -2733,6 +2745,11 @@ export function AlphaTabPlayer({
             onSynth={setSynthVol}
             onSynthMute={setSynthMuted}
             synthTrackName={trackNames[selectedTrack]}
+            synthTone={synthTone}
+            onSynthSample={() => {
+              unlockAudio();
+              synthRef.current?.playSample();
+            }}
             tracks={tracks}
             shownTrackIndex={selectedTrack}
             onShowTrack={selectTrack}
