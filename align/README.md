@@ -281,7 +281,8 @@ that, so an existing map is never mistaken for the new one. A failed run writes
 `sync_map.lastRun = { state: "failed", message, at, url }` from the workflow's
 `if: failure()` step (`scripts/align-report.mjs`, which needs no installed
 packages, so it still reports a failed `npm ci`). The player shows that message
-within one poll instead of waiting for 20 minutes.
+within one poll instead of waiting for 20 minutes. A job that reaches its own limit of
+20 minutes reports nothing, which is why the steps have shorter ones.
 
 **Token expiry.** A fine-grained PAT expires (30 days unless you pick
 otherwise). When it does, GitHub answers 401 and the player says the token needs
