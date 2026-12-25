@@ -15,7 +15,9 @@
  */
 
 import * as alphaTab from "@coderline/alphatab";
+import { ticksOver } from "./barLength";
 import { mapSongsterrDuration } from "./duration";
+import { sourceNote } from "./origin";
 import {
   DRUM_INSTRUMENT_ID,
   type ConversionWarning,
@@ -670,9 +672,6 @@ function buildTrack({
   score.addTrack(track);
 }
 
-/** Rounding a bar of tuplets can lose a few ticks. A 64th note is 60. */
-const BAR_SLACK_TICKS = 59;
-
 /**
  * A field of Songsterr's that we don't read can leave a bar longer or shorter than
  * its time signature, and its notes out of time. Grace notes did that for months and
@@ -685,14 +684,7 @@ function checkBarLengths(
 ): void {
   score.tracks.forEach((track, index) => {
     const bars = track.staves[0].bars
-      .filter((bar) => {
-        const full = bar.masterBar.calculateDuration(false);
-        return bar.voices.some((voice) => {
-          if (voice.isEmpty) return false;
-          const written = voice.beats.reduce((sum, beat) => sum + beat.displayDuration, 0);
-          return Math.abs(written - full) > BAR_SLACK_TICKS;
-        });
-      })
+      .filter((bar) => ticksOver(bar) !== 0)
       .map((bar) => bar.index + 1);
     if (bars.length === 0) return;
 
@@ -719,6 +711,7 @@ function buildScore({ meta, parts }: Gp7ConversionInput): {
   score.title = meta.title;
   score.artist = meta.artist;
   score.tab = "Songsterr";
+  score.notices = sourceNote(meta);
 
   const masterBarCount = Math.max(
     1,

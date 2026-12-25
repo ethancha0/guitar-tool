@@ -138,6 +138,7 @@ import { takeForFile } from "@/features/player/data/playAlong/takeRecorder";
 import { SongSoundPanel } from "./playAlong/SongSoundPanel";
 import { useTakeAnalyses } from "@/features/player/data/playAlong/useTakeAnalyses";
 import { soundTip } from "@/features/player/data/playAlong/soundTip";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { usePlayhead } from "@/features/player/data/playAlong/usePlayhead";
 import { takeRate } from "@/features/player/data/playAlong/takeRecorder";
@@ -154,7 +155,13 @@ import { LoopControl } from "./LoopControl";
 import { SpeedStepper } from "./SpeedStepper";
 import { SyncDiagnostics } from "./SyncDiagnostics";
 import { AlignmentStatus } from "./AlignmentStatus";
+import { tabDamage, type TabDamage } from "@/lib/songsterr/origin";
 import { useSyncDiagnosticsEnabled } from "@/features/player/data/syncDiagnosticsFlag";
+
+/** Few songs need it, and it brings the whole import dialog along. */
+const TabDamageNotice = dynamic(() =>
+  import("./TabDamageNotice").then((m) => m.TabDamageNotice),
+);
 
 /** Gates the console debug handles only; the panel has its own opt-in. */
 const IS_DEV = process.env.NODE_ENV !== "production";
@@ -185,10 +192,12 @@ const SYSTEM_PADDING_WITH_COUNTS = 24;
  */
 const MOBILE_STRETCH_FORCE = 0.55;
 
+/** True for keys that belong to a field or an open dialog, not to the player. */
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return (
+    target.closest('[role="dialog"]') !== null ||
     tag === "INPUT" ||
     tag === "TEXTAREA" ||
     tag === "SELECT" ||
@@ -336,6 +345,8 @@ export function AlphaTabPlayer({
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading",
   );
+  /** What an earlier Songsterr import cost this tab. */
+  const [damage, setDamage] = useState<TabDamage | null>(null);
   const [playerReady, setPlayerReady] = useState(false);
   const [audioMetaReady, setAudioMetaReady] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -698,6 +709,7 @@ export function AlphaTabPlayer({
             (t, i) => t.name || t.shortName || `Track ${i + 1}`,
           );
           setTrackNames(names);
+          setDamage(tabDamage(score));
           setTracks(
             scoreTracks.map((t, i) => ({
               index: i,
@@ -2129,6 +2141,7 @@ export function AlphaTabPlayer({
             ? "Aligning on CI. This usually takes a few minutes."
             : "Preparing synced playback."))
         : undefined;
+  const syncInDoubt = dtwStatus === "failed" || storedSyncMap?.status === "low-confidence";
   const seekProgress =
     durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
 
@@ -2344,7 +2357,7 @@ export function AlphaTabPlayer({
           </div>
           <div
             className={cn(
-              "pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+76px)] z-10 flex justify-center px-3",
+              "pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+76px)] z-10 flex flex-col items-center gap-2 px-3",
               // Below the play-along strip, not over it.
               playAlongOn && "top-[calc(env(safe-area-inset-top)+148px)]",
             )}
@@ -2355,6 +2368,10 @@ export function AlphaTabPlayer({
               waiting={overlayVisible}
               onRetry={() => void handleDtwAlign()}
             />
+            {/* Without a sign of damage, only a doubtful sync makes it worth asking. */}
+            {damage && songInfo && !overlayVisible && (damage !== "unknown" || syncInDoubt) && (
+              <TabDamageNotice damage={damage} song={{ id: songId, ...songInfo }} />
+            )}
           </div>
           {overlayVisible && (
             <LoadingScoreOverlay

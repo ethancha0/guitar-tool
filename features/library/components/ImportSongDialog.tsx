@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState, type DragEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactElement,
+} from "react";
 import { useRouter } from "next/navigation";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
@@ -18,9 +25,16 @@ import {
 import { cn } from "@/lib/cn";
 import {
   addImportedSong,
+  getAudioSync,
   setPreferredTrackIndex,
   type ImportedSong,
 } from "../data/songStore";
+import {
+  getSongAwaitingTab,
+  replaceSongTab,
+  setSongAwaitingTab,
+  type SongAwaitingTab,
+} from "../data/replaceTab";
 import { uploadSongToAccount } from "../data/supabaseSongStore";
 import { bytesToBase64 } from "../data/tabFile";
 import {
@@ -42,7 +56,11 @@ import {
 } from "@/lib/songsterr/client";
 import { readHandoff } from "@/lib/songsterr/handoff";
 import { tabProblems } from "@/lib/songsterr/problems";
-import type { SongsterrSong, SongsterrTrack } from "@/lib/songsterr/types";
+import type {
+  SongsterrSong,
+  SongsterrSource,
+  SongsterrTrack,
+} from "@/lib/songsterr/types";
 import { songNameFromLink, type SongsterrRef } from "@/lib/songsterr/url";
 import { tuningLabel } from "@/lib/songsterr/tuning";
 import { readScoreTempo } from "@/features/player/data/trackSynth";
@@ -61,6 +79,9 @@ const modalVariants = {
 };
 
 type ImportStage = "compose" | "generating" | "success";
+
+/** What a song is given for an artist when nothing says who it is. */
+const NO_ARTIST = "Imported";
 
 const TAB_EXTENSIONS = [
   ".gp",
@@ -139,14 +160,14 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
 }
 
-function uploadErrorMessage(err: unknown): string {
+/** Why a save failed, in brackets, or nothing when that isn't known. */
+function saveErrorReason(err: unknown): string {
   // Supabase rejects with plain objects as well as Errors.
   const message =
     err && typeof err === "object" && "message" in err
       ? String((err as { message?: unknown }).message ?? "")
       : "";
-  const reason = message ? ` (${message.replace(/\.$/, "")})` : "";
-  return `The song could not be saved to your account${reason}. Your files are still here, so you can try again.`;
+  return message ? ` (${message.replace(/\.$/, "")})` : "";
 }
 
 function isQuotaExceededError(err: unknown): boolean {
@@ -421,7 +442,7 @@ function SourceLink({ href, label }: { href: string; label: string }) {
   );
 }
 
-function GeneratingState() {
+function GeneratingState({ title }: { title: string }) {
   return (
     <motion.div
       key="generating"
@@ -447,9 +468,7 @@ function GeneratingState() {
         ))}
       </div>
       <div className="space-y-1">
-        <p className="text-2xl font-bold tracking-[-0.026em]">
-          Adding your song…
-        </p>
+        <p className="text-2xl font-bold tracking-[-0.026em]">{title}</p>
         <p className="text-[15px] text-ink-muted">
           Saving the tab and lining it up with the recording.
         </p>
@@ -499,7 +518,14 @@ function SuccessState() {
   );
 }
 
-export function ImportSongDialog() {
+interface ImportSongDialogProps {
+  /** A song that needs another tab. The dialog then looks for one, and adds nothing. */
+  replaces?: SongAwaitingTab & { artist: string };
+  /** What opens the dialog. The library's own button by default. */
+  trigger?: ReactElement;
+}
+
+export function ImportSongDialog({ replaces, trigger }: ImportSongDialogProps) {
   const account = useAccount();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -532,6 +558,8 @@ export function ImportSongDialog() {
   const [tabDownloading, setTabDownloading] = useState(false);
   const [tabError, setTabError] = useState<string | null>(null);
   const [songsterrTab, setSongsterrTab] = useState<SongsterrTab | null>(null);
+  /** The song that gets the tab, when it isn't for a new one. */
+  const [target, setTarget] = useState<SongAwaitingTab | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Goes up with each question, so a late answer to an earlier one is ignored. */
@@ -539,7 +567,8 @@ export function ImportSongDialog() {
   /** Ignore a download that finished after the user picked a different song. */
   const songsterrDownloadIdRef = useRef<number | null>(null);
 
-  const ready = tabFiles.length > 0 && audioFiles.length > 0 && !tabDownloading;
+  const ready =
+    tabFiles.length > 0 && (target !== null || audioFiles.length > 0) && !tabDownloading;
   const songsterrTrack: SongsterrTrack | null =
     songsterrSong?.tracks.find(
       (track) => track.index === songsterrTrackIndex,
@@ -571,6 +600,7 @@ export function ImportSongDialog() {
     setSongsterrTab(null);
     songsterrQuestionRef.current += 1;
     songsterrDownloadIdRef.current = null;
+    setTarget(null);
     setBusy(false);
     setError(null);
     setStage("compose");
@@ -581,6 +611,51 @@ export function ImportSongDialog() {
     setBusy(false);
     setStage("compose");
     setError(message);
+  }
+
+  /** The picked part's place in the file, which lacks any that didn't download. */
+  function pickedFileTrack(): number | undefined {
+    const index = songsterrTab?.partIds.indexOf(songsterrTrackIndex ?? -1) ?? -1;
+    return index >= 0 ? index : undefined;
+  }
+
+  function pickedSource(): SongsterrSource | undefined {
+    if (!songsterrSong) return undefined;
+    return {
+      songId: songsterrSong.songId,
+      revisionId: songsterrSong.revisionId,
+      trackIndex: songsterrTrack?.index,
+      trackName: songsterrTrack?.name,
+      title: songsterrSong.title,
+      artist: songsterrSong.artist,
+      tuning: songsterrTrack?.tuning,
+      url: songsterrSong.url,
+    };
+  }
+
+  async function handleReplace(song: SongAwaitingTab) {
+    if (!ready || busy) return;
+    setBusy(true);
+    setError(null);
+    setStage("generating");
+
+    try {
+      await replaceSongTab(song.id, {
+        file: tabFiles[0],
+        track: pickedFileTrack(),
+        source: pickedSource(),
+      });
+    } catch (err) {
+      console.error("[ImportSongDialog] could not replace the tab", err);
+      failImport(
+        `The new tab could not be saved${saveErrorReason(err)}. The song still has its old one, and you can try again.`,
+      );
+      return;
+    }
+    setSongAwaitingTab(null);
+    setOpen(false);
+    reset();
+    if (!replaces) router.push(`/player/${song.id}`);
   }
 
   async function handleFinish() {
@@ -626,7 +701,7 @@ export function ImportSongDialog() {
           songsterrSong?.artist ||
           (selectedYoutube
             ? decodeHtmlEntities(selectedYoutube.channelTitle)
-            : "Imported"),
+            : NO_ARTIST),
         durationSec: durationSec || selectedYoutube?.durationSec || 0,
         bpm,
         difficulty:
@@ -638,18 +713,7 @@ export function ImportSongDialog() {
         tabFileName: tabFile.name,
         audioFileNames: audioFiles.map((f) => f.name),
         youtubeSource: selectedYoutube ?? undefined,
-        songsterrSource: songsterrSong
-          ? {
-              songId: songsterrSong.songId,
-              revisionId: songsterrSong.revisionId,
-              trackIndex: songsterrTrack?.index,
-              trackName: songsterrTrack?.name,
-              title: songsterrSong.title,
-              artist: songsterrSong.artist,
-              tuning: songsterrTrack?.tuning,
-              url: songsterrSong.url,
-            }
-          : undefined,
+        songsterrSource: pickedSource(),
       };
 
       // The song joins the library only once the account has it. `null` means
@@ -664,16 +728,16 @@ export function ImportSongDialog() {
       } catch (err) {
         console.error("[ImportSongDialog] upload failed", err);
         await deleteBackingAudio(id).catch(() => undefined);
-        failImport(uploadErrorMessage(err));
+        failImport(
+          `The song could not be saved to your account${saveErrorReason(err)}. Your files are still here, so you can try again.`,
+        );
         return;
       }
       const savedSong = uploaded ?? song;
       addImportedSong(savedSong);
 
-      if (songsterrTab && songsterrTrackIndex !== null) {
-        const gpIndex = songsterrTab.partIds.indexOf(songsterrTrackIndex);
-        if (gpIndex >= 0) setPreferredTrackIndex(savedSong.id, gpIndex);
-      }
+      const fileTrack = pickedFileTrack();
+      if (fileTrack !== undefined) setPreferredTrackIndex(savedSong.id, fileTrack);
 
       // Deliberately not awaited: DTW takes tens of seconds to minutes. The
       // player opens behind an alignment overlay and becomes playable when the
@@ -701,11 +765,26 @@ export function ImportSongDialog() {
   }
 
   /** A song was found: pick its bass part, and get the tab and the recordings. */
-  function startSong(song: SongsterrSong, ref: SongsterrRef) {
+  function startSong(song: SongsterrSong, ref: SongsterrRef, hasRecording = target !== null) {
     setSongsterrSong(song);
     setSongsterrTrackIndex(pickBassTrack(song, ref)?.index ?? null);
-    startYoutubeSearch(`${song.artist} ${song.title}`);
+    if (!hasRecording) startYoutubeSearch(`${song.artist} ${song.title}`);
     void downloadSongsterrTab(song);
+  }
+
+  /** Looks for another tab for a song that is in the library already. */
+  function startReplacing({ id, title, artist }: NonNullable<typeof replaces>) {
+    setTarget({ id, title });
+    setSongAwaitingTab({ id, title });
+    const query = artist && artist !== NO_ARTIST ? `${artist} ${title}` : title;
+    setSongsterrQuery(query);
+    searchSongsterr(query);
+  }
+
+  function addAsNewSong() {
+    setTarget(null);
+    setSongAwaitingTab(null);
+    if (songsterrSong) startYoutubeSearch(`${songsterrSong.artist} ${songsterrSong.title}`);
   }
 
   function startYoutubeSearch(query: string) {
@@ -781,7 +860,9 @@ export function ImportSongDialog() {
         startSong(song, ref);
       },
       // Finding the recording doesn't need Songsterr.
-      () => startYoutubeSearch(name),
+      () => {
+        if (!target) startYoutubeSearch(name);
+      },
     );
   }
 
@@ -789,11 +870,11 @@ export function ImportSongDialog() {
     const q = songsterrQuery.trim();
     if (!q || songsterrLoading) return;
     setSongsterrResults([]);
+    if (looksLikeSongsterrLink(q)) lookUpSongsterr(q, songsterrPageFor(q), songNameFromLink(q));
+    else searchSongsterr(q);
+  }
 
-    if (looksLikeSongsterrLink(q)) {
-      lookUpSongsterr(q, songsterrPageFor(q), songNameFromLink(q));
-      return;
-    }
+  function searchSongsterr(q: string) {
     void askSongsterr(
       songsterrPageFor(q),
       () => findSongs(q),
@@ -828,18 +909,21 @@ export function ImportSongDialog() {
     reset();
     setOpen(true);
     setSongsterrError(problem);
-    if (handedOver) startSong(handedOver.song, handedOver.ref);
+    const awaiting = getSongAwaitingTab();
+    setTarget(awaiting);
+    if (handedOver) startSong(handedOver.song, handedOver.ref, awaiting !== null);
   });
 
   const canImport = account.status === "signed-in" || account.status === "unconfigured";
   useEffect(() => {
-    if (!canImport) return;
+    // The bookmark opens the library, so only the library's dialog answers it.
+    if (!canImport || replaces) return;
     const listener = () => receiveHandoff();
     listener();
     // Fires when the bookmark is used again and the library is still open.
     window.addEventListener("hashchange", listener);
     return () => window.removeEventListener("hashchange", listener);
-  }, [canImport]);
+  }, [canImport, replaces]);
 
   async function handleYoutubeSearch() {
     await runYoutubeSearch(youtubeQuery);
@@ -923,7 +1007,7 @@ export function ImportSongDialog() {
 
   // Not while the dialog is open: a session that ends mid-import should not
   // throw away the files already chosen.
-  if (account.status === "signed-out" && !open) {
+  if (account.status === "signed-out" && !open && !replaces) {
     return <SignInButton>Sign in to import</SignInButton>;
   }
 
@@ -933,14 +1017,20 @@ export function ImportSongDialog() {
       onOpenChange={(next) => {
         if (!next && stage !== "compose") return;
         setOpen(next);
-        if (!next) reset();
+        if (next && replaces) startReplacing(replaces);
+        if (!next) {
+          if (target) setSongAwaitingTab(null);
+          reset();
+        }
       }}
     >
       <DialogTrigger asChild>
-        <Button disabled={account.status === "loading"}>
-          <Plus className="h-[18px] w-[18px]" />
-          Import song
-        </Button>
+        {trigger ?? (
+          <Button disabled={account.status === "loading"}>
+            <Plus className="h-[18px] w-[18px]" />
+            Import song
+          </Button>
+        )}
       </DialogTrigger>
 
       <AnimatePresence>
@@ -982,7 +1072,9 @@ export function ImportSongDialog() {
                   <div className="min-h-0 overflow-y-auto overscroll-contain">
                     <AnimatePresence mode="wait">
                       {stage === "generating" ? (
-                        <GeneratingState />
+                        <GeneratingState
+                          title={target ? "Replacing the tab…" : "Adding your song…"}
+                        />
                       ) : stage === "success" ? (
                         <SuccessState />
                       ) : (
@@ -996,8 +1088,32 @@ export function ImportSongDialog() {
                           transition={{ duration: 0.18, ease: "easeOut" }}
                         >
                           <DialogHeader>
-                            <DialogTitle>Add a song</DialogTitle>
+                            <DialogTitle>
+                              {target ? "Get the tab again" : "Add a song"}
+                            </DialogTitle>
                           </DialogHeader>
+
+                          {target && (
+                            <div className="flex flex-col items-start gap-1 text-[15px] leading-6 text-ink-muted">
+                              <p>
+                                “{target.title}” gets the new tab and keeps its
+                                recording.
+                                {getAudioSync(target.id)?.syncMap?.anchors?.length
+                                  ? " The sync corrections you made are dropped, because they belong to the old tab."
+                                  : ""}
+                              </p>
+                              {!replaces && (
+                                <Button
+                                  variant="plain"
+                                  size="sm"
+                                  className="-ml-3"
+                                  onClick={addAsNewSong}
+                                >
+                                  Add it as a new song instead
+                                </Button>
+                              )}
+                            </div>
+                          )}
 
                           <SourceSection
                             title="Tab"
@@ -1145,102 +1261,104 @@ export function ImportSongDialog() {
                             )}
                           </SourceSection>
 
-                          <SourceSection
-                            title="Recording"
-                            hint="MP3, M4A, FLAC or WAV"
-                            accept={AUDIO_EXTENSIONS.join(",")}
-                            allowed={AUDIO_EXTENSIONS}
-                            multiple
-                            files={audioFiles}
-                            onFiles={setAudioFiles}
-                            busy={Boolean(youtubeDownloadingId)}
-                            needed={
-                              audioFiles.length === 0 &&
-                              !youtubeDownloadingId &&
-                              tabFiles.length > 0
-                            }
-                          >
-                            <SearchField
-                              label="Search YouTube"
-                              placeholder="YouTube song or artist"
-                              value={youtubeQuery}
-                              onChange={setYoutubeQuery}
-                              onSubmit={() => void handleYoutubeSearch()}
-                              loading={youtubeSearching}
-                            />
+                          {!target && (
+                            <SourceSection
+                              title="Recording"
+                              hint="MP3, M4A, FLAC or WAV"
+                              accept={AUDIO_EXTENSIONS.join(",")}
+                              allowed={AUDIO_EXTENSIONS}
+                              multiple
+                              files={audioFiles}
+                              onFiles={setAudioFiles}
+                              busy={Boolean(youtubeDownloadingId)}
+                              needed={
+                                audioFiles.length === 0 &&
+                                !youtubeDownloadingId &&
+                                tabFiles.length > 0
+                              }
+                            >
+                              <SearchField
+                                label="Search YouTube"
+                                placeholder="YouTube song or artist"
+                                value={youtubeQuery}
+                                onChange={setYoutubeQuery}
+                                onSubmit={() => void handleYoutubeSearch()}
+                                loading={youtubeSearching}
+                              />
 
-                            {youtubeError && (
-                              <p className="text-sm text-accent" role="alert">
-                                {youtubeError}
-                              </p>
-                            )}
-
-                            {youtubeSearching &&
-                              youtubeResults.length === 0 && (
-                                <SearchSkeletonRows />
-                              )}
-
-                            {youtubeResults.length > 0 && (
-                              <div className={RESULT_LIST}>
-                                {youtubeResults.map((result) => {
-                                  const selected =
-                                    selectedYoutube?.videoId === result.videoId;
-                                  const detail = [
-                                    decodeHtmlEntities(result.channelTitle),
-                                    result.durationSec
-                                      ? formatDuration(result.durationSec)
-                                      : null,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ");
-                                  return (
-                                    <button
-                                      key={result.videoId}
-                                      type="button"
-                                      aria-pressed={selected}
-                                      onClick={() =>
-                                        void handleYoutubeSelect(result)
-                                      }
-                                      className={RESULT_ROW}
-                                    >
-                                      <span className="h-10 w-[71px] shrink-0 overflow-hidden rounded-[8px] bg-fill">
-                                        {result.thumbnailUrl && (
-                                          // eslint-disable-next-line @next/next/no-img-element
-                                          <img
-                                            src={result.thumbnailUrl}
-                                            alt=""
-                                            className="h-full w-full object-cover"
-                                          />
-                                        )}
-                                      </span>
-                                      <ResultText
-                                        selected={selected}
-                                        title={decodeHtmlEntities(result.title)}
-                                        detail={detail}
-                                      />
-                                      {youtubeDownloadingId ===
-                                      result.videoId ? (
-                                        <Loader2 className="h-5 w-5 shrink-0 animate-spin text-ink-muted" />
-                                      ) : (
-                                        selected && (
-                                          <Check className="h-5 w-5 shrink-0 text-accent" />
-                                        )
-                                      )}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-
-                            {selectedYoutube &&
-                              !audioFiles.length &&
-                              !youtubeDownloadingId && (
-                                <p className="text-sm leading-5 text-accent">
-                                  That audio could not be downloaded. Pick
-                                  another result or choose a file.
+                              {youtubeError && (
+                                <p className="text-sm text-accent" role="alert">
+                                  {youtubeError}
                                 </p>
                               )}
-                          </SourceSection>
+
+                              {youtubeSearching &&
+                                youtubeResults.length === 0 && (
+                                  <SearchSkeletonRows />
+                                )}
+
+                              {youtubeResults.length > 0 && (
+                                <div className={RESULT_LIST}>
+                                  {youtubeResults.map((result) => {
+                                    const selected =
+                                      selectedYoutube?.videoId === result.videoId;
+                                    const detail = [
+                                      decodeHtmlEntities(result.channelTitle),
+                                      result.durationSec
+                                        ? formatDuration(result.durationSec)
+                                        : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ");
+                                    return (
+                                      <button
+                                        key={result.videoId}
+                                        type="button"
+                                        aria-pressed={selected}
+                                        onClick={() =>
+                                          void handleYoutubeSelect(result)
+                                        }
+                                        className={RESULT_ROW}
+                                      >
+                                        <span className="h-10 w-[71px] shrink-0 overflow-hidden rounded-[8px] bg-fill">
+                                          {result.thumbnailUrl && (
+                                            // eslint-disable-next-line @next/next/no-img-element
+                                            <img
+                                              src={result.thumbnailUrl}
+                                              alt=""
+                                              className="h-full w-full object-cover"
+                                            />
+                                          )}
+                                        </span>
+                                        <ResultText
+                                          selected={selected}
+                                          title={decodeHtmlEntities(result.title)}
+                                          detail={detail}
+                                        />
+                                        {youtubeDownloadingId ===
+                                        result.videoId ? (
+                                          <Loader2 className="h-5 w-5 shrink-0 animate-spin text-ink-muted" />
+                                        ) : (
+                                          selected && (
+                                            <Check className="h-5 w-5 shrink-0 text-accent" />
+                                          )
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {selectedYoutube &&
+                                !audioFiles.length &&
+                                !youtubeDownloadingId && (
+                                  <p className="text-sm leading-5 text-accent">
+                                    That audio could not be downloaded. Pick
+                                    another result or choose a file.
+                                  </p>
+                                )}
+                            </SourceSection>
+                          )}
 
                           {error && (
                             <p className="text-sm text-accent" role="alert">
@@ -1250,13 +1368,15 @@ export function ImportSongDialog() {
 
                           <DialogFooter>
                             <Button
-                              onClick={handleFinish}
+                              onClick={() =>
+                                void (target ? handleReplace(target) : handleFinish())
+                              }
                               disabled={!ready || busy}
                             >
                               {busy && (
                                 <Loader2 className="h-4 w-4 animate-spin" />
                               )}
-                              Add song
+                              {target ? "Replace tab" : "Add song"}
                             </Button>
                           </DialogFooter>
                         </motion.div>

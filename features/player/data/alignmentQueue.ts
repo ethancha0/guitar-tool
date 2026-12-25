@@ -62,6 +62,8 @@ export interface AlignmentRequest {
   anchors?: SyncAnchor[];
   /** Align even when the song already has a stored map. */
   force?: boolean;
+  /** Align even while a run is under way, as that one is for the song's old tab. */
+  restart?: boolean;
 }
 
 const jobs = new Map<string, AlignmentJob>();
@@ -121,7 +123,7 @@ export function queueAlignment(
   if (typeof window === "undefined") return Promise.resolve(null);
 
   const active = jobs.get(req.songId);
-  if (active?.state === "queued" || active?.state === "running") {
+  if (!req.restart && (active?.state === "queued" || active?.state === "running")) {
     return Promise.resolve(null);
   }
   if (!req.force && hasUsableMap(req.songId)) return Promise.resolve(null);

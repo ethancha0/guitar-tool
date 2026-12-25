@@ -52,7 +52,7 @@ and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 
 | Fault | Plan |
 | --- | --- |
 | Good recordings refused: an intro, a missing start or end | 3.1 |
-| Songs imported from Songsterr before 2026-12-26 lack repeats and endings, and notes after a grace note come late | 1.1 |
+| Songs imported from Songsterr before 2026-12-26 lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
 | More than about 8 tracks: the aligner hears the wrong instruments | 3.2 |
 | Recording in another key: refused or misplaced | 3.3 |
 | Swing the tab doesn't show: the tab is early between beats | 3.4 |
@@ -96,7 +96,7 @@ Songsterr lets another site's pages search it. If not, the import dialog offers 
 ## Check your work
 
 ```bash
-npx vitest run features/player lib/songsterr lib/youtube services
+npx vitest run features/player features/library lib/songsterr lib/youtube services
 python align/bench.py align/fixtures/*    # how far each beat is from where it sounds
 python align/stress.py align/fixtures/*   # damaged and wrong recordings: refused? misplaced?
 ```

@@ -188,6 +188,18 @@ export function dispatchSupabaseSongsChanged(): void {
   window.dispatchEvent(new Event(SUPABASE_SONGS_EVENT));
 }
 
+async function requireUserId(signedOutMessage: string): Promise<string> {
+  const {
+    data: { user },
+    error,
+  } = await createClient().auth.getUser();
+  // A missing session arrives as an error too, so it has to be told apart from
+  // one worth reporting in its own words.
+  if (error && error.name !== "AuthSessionMissingError") throw error;
+  if (!user) throw new Error(signedOutMessage);
+  return user.id;
+}
+
 /**
  * Uploads a song's files and adds its row to the signed-in account. Resolves to
  * `null` only when this build has no accounts; signed out, it throws.
@@ -206,17 +218,10 @@ export async function uploadSongToAccount({
 }): Promise<ImportedSong | null> {
   if (!isSupabaseConfigured()) return null;
   const supabase = createClient();
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
-  // A missing session arrives as an error too, so it has to be told apart from
-  // one worth reporting in its own words.
-  if (userError && userError.name !== "AuthSessionMissingError") throw userError;
-  if (!user) throw new Error("Sign in to import songs.");
+  const userId = await requireUserId("Sign in to import songs.");
 
-  const tabPath = `${user.id}/${song.id}/${safePathPart(tabFile.name)}`;
-  const audioPath = `${user.id}/${song.id}/${safePathPart(audioFile.name)}`;
+  const tabPath = `${userId}/${song.id}/${safePathPart(tabFile.name)}`;
+  const audioPath = `${userId}/${song.id}/${safePathPart(audioFile.name)}`;
 
   const [tabUpload, audioUpload] = await Promise.all([
     supabase.storage
@@ -238,7 +243,7 @@ export async function uploadSongToAccount({
   try {
     await insertSongRow({
       id: song.id,
-      user_id: user.id,
+      user_id: userId,
       title: song.title,
       artist: song.artist,
       duration_sec: song.durationSec,
@@ -269,6 +274,46 @@ export async function uploadSongToAccount({
   };
   dispatchSupabaseSongsChanged();
   return persisted;
+}
+
+/**
+ * Puts another tab in an account song, and clears the map made for the old one.
+ * The old tab stays in place until the row points at the new one, so a failure
+ * leaves the song as it was.
+ */
+export async function replaceTabInAccount(
+  songId: string,
+  tabFile: File,
+  bpm: number,
+): Promise<ImportedSong> {
+  requireConfigured();
+  const supabase = createClient();
+  const userId = await requireUserId("Sign in to change this song.");
+  const { data: row, error: readError } = await selectSongRow(songId);
+  if (!row) throw readError ?? new Error("That song was not found in your account.");
+
+  const tabPath = `${userId}/${songId}/${Date.now().toString(36)}-${safePathPart(tabFile.name)}`;
+  const { error: uploadError } = await supabase.storage
+    .from(BUCKET)
+    .upload(tabPath, tabFile, { contentType: tabFile.type || undefined });
+  if (uploadError) throw uploadError;
+
+  const changes = { tab_path: tabPath, tab_file_name: tabFile.name, bpm };
+  const update = (values: object) => supabase.from("songs").update(values).eq("id", songId);
+  let { error } = await update({ ...changes, sync_map: null });
+  if (error && isMissingColumn(error, "sync_map")) ({ error } = await update(changes));
+  if (error) {
+    // As for an import, only the response may be lost.
+    const { data } = await selectSongRow(songId);
+    if (data?.tab_path !== tabPath) {
+      if (data) await removeSongFiles([tabPath]);
+      throw error;
+    }
+  }
+
+  await removeSongFiles([row.tab_path]);
+  dispatchSupabaseSongsChanged();
+  return toSong({ ...row, ...changes });
 }
 
 /**

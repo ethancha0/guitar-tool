@@ -190,6 +190,19 @@ describe("queueAlignment", () => {
     await first;
   });
 
+  it("runs again for a new tab when a run for the old one is under way", async () => {
+    const { queue } = await load();
+    const { calls } = mockAlignEndpoint(OK_RESPONSE);
+    void queue.queueAlignment(request("song"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+
+    const again = queue.queueAlignment({ ...request("song"), restart: true });
+    calls[0].release();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    calls[1].release();
+    expect(await again).toMatchObject({ state: "done" });
+  });
+
   it("runs one song at a time", async () => {
     const { queue } = await load();
     const { calls } = mockAlignEndpoint(OK_RESPONSE);
