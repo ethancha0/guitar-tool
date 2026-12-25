@@ -161,7 +161,7 @@ describe("separateInstruments", () => {
 });
 
 it("plays every track of a big tab with its own instrument", () => {
-  const programs = [27, 29, 30, 48, 52, 61, 73, 80, 4, 25, 105, 33];
+  const programs = [27, 29, 30, 48, 52, 61, 73, 80, 4, 25, 105, 35];
   const tex = `\\tempo 120\n.\n${programs
     .map((p, i) => `\\track "${i}"\n\\instrument ${p}\n\\tuning (E4 B3 G3)\n${i + 1}.3.1 |`)
     .join("\n")}`;
@@ -169,4 +169,19 @@ it("plays every track of a big tab with its own instrument", () => {
   // The fret says which track a note is from.
   const byKey = [...notes].sort((a, b) => a.key - b.key);
   expect(byKey.map((n) => n.plays)).toEqual(programs);
+});
+
+// The rendering's finger bass starts 18 ms late, and took the map of a bass-only tab with it.
+it("plays any bass with one that sounds on time, and leaves the rest alone", () => {
+  const { notes } = convert(`\\tempo 120
+.
+\\track "Bass"
+\\instrument 33
+\\tuning (G2 D2 A1 E1)
+1.4.1 | 2.4.1{instrument 36} |
+\\track "Guitar"
+\\instrument 29
+\\tuning (E4 B3 G3)
+3.3.1 | 4.3.1 |`);
+  expect(notes.sort((a, b) => a.key - b.key).map((n) => n.plays)).toEqual([35, 35, 29, 29]);
 });

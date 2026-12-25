@@ -187,6 +187,10 @@ drumless render against a full-band mix. It is the single largest source of
 error in the pipeline. Use `--require-soundfont` in any measurement run so a
 missing soundfont fails loudly instead of quietly halving your accuracy.
 
+What counts is that a note starts on time, not that it sounds like the band.
+`gp-to-midi.mjs` has every bass played as a fretless one for that reason: FluidR3's
+finger bass takes 18 ms to start, and put tabs with nothing but a bass 10-30 ms early.
+
 ## Tuning notes (measured, not assumed)
 
 Two changes away from SyncToolbox's library defaults earned their place:

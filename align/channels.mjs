@@ -1,10 +1,10 @@
 /** MIDI has 16 channels, and one of them always plays drums. */
 const CHANNELS = 16;
-const DRUMS = 9;
+export const DRUMS = 9;
 
 const program = (track) => track.playbackInfo.program;
 /** The General MIDI basses. */
-const isBass = (track) => program(track) >= 32 && program(track) < 40;
+export const isBass = (program) => program >= 32 && program < 40;
 
 /**
  * Give every track a channel of its own, if two different instruments would share one.
@@ -26,14 +26,14 @@ export function separateInstruments(tracks) {
     else melodic.push(track);
   }
   // Basses first, so that they are never the ones without a channel.
-  melodic.sort((a, b) => Number(isBass(b)) - Number(isBass(a)));
+  melodic.sort((a, b) => Number(isBass(program(b))) - Number(isBass(program(a))));
 
   // More tracks than channels: the same instrument can share, then similar ones.
   const free = CHANNELS - 1;
   const sharing = [
     (track) => track,
     program,
-    (track) => (isBass(track) ? program(track) : `family ${program(track) >> 3}`),
+    (track) => (isBass(program(track)) ? program(track) : `family ${program(track) >> 3}`),
   ];
   const key = sharing.find((by) => new Set(melodic.map(by)).size <= free) ?? sharing[2];
   const keys = [...new Set(melodic.map(key))];

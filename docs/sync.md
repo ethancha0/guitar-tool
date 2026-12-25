@@ -24,7 +24,8 @@ tab   Songsterr -> lib/songsterr, in the browser (JSON to .gp), or an uploaded f
 sound YouTube   -> services/yt-dlp-worker (on Fly, deployed by hand) -> lib/youtube,
                    or an uploaded file
 align alignmentQueue.ts -> /api/align (dev), or GitHub Actions align-song.yml (live site)
-        gp-to-midi.mjs   tab -> score.mid + bars.json, a MIDI channel per instrument
+        gp-to-midi.mjs   tab -> score.mid + bars.json. A MIDI channel per instrument,
+                         and every bass a fretless one, because that starts on time
         align.py         renders the tab, finds a rough path (first pass)
         refine.py        re-decides every beat near that path (second pass)
 map   points (tab time, recording time) -> songs.sync_map -> buildPlaybackSyncMap

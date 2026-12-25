@@ -18,7 +18,7 @@
 import * as at from "@coderline/alphatab";
 import fs from "node:fs";
 import path from "node:path";
-import { separateInstruments } from "./channels.mjs";
+import { DRUMS, isBass, separateInstruments } from "./channels.mjs";
 
 function fail(msg) {
   console.error(JSON.stringify({ status: "failed", stage: "gp-to-midi", message: msg }));
@@ -63,10 +63,16 @@ try {
 const drop = [at.midi.NoteBendEvent, at.midi.Midi20PerNotePitchBendEvent].filter(
   Boolean,
 );
+// Every bass plays as a fretless one, whose notes sound on time. A finger bass takes
+// 18 ms to start, and with nothing but a bass in the tab the whole map came out early.
+const QUICK_BASS = 35;
 for (const track of midi.tracks) {
   for (let i = track.events.length - 1; i >= 0; i--) {
-    if (drop.some((C) => track.events[i] instanceof C)) {
+    const event = track.events[i];
+    if (drop.some((C) => event instanceof C)) {
       track.events.splice(i, 1);
+    } else if (event instanceof at.midi.ProgramChangeEvent) {
+      if (event.channel !== DRUMS && isBass(event.program)) event.program = QUICK_BASS;
     }
   }
 }
