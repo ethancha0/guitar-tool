@@ -4,7 +4,7 @@ For a Claude Code chat that hasn't worked on this. "You" is that chat, "the owne
 whose app this is, and "I" the chat that built it. Written 2026-12-25.
 
 **Your job:** find out if what is claimed here is true, what I missed, and what could be
-better. Report before you change anything. I have been wrong about this system more than once
+better. Report before you change the app. I have been wrong about this system more than once
 ([how](#how-i-was-wrong-before)), so don't lean on my conclusions or only on my tools.
 
 **The system in a paragraph.** Fretly shows a bass tab that follows a recording. An aligner
@@ -30,6 +30,8 @@ fix.
 - **YouTube takes cloud machines for robots.** Don't try to get around that.
 - **Start your own branch from this one.** Don't push to this one or to `main`. No pull
   request, merge or deploy without the owner's yes in your chat.
+- **You don't need to ask** before you install tools, write and run your own tests, or push your
+  own branch.
 - Leave the 19 files that end in " 2.ts" or " 3.ts" alone. They were there before.
 
 ## Set up
@@ -188,7 +190,7 @@ Check another Claude chat's work on this repo, independently. Fetch the branch c
 
 I've attached the seven songs with their tabs. Put them where the handoff says, and never commit them.
 
-Don't take the claims or the tools on trust. Where you can, measure in your own way. Then report: what holds, what doesn't, red flags, and room for improvement, each with what it would gain and what it would cost.
+Don't take the claims or the tools on trust. Where you can, measure in your own way. Go through every claim before you stop, and say which ones you couldn't check and why. Then report: what holds, what doesn't, red flags, and room for improvement, each with what it would gain and what it would cost.
 
-Report first. Don't change code, push to that branch or to main, open a pull request, merge or deploy until I say so.
+You can install tools, write and run your own tests, and push your own branch without asking me. Don't change the app's code, push to claude/focused-cori-nf2lbk or main, open a pull request, merge or deploy until I say so.
 ```
