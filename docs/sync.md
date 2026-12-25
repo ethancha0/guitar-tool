@@ -56,9 +56,8 @@ Seven real songs, against their own beat and against bass notes timed without th
 | If I Don't Text You First (bass-only tab) | 3.5, 8.3 | 14, 50 | 0.169, 980 |
 
 Targets at bass notes: median 10, 90% within 25. On Nemo and If I Don't Text You First,
-what is left there is the player's own timing, which the tab shouldn't follow. alphaTab
-follows the map within 0.5 ms, and the cursor is drawn 11-15 ms behind the sound. The coach
-calls 25 ms tight, 60 loose.
+what is left there is the player's own timing, which the tab shouldn't follow. The cursor
+is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60 loose.
 
 With a fifth of the tab's notes at a wrong pitch, a fifth moved and a fifth missing, all
 seven still lined up, two of them with 4-5% of the beats out.
@@ -71,6 +70,7 @@ seven still lined up, two of them with 4-5% of the beats out.
 | A recording that plays a part once more than the tab does: up to a fifth of the beats show the wrong time round | not planned |
 | Songs imported from Songsterr before 2026-12-26 lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
 | Swing is one delay for the whole song. A song that swings in parts, or in triplets, isn't followed | 5.5 |
+| An uploaded Guitar Pro file where two or more endings close the repeat plays them in the wrong order, because alphaTab does. Songsterr imports get around it (`closeEndingsOnce` in `gp7.ts`) | not planned |
 | A song's very first play: synth and clicks up to 0.1 s early for a third of a second, until the start delay is measured | not planned |
 
 Not checked: Safari, Firefox, Bluetooth, live recordings. Also whether Songsterr lets
