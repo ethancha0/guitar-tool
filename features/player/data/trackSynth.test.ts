@@ -179,4 +179,14 @@ describe("extractTrackTab on small tabs", () => {
     expect(notes.map((n) => n.dead ?? false)).toEqual([false, true, false, true]);
     expect(notes.map((n) => n.scoreTime)).toEqual([0, 0.5, 1, 1.5]);
   });
+
+  it("reads the instrument, palm mutes and slap marks the synth goes by", async () => {
+    const tab = await extractTrackTab(
+      await gp(`\\tempo 120 \\track "Bass" \\staff {tabs} \\tuning G2 D2 A1 E1 \\instrument 36 :4 0.4 0.4{pm} 0.4 {s} 2.2 {p} |`),
+      0,
+    );
+    expect(tab.program).toBe(36);
+    expect(tab.notes.map((n) => n.palmMute ?? false)).toEqual([false, true, false, false]);
+    expect(tab.notes.map((n) => n.technique)).toEqual([undefined, undefined, "slap", "pop"]);
+  });
 });

@@ -18,6 +18,8 @@
 
 import type { SyncMap } from "./syncMap";
 import { getAudioContext, unlockAudio } from "./audioEngine";
+import { BassVoices } from "./bassVoices";
+import { sampleLick, strokeFor, type SettledSound, type Struck, type SynthTone } from "./synthTone";
 
 export interface SynthNote {
   /** Onset on the score timeline, seconds. */
@@ -34,6 +36,8 @@ export interface SynthNote {
   fret?: number;
   /** A muted (x) note: a percussive thud whose `midi` is not really heard. */
   dead?: boolean;
+  /** Marked palm mute: short and dark. */
+  palmMute?: boolean;
   /**
    * Where the note sits in the score model: bar (master bar index), voice and
    * beat index within that bar. With `string` this identifies the rendered
@@ -71,6 +75,8 @@ export interface TrackTab {
   stringCount: number;
   /** The track's name in the file, e.g. "Bass"; null when it has none. */
   trackName: string | null;
+  /** The track's General MIDI instrument; 36 and 37 are the slap basses. */
+  program?: number;
   /** Bars in the score (not counting repeats). */
   barCount: number;
   /** Each time-signature change, by 1-based bar number. */
@@ -226,6 +232,7 @@ export async function extractTrackTab(
               string: note.isStringed ? note.string : undefined,
               fret: note.isStringed ? note.fret : undefined,
               ...(note.isDead ? { dead: true } : null),
+              ...(note.isPalmMute ? { palmMute: true } : null),
               ...techniqueOf(note, beat),
               pos: {
                 bar: lookupBar.masterBar?.index ?? bar.index,
@@ -273,6 +280,7 @@ export async function extractTrackTab(
     notes,
     stringCount,
     trackName: track.name || null,
+    program: track.playbackInfo?.program,
     barCount: score.masterBars.length,
     timeSignatures,
     sections,
@@ -349,7 +357,10 @@ const LOOKAHEAD_SEC = 0.25;
 const TICK_MS = 40;
 
 /** What a voice needs to know about a note. */
-type Voiced = Pick<SynthNote, "midi" | "velocity" | "dead">;
+type Voiced = Struck & { velocity: number };
+
+/** How loud the string sounds are before the limiter, close to the plain tone. */
+const STRING_LEVEL = 0.085;
 
 interface Anchor {
   ctxTime: number;
@@ -371,6 +382,10 @@ export class TrackSynth {
   private anchor: Anchor | null = null;
   private nextIndex = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** The string sounds; the plain tone below makes its own. */
+  private strings: BassVoices;
+  private sound: SettledSound = "finger";
+  private stringCount = 4;
   private voices: Array<{ osc: OscillatorNode[]; gain: GainNode }> = [];
 
   constructor(ctx: AudioContext, destination?: AudioNode) {
@@ -395,6 +410,7 @@ export class TrackSynth {
 
     this.out.connect(this.limiter).connect(this.trim);
     this.trim.connect(destination ?? ctx.destination);
+    this.strings = new BassVoices(ctx, this.out, STRING_LEVEL);
   }
 
   get output(): GainNode {
@@ -440,7 +456,33 @@ export class TrackSynth {
 
   setNotes(notes: SynthNote[]): void {
     this.notes = notes;
+    this.stringCount = notes.reduce((n, x) => Math.max(n, x.string ?? 0), 4);
     this.resyncPointer();
+    this.prepareStrings();
+  }
+
+  /** The sound from the next note on. */
+  setSound(sound: SettledSound): void {
+    if (sound === this.sound) return;
+    this.sound = sound;
+    this.prepareStrings();
+  }
+
+  /** The tone sliders, which reach notes already ringing. */
+  setTone(tone: SynthTone): void {
+    this.strings.setTone(tone);
+  }
+
+  private prepareStrings(): void {
+    const sound = this.sound;
+    if (sound === "plain") return;
+    this.strings.prepare(
+      this.notes.map((n) => ({
+        midi: n.midi,
+        stroke: strokeFor(n, sound, this.stringCount),
+        durationSec: n.scoreDuration,
+      })),
+    );
   }
 
   setSyncMap(map: SyncMap | null): void {
@@ -475,6 +517,7 @@ export class TrackSynth {
 
   dispose(): void {
     this.stop();
+    this.strings.dispose();
     try {
       this.out.disconnect();
       this.limiter.disconnect();
@@ -485,9 +528,17 @@ export class TrackSynth {
   }
 
   /** Sound one note on its own, outside the song. */
-  audition(note: { midi: number; dead?: boolean }, when: number, durationSec: number): void {
+  audition(note: Struck, when: number, durationSec: number): void {
     this.stopVoices();
     this.playNote({ ...note, velocity: 1 }, when, durationSec);
+  }
+
+  /** A few notes in the current sound, to hear it without the song. */
+  playSample(): void {
+    this.resume();
+    this.stopVoices();
+    const first = this.ctx.currentTime + 0.06;
+    for (const n of sampleLick(this.sound)) this.playNote(n, first + n.at, n.length);
   }
 
   /** Current recording position implied by the anchor, seconds. */
@@ -543,16 +594,18 @@ export class TrackSynth {
     }
   }
 
-  /**
-   * One voice: triangle + detuned saw through a lowpass with a plucked
-   * envelope. Reads as a plausible bass/guitar reference tone without shipping a
-   * soundfont.
-   */
   private playNote(note: Voiced, when: number, durationSec: number): void {
-    if (note.dead) {
-      this.playThud(note, when);
+    if (this.sound === "plain") {
+      if (note.dead) this.playThud(note, when);
+      else this.playPlain(note, when, durationSec);
       return;
     }
+    const stroke = strokeFor(note, this.sound, this.stringCount);
+    this.strings.play({ midi: note.midi, stroke, durationSec }, note.velocity, when);
+  }
+
+  /** The plain tone: triangle + detuned saw through a lowpass, plucked envelope. */
+  private playPlain(note: Voiced, when: number, durationSec: number): void {
     const ctx = this.ctx;
     const freq = 440 * Math.pow(2, (note.midi - 69) / 12);
     const dur = Math.min(durationSec, 4);
@@ -634,7 +687,7 @@ export class TrackSynth {
   }
 
   /**
-   * A muted (x) note: a short thump that drops in pitch, so it marks the rhythm
+   * A muted (x) note in the plain tone: a short thump that drops in pitch, so it marks the rhythm
    * without sounding like a note to find on the neck.
    */
   private playThud(note: Voiced, when: number): void {
@@ -666,6 +719,7 @@ export class TrackSynth {
   }
 
   private stopVoices(): void {
+    this.strings.stop();
     for (const v of this.voices) {
       try {
         v.gain.gain.cancelScheduledValues(this.ctx.currentTime);

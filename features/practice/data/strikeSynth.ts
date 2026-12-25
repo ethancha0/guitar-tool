@@ -4,11 +4,20 @@
  * Immediate, unscheduled bass-note blips for rhythm-practice input feedback —
  * a keystroke plays *now*, not at a lookahead-scheduled time, unlike
  * `TrackSynth` (which drives the player's reference tone in sync with the
- * recording). Same plucked-string voicing language (triangle + detuned saw
- * through a lowpass, short pluck envelope) so a hit sounds like it belongs
- * next to the backing track, just triggered by the player's own keystroke
- * instead of the score clock.
+ * recording). Same strings and the same tone settings, just triggered by the
+ * player's own keystroke instead of the score clock.
  */
+
+import { BassVoices } from "@/features/player/data/bassVoices";
+import {
+  DEFAULT_SYNTH_TONE,
+  strokeFor,
+  type SettledSound,
+  type SynthTone,
+} from "@/features/player/data/synthTone";
+
+/** Louder than the reference: there is no limiter here, and one note at a time. */
+const STRING_LEVEL = 0.15;
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
@@ -18,6 +27,10 @@ export class StrikeSynth {
   private ctx: AudioContext;
   private out: GainNode;
   private level = 0.7;
+  /** Built on the first string note, once there is something to hear. */
+  private strings: BassVoices | null = null;
+  private sound: SettledSound = "finger";
+  private tone: SynthTone = DEFAULT_SYNTH_TONE;
 
   constructor(ctx: AudioContext, destination?: AudioNode) {
     this.ctx = ctx;
@@ -53,8 +66,30 @@ export class StrikeSynth {
     return this.level;
   }
 
+  setSound(sound: SettledSound): void {
+    this.sound = sound;
+  }
+
+  setTone(tone: SynthTone): void {
+    this.tone = tone;
+    this.strings?.setTone(tone);
+  }
+
   /** A struck note, at its real pitch — played the instant a hit registers. */
-  playNote(midi: number, velocity = 0.85): void {
+  playNote(midi: number, velocity = 0.85, string?: number): void {
+    if (this.sound === "plain") {
+      this.playPlain(midi, velocity);
+      return;
+    }
+    if (!this.strings) {
+      this.strings = new BassVoices(this.ctx, this.out, STRING_LEVEL);
+      this.strings.setTone(this.tone);
+    }
+    const stroke = strokeFor({ midi, string }, this.sound);
+    this.strings.play({ midi, stroke, durationSec: 0.32 }, velocity, this.ctx.currentTime);
+  }
+
+  private playPlain(midi: number, velocity: number): void {
     const ctx = this.ctx;
     const when = ctx.currentTime;
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
@@ -131,6 +166,7 @@ export class StrikeSynth {
   }
 
   dispose(): void {
+    this.strings?.dispose();
     try {
       this.out.disconnect();
     } catch {

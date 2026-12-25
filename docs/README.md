@@ -7,6 +7,7 @@ alone does not show.
 | Area | File | Read it before touching |
 | --- | --- | --- |
 | Play Along scoring, and the open bug list | [play-along-plan.md](play-along-plan.md) | Pluck detection, note matching, loops, synth timing |
+| The bass synth: sounds, slap and pop, tone sliders | [bass-synth.md](bass-synth.md) | `bassString.ts`, `bassVoices.ts`, `synthTone.ts`, `SynthToneControls.tsx`, `strikeSynth.ts`, playback in `trackSynth.ts` |
 | Recording takes, Review take, sound feedback | [take-recording-plan.md](take-recording-plan.md) | `takeRecorder.ts`, `takes.ts`, `useTakePlayer.ts`, anything that keeps or plays back the player's bass |
 | Record button, Recordings panel, Clean bass, Record video | [recorder-plan.md](recorder-plan.md) | `recordings.ts`, `recordingStore.ts`, `RecordingsPanel.tsx`, `cleanBass.ts`, `cleanBassRender.ts`, `videoTake.ts`, `videoExport.ts`, `useCamera.ts`, the recording parts of `usePlayAlong.ts` and `useTakePlayer.ts` |
 | Recording studio: one-press Record (built), then sound quality, editor, 1080p, clips | [recording-studio-plan.md](recording-studio-plan.md) | `recordSetup.ts`, `RecordOptions.tsx`, `CameraSection.tsx`, and any new recording work |
