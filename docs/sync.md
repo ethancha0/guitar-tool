@@ -30,6 +30,7 @@ align alignmentQueue.ts -> /api/align (dev), or GitHub Actions align-song.yml (l
         refine.py        re-decides every beat near that path (second pass), listening to
                          the bass register by itself too. How well the result matches
                          decides whether there is a map
+        swing.py         finds sixteenths that the band plays late, and moves them
 map   points (tab time, recording time) -> songs.sync_map -> buildPlaybackSyncMap
 play  <audio> is the clock. alphaTab's cursor follows it through the map.
       playbackAudio.ts swaps an mp3 for a WAV copy first, so jumps land exactly.
@@ -47,18 +48,18 @@ Seven real songs, against their own beat and against bass notes timed without th
 
 | Median, 90% within (ms) | At beats | At bass notes | `truth.json`: offsetSec, tempoPpm |
 | --- | --- | --- | --- |
-| MIRROR | 2.4, 5.3 | 11, 51 | 1.286, 0 |
+| MIRROR (swings) | 2.4, 5.3 | 6.4, 23 | 1.286, 0 |
 | あの夢をなぞって | 3.1, 9.4 | 8.4, 25 | 0.0937, 0 |
 | KICK BACK | 2.4, 9.2 | 9.5, 43 | 0.324, 4902 |
 | Nemo (bass-only tab) | 4.5, 16 | 17, 41 | 1.509, 0 |
 | Grammy (bass-only tab) | 4.4, 5.8 | 8.5, 31 | 0.045, 0 |
-| DISTANCE (bass-only tab) | 1.1, 3.0 | 5.0, 21 | 0.410, 0 |
+| DISTANCE (bass-only tab, swings a little) | 1.1, 3.0 | 2.8, 12 | 0.410, 0 |
 | If I Don't Text You First (bass-only tab) | 3.5, 8.3 | 14, 50 | 0.169, 980 |
 
-Targets at bass notes: median 10, 90% within 25. In the last four, what is left there is
-the player's own timing, which the tab shouldn't follow. alphaTab follows the map within
-0.5 ms, and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60
-loose.
+Targets at bass notes: median 10, 90% within 25. On Nemo and If I Don't Text You First,
+what is left there is the player's own timing, which the tab shouldn't follow. alphaTab
+follows the map within 0.5 ms, and the cursor is drawn 11-15 ms behind the sound. The coach
+calls 25 ms tight, 60 loose.
 
 The tab can be quite wrong. With a fifth of its notes at a wrong pitch, a fifth moved and a
 fifth missing, all seven still lined up, two of them with 4-5% of the beats out. An intro of
@@ -70,7 +71,7 @@ fifth missing, all seven still lined up, two of them with 4-5% of the beats out.
 | --- | --- |
 | A recording with a part of the song cut out (a TV-size opening, a radio edit) is refused, or gets a map that is partly off | 3.9 |
 | Songs imported from Songsterr before 2026-12-26 lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
-| Swing the tab doesn't show: the tab is early between beats | 3.4 |
+| Swing is one delay for the whole song. A song that swings in parts, or in triplets, isn't followed | 5.5 |
 | Refused songs are never retried after an aligner update | 3.7 |
 | "May be a beat off" and unreliable bars shown on good songs | 4.1 |
 | A song's very first play: synth and clicks up to 0.1 s early for a third of a second, until the start delay is measured | not planned |

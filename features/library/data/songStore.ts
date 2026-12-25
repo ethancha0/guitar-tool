@@ -488,8 +488,11 @@ export interface SyncAnchor {
 }
 
 export interface StoredSyncMap {
-  /** The automatic (DTW or offset) mapping, seconds, strictly monotone. */
-  points: Array<{ scoreTime: number; audioTime: number; confidence?: number }>;
+  /**
+   * The automatic (DTW or offset) mapping, seconds, strictly monotone. `swing` marks the
+   * points inside a beat that the band plays late (align/swing.py).
+   */
+  points: Array<{ scoreTime: number; audioTime: number; confidence?: number; swing?: boolean }>;
   /**
    * Manual anchors layered on top of `points`. Kept separate so re-running the
    * automatic pass never discards the user's corrections, and so the offline

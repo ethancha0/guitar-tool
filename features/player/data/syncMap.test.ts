@@ -384,6 +384,14 @@ describe("SyncMap.medianSlope", () => {
     pts.push({ scoreTime: 101, audioTime: 130 }); // outlier
     expect(SyncMap.fromPoints(pts).medianSlope()).toBeCloseTo(1.02, 2);
   });
+
+  it("is the song's pace, not that of its swung sixteenths", () => {
+    const pts: SyncPoint[] = [];
+    for (let i = 0; i <= 400; i++) {
+      pts.push({ scoreTime: i / 10, audioTime: (i / 10) * 1.02 + (i % 4 === 1 ? 0.04 : 0) });
+    }
+    expect(SyncMap.fromPoints(pts).medianSlope()).toBeCloseTo(1.02, 6);
+  });
 });
 
 describe("SyncMap.simplify", () => {
@@ -721,7 +729,7 @@ describe("beat-level sync points", () => {
   /** A curve that speeds up mid-bar, i.e. exactly what downbeats cannot see. */
   const wobbly = () => {
     const pts: SyncPoint[] = [];
-    for (let s = 0; s <= 16; s += 0.25) {
+    for (let s = 0; s <= 16; s += 1) {
       pts.push({ scoreTime: s, audioTime: s + 0.2 * Math.sin(s * Math.PI / 2) });
     }
     return SyncMap.fromPoints(pts);
@@ -746,6 +754,30 @@ describe("beat-level sync points", () => {
     expect(hit!.millisecondOffset).toBe(
       Math.round(map.scoreTimeToAudioTime(6) * 1000),
     );
+  });
+
+  // The cursor would run evenly through the beat, and be early on the late sixteenths.
+  it("follows a song that swings inside the beat", () => {
+    const late = [0, 0.05, 0, 0.04];
+    const at = (s: number) => s + 0.5 + late[(s % 1) * 4];
+    const swung = SyncMap.fromPoints(
+      Array.from({ length: 65 }, (_, i) => ({ scoreTime: i / 4, audioTime: at(i / 4) })),
+    );
+    const points = toAlphaTabBarSyncPoints(swung, timeline);
+    expect(points).toHaveLength(65);
+    for (const p of points.slice(0, -1)) {
+      expect(p.millisecondOffset).toBe(Math.round(at((p.barIndex + p.barPosition) * 4) * 1000));
+    }
+  });
+
+  it("leaves out points inside a beat that change nothing", () => {
+    const even = SyncMap.fromPoints(
+      Array.from({ length: 65 }, (_, i) => ({
+        scoreTime: i / 4,
+        audioTime: i / 4 + (i % 2 ? 0.004 : 0),
+      })),
+    );
+    expect(toAlphaTabBarSyncPoints(even, timeline)).toHaveLength(17);
   });
 
   it("stays strictly increasing", () => {

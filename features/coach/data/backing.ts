@@ -13,7 +13,7 @@
  */
 
 import { fetchSyncMapFromAccount } from "@/features/library/data/supabaseSongStore";
-import { getAudioSync } from "@/features/library/data/songStore";
+import { getAudioSync, type StoredSyncMap } from "@/features/library/data/songStore";
 import { getBackingAudio } from "@/features/player/data/audioStore";
 import { setPreservesPitch } from "@/features/player/data/backingSync";
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
@@ -51,6 +51,11 @@ export function musicAt(map: Pick<SyncMap, "scoreTimeToAudioTime" | "slopeAtScor
   return { at: map.scoreTimeToAudioTime(score), rate: map.slopeAtScoreTime(score) * ratio };
 }
 
+/** The map without its swung sixteenths. The recording is sped up and slowed down along it, and would warble with each of them. */
+export function beatsOnly(stored: StoredSyncMap | null): StoredSyncMap | null {
+  return stored && { ...stored, points: stored.points.filter((p) => !p.swing) };
+}
+
 /** What to do about being `error` seconds ahead (positive) of where it should be. */
 export function steer(error: number, rate: number, heard: boolean): { jump: boolean; rate: number } {
   if (Math.abs(error) > (heard ? JUMP_HEARD_SEC : JUMP_SILENT_SEC)) return { jump: true, rate };
@@ -77,7 +82,7 @@ export class SongBacking {
     if (!blob) return NO_RECORDING;
     // The map lives with the account; this device may not have opened the player yet.
     const stored = getAudioSync(songId)?.syncMap ?? (await fetchSyncMapFromAccount(songId).catch(() => null));
-    const { syncMap, syncSource } = buildPlaybackSyncMap({ stored: stored ?? null, offsetMs: 0, scoreEndSec: stored?.scoreEndSec ?? 0, audioDurationSec: stored?.audioDurationSec ?? 0 });
+    const { syncMap, syncSource } = buildPlaybackSyncMap({ stored: beatsOnly(stored ?? null), offsetMs: 0, scoreEndSec: stored?.scoreEndSec ?? 0, audioDurationSec: stored?.audioDurationSec ?? 0 });
     if (!syncMap || syncSource !== "dtw") return NOT_LINED_UP;
     const url = URL.createObjectURL((await toPlaybackAudio(blob)).blob);
     const el = new Audio(url);

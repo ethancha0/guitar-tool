@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { musicAt, runwayBars, steer } from "./backing";
+import { beatsOnly, musicAt, runwayBars, steer } from "./backing";
+import { SyncMap } from "@/features/player/data/syncMap";
 import { parseIntent } from "./intents";
 import { goalNow, takeResult } from "./passing";
 
@@ -65,5 +66,13 @@ describe("the recording follows the click", () => {
     expect(Math.abs(pos - musicAt(map, 0, 0.75, 8).at)).toBeLessThan(0.02);
     expect(steer(0.1, 1, false).jump).toBe(true);
     expect(steer(-0.4, 1, true).jump).toBe(true);
+  });
+  it("keeps an even pace through a song that swings", () => {
+    const points = [0, 0.25, 0.5, 0.75].flatMap((at) =>
+      Array.from({ length: 40 }, (_, beat) => ({ scoreTime: beat + at, audioTime: beat + at + (at % 0.5 ? 0.05 : 0), ...(at && { swing: true }) })),
+    );
+    const { points: kept } = beatsOnly({ points, method: "dtw:mrmsdtw+refine", status: "ok", createdAt: 1 })!;
+    const map = SyncMap.fromPoints(kept);
+    for (let t = 0; t < 20; t += 0.1) expect(musicAt(map, 4, 0.8, t).rate).toBeCloseTo(0.8, 6);
   });
 });

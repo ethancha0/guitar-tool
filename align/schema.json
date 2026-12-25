@@ -55,7 +55,7 @@
     },
     "points": {
       "type": "array",
-      "description": "Monotone score\u2192audio mapping, seconds, clipped to the score end. The SINGLE source of truth: the client derives alphaTab FlatSyncPoints from this (simplified + terminal-anchored). Empty when status=failed. With refinement (method ending +refine), one point per beat.",
+      "description": "Monotone score\u2192audio mapping, seconds, clipped to the score end. The SINGLE source of truth: the client derives alphaTab FlatSyncPoints from this (simplified + terminal-anchored). Empty when status=failed. With refinement (method ending +refine), one point per beat, and points inside the beats of a song that swings.",
       "items": {
         "type": "object",
         "required": [
@@ -71,6 +71,10 @@
           },
           "confidence": {
             "type": "number"
+          },
+          "swing": {
+            "type": "boolean",
+            "description": "True for a point inside a beat that the band plays late (swing.py)."
           }
         }
       }
@@ -239,6 +243,18 @@
         "refineRounds": {
           "type": "integer",
           "description": "How often the search started again from a better result."
+        },
+        "swingMs25": {
+          "type": "number",
+          "description": "How late the second sixteenth of the beat sounds, ms. Only when that is clear. From 12 ms the map follows it (swing.py)."
+        },
+        "swingMs75": {
+          "type": "number",
+          "description": "The same for the fourth sixteenth."
+        },
+        "swingSkipped": {
+          "type": "string",
+          "description": "Why swing wasn't looked for, when that failed."
         },
         "refineSkipped": {
           "type": "string",

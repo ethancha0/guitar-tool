@@ -369,6 +369,7 @@ A song with no map runs straight from one anchor to the next instead
 | `diagnostics.snap*` | what the onset snapper did: candidates, measured, applied, rejected |
 | `diagnostics.refineMatch` | how well the tab and the recording match along the finished map. The status is decided on it |
 | `diagnostics.recordingSemitones` | how far the recording is above the tab, in semitones |
+| `diagnostics.swingMs25`, `swingMs75` | how late the second and fourth sixteenth of the beat sound, where that is clear. From 12 ms the map gets points there, marked `swing`. `--swing off` leaves them out |
 | `diagnostics.suspectRegions` | score-time spans that would match better some beats away. Only on a map with more than 10% of them |
 
 `align.py` **refuses** to emit a mapping when `refineMatch` is under 0.13: a different

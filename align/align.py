@@ -751,6 +751,22 @@ def apply_snap(points, rec_audio, bars_doc, midi_path: str, config: AlignConfig,
     return snapped, stats
 
 
+def apply_swing(points, ref_audio, rec_audio, bars_doc, midi_path: str):
+    """Move the sixteenths that the band plays late (swing.py). Returns
+    ``(points, report)``."""
+    import numpy as np
+
+    from swing import bend, measure
+
+    s = np.array([p["scoreTime"] for p in points])
+    a = np.array([p["audioTime"] for p in points])
+    beats = np.array(bars_doc.get("beats") or [], float)
+    beats = beats[(beats >= s[0]) & (beats <= s[-1])]
+    onsets = midi_onset_times(midi_path)
+    late, report = measure(ref_audio, rec_audio, SR, beats, np.interp(beats, s, a), onsets)
+    return bend(points, beats, onsets, late), report
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--recording", required=True)
@@ -785,6 +801,8 @@ def main() -> None:
                     help="Onset de-jittering of notated bar/beat positions. Off by default until measured.")
     ap.add_argument("--refine", choices=("on", "off"), default="on",
                     help="Re-decide each beat against the audio after DTW (refine.py).")
+    ap.add_argument("--swing", choices=("on", "off"), default="on",
+                    help="Move sixteenths that the band plays late (swing.py).")
     ap.add_argument("--fast-profile", choices=("auto", "off"), default="auto",
                     help="Derive fast-song defaults from the score tempo.")
     ap.add_argument(
@@ -955,6 +973,17 @@ def main() -> None:
             refused = not usable or unreliable(diag)
         else:
             refused = match < MATCH_LIMIT
+
+        # Swing is measured around the beats, so only a map that puts them in the right
+        # place can show it.
+        if args.swing == "on" and match is not None and not refused:
+            try:
+                points, swing_report = apply_swing(
+                    points, ref_audio, rec_audio, bars_doc, args.midi
+                )
+            except Exception as exc:  # noqa: BLE001
+                swing_report = {"swingSkipped": str(exc)}
+            diag.update(swing_report)
 
         status = "ok"
         message = f"{len(points)} points; RMS {diag['residualRmsMs']} ms from linear fit."
