@@ -146,6 +146,11 @@ export function firstAtOrAfter(times: readonly number[], t: number): number {
  */
 const LOOKAHEAD_SEC = 1;
 const TICK_MS = 50;
+/**
+ * A click due again this soon is the one that just sounded: the position was measured
+ * again, and came out a hair before it.
+ */
+const REPEAT_SEC = 0.1;
 
 export class SongMetronome {
   private readonly out: GainNode;
@@ -158,7 +163,8 @@ export class SongMetronome {
   private next = 0;
   private stopAt: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
-  private queued: Array<{ node: OscillatorNode; when: number }> = [];
+  private queued: Array<{ node: OscillatorNode; click: MetronomeClick; when: number }> = [];
+  private sounded: { click: MetronomeClick; when: number } | null = null;
   private clock: AudioClock | null = null;
   private enabled = false;
 
@@ -246,7 +252,10 @@ export class SongMetronome {
   private cancelQueued(): void {
     const now = this.ctx.currentTime;
     for (const q of this.queued) {
-      if (q.when <= now + 0.002) continue; // already sounding
+      if (q.when <= now + 0.002) {
+        this.sounded = q;
+        continue;
+      }
       try {
         q.node.stop();
       } catch {
@@ -284,13 +293,15 @@ export class SongMetronome {
       if (this.stopAt !== null && t > this.stopAt - 0.01) continue;
       const when = a.ctxTime + (t - a.mediaTime) / a.rate;
       if (when < ctxNow - 0.01) continue; // missed it
+      const last = this.sounded;
+      if (last?.click === click && when - last.when < REPEAT_SEC) continue;
       const node = scheduleClick(
         this.ctx,
         Math.max(when, ctxNow),
         click.offbeat ? "offbeat" : click.accent,
         this.out,
       );
-      this.queued.push({ node, when });
+      this.queued.push({ node, click, when });
     }
   }
 }

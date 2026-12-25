@@ -131,6 +131,15 @@ describe("SongMetronome with the recording", () => {
     heard.forEach((at, i) => expect(at).toBeCloseTo(1 + beats[i], 2));
   });
 
+  // The position is measured a few times over as playback gets going, and once more
+  // a moment later.
+  it("sounds the click it starts on once", () => {
+    for (const start of [1, 2.996, 3, 3.004]) {
+      const heard = clicksOver(SyncMap.fromConstantOffset(1, 4), start, 6);
+      expect(heard.length, `from ${start} s`).toBe(start <= 1 ? 8 : 4);
+    }
+  });
+
   // Every beat it doesn't have maps to its first or last moment.
   it("doesn't click for what a recording leaves out at its start or end", () => {
     const stopsEarly = SyncMap.fromConstantOffset(1, 1).withTerminalAnchor(4, 2.7);
