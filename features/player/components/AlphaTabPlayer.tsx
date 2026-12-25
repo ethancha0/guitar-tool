@@ -56,6 +56,7 @@ import {
   percentToSpeed,
   speedToPercent,
   speedToSliderPercent,
+  tabTimeSec,
 } from "@/features/player/data/playbackSpeed";
 import {
   useBackingSync,
@@ -1210,13 +1211,11 @@ export function AlphaTabPlayer({
 
   // Dev-only `window.__syncDebug()` for measuring alignment error.
   const syncMapRef = useRef<SyncMap | null>(syncMap);
-  const positionMsRef = useRef(positionMs);
   const syncSourceRef = useRef(syncSource);
   const scoreDurRef = useRef(scoreDurationSec);
   const audioDurRef = useRef(audioDurationSec);
   const barTimelineRef = useRef(barTimeline);
   syncMapRef.current = syncMap;
-  positionMsRef.current = positionMs;
   syncSourceRef.current = syncSource;
   scoreDurRef.current = scoreDurationSec;
   audioDurRef.current = audioDurationSec;
@@ -1244,7 +1243,7 @@ export function AlphaTabPlayer({
   useEffect(() => {
     return installSyncDebug({
       getMap: () => syncMapRef.current,
-      getScoreTimeSec: () => positionMsRef.current / 1000,
+      getScoreTimeSec: () => (apiRef.current ? tabTimeSec(apiRef.current) : 0),
       getAudioTimeSec: () => backingAudioRef.current?.currentTime ?? 0,
       getSource: () => syncSourceRef.current,
       getScoreDurationSec: () => scoreDurRef.current,
@@ -1328,7 +1327,7 @@ export function AlphaTabPlayer({
     const ctx = synthRef.current?.context;
     if (!api || !ctx || !barTimeline?.beatSec?.length) return false;
 
-    const startScoreSec = (api.timePosition ?? 0) / 1000;
+    const startScoreSec = tabTimeSec(api);
     const bar = [...barTimeline.bars]
       .reverse()
       .find((b) => b.startSec <= startScoreSec + 1e-3);
@@ -2061,6 +2060,7 @@ export function AlphaTabPlayer({
             : "Preparing synced playback."))
         : undefined;
   const syncInDoubt = dtwStatus === "failed" || storedSyncMap?.status === "low-confidence";
+  const tabSec = tabTimeSec({ timePosition: positionMs, playbackSpeed: speed });
   const seekProgress =
     durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
 
@@ -2611,7 +2611,7 @@ export function AlphaTabPlayer({
               barTimeline?.beatSec?.length
                 ? heardBpmAt(
                     barTimeline.beatSec,
-                    positionMs / 1000,
+                    tabSec,
                     (t) => (syncMap ? syncMap.scoreTimeToAudioTime(t) : t),
                     speed,
                   )
@@ -2714,7 +2714,7 @@ export function AlphaTabPlayer({
           scoreDurationSec={scoreDurationSec}
           audioDurationSec={audioDurationSec}
           appliedPointCount={flatSyncPoints?.length ?? 0}
-          scoreTimeSec={positionMs / 1000}
+          scoreTimeSec={tabSec}
           audioTimeSec={backingAudioRef.current?.currentTime ?? 0}
           anchors={anchors}
           onVerifyTransfer={verifyTransfer}

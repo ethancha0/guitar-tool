@@ -33,7 +33,7 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | 2.1 Jumps in mp3s | 40 jumps and 12 loop passes while playing, in two variable-bitrate songs: all within 1 ms. It was up to 1.1 s. The Recordings page plays the exact copy too. Takes recorded before it play with the mp3 itself, because their marks carry its error |
 | 2.2 Practice view clock | Within 2 ms after each of 20 starts. Without the fix it ran 67-91 ms ahead in the same test |
 | 2.3 Reference synth | 23 starts and jumps in the player, and 25 more with the string sounds that came with `main`. From a third of a second in, notes are scheduled typically 1 ms from the recording, 95% within 6. Before that, typically 8 to 16 ms, and up to 90, on the slow test machine |
-| 2.4 Sounds the app adds, at the speakers | Found after the audit, which had measured playback against what the browser reports and not at the speakers. Clicks, synth, takes and the count-in all came late there, by the output's delay, and Chromium plays slowed songs past the position it reports. [Before and after](#24-sounds-the-app-adds) |
+| 2.4 Sounds the app adds, at the speakers | Found after the audit, which had measured playback against what the browser reports and not at the speakers. Clicks, synth, takes and the count-in all came late there, by the output's delay, and Chromium plays slowed songs past the position it reports. The count-in into a slowed song was also up to half a beat off. [Before and after](#24-sounds-the-app-adds). Anyone can now check it with [the lab](../scripts/sync-lab/README.md) |
 | 3.1 Judge the finished map | A song is refused when its finished map matches badly, whatever the first pass looked like. The map's jumps count against it, because the median match the plan named also came out high for wrong songs that jump around. A second pass that starts in the wrong place now finds its way back. Tried on 234 pairings of a tab and a recording, seven of them real songs with an intro, a missing start or end, or a change of speed or key: all 106 right ones are accepted and all 128 wrong ones refused. One accepted map is bad: a made-up live band whose tempo wanders by 5%, with 28% of its beats half a beat out |
 | 3.2 The right instruments | Tracks get a channel each, but only in a tab where two different instruments would share one. KICK BACK: 90% of beats within 30 ms, from 78, and 1.7% more than 60 ms out, from 12.8%. At its bass notes 90% are within 45 ms, from 48, but the median went from 10 to 13 |
 | 3.3 Recordings in another key | The aligner tries the tab as written and moved to its best guess of the recording's key, and keeps the better match. All 24 recordings moved by half a semitone to three semitones line up, 90% of beats within 3-31 ms. The player says how far off the recording is, and that Play Along can then only check the timing |
@@ -51,7 +51,7 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | Review: waiting, and places set by hand | On the live site, one place set by hand on a refused song started a run on every open, and held the player for it. Places set by hand before an update were lost. A run that never reported back held the player for 20 minutes on every open, and kept other songs from being lined up. Two places that contradict each other crashed the player. A place set just as a run finished undid that run. All fixed, with tests that play the live site from end to end |
 | Review: imports | Independent reviewers went through the finished work. A song with a third ending, or endings that take turns, played them in the wrong order. Opening a second tab of the same song while the first was downloading could bring in the first. A YouTube download that finished late replaced the file you had dropped in meanwhile. After an import through the bookmark, Back did nothing. All fixed, and tried in a real browser with stand-ins for both sites |
 | Review: the aligner and its job | A bass that rests for long stretches counted against the match, so a right map got a warning. Rests don't count now, which also sets right and wrong songs further apart: 0.189 and up against 0.111 and down (it was 0.176 and 0.109). The guess of another key was wrong on seven of seven made-up recordings and is right on all of them, and on 44 real cases. Places set by hand on a recording that leaves out part of the song got it refused. They now help to find the rest. Two places closer than 20 ms crashed the aligner. A GitHub run that got stuck never told the app. All tried again on the same 234 pairings and 50 cut recordings: the same maps as before, or better ones |
-| Housekeeping: tests | The three tests that needed `monster.gp` build a small tab themselves. All 1432 tests pass, and the production build works. `bench.py`, `stress.py` and `sweep.py` no longer reuse a tab that an older converter made |
+| Housekeeping: tests | The three tests that needed `monster.gp` build a small tab themselves. All 1435 tests pass, and the production build works. `bench.py`, `stress.py` and `sweep.py` no longer reuse a tab that an older converter made |
 
 ## What only you can do
 
@@ -217,8 +217,14 @@ That works today too.
   off for whatever is scheduled along with the song. The count-in starts the song 60 ms
   early. The guess at the bass's own delay, used until it is measured, no longer counts a
   slow output in.
+- **Found later, by [the lab](../scripts/sync-lab/README.md):** the count-in took alphaTab's
+  position for the tab's. alphaTab counts the time it takes to play, so on a slowed song it
+  counted into another place, off the beat unless that happened to be on one. Into bar 21 of
+  the lab's song, at 75%, the song came in 236 ms early. It uses `tabTimeSec` now, and comes
+  in within 8.
 - **Done when:** all of it is within 15 ms of the song at a sound card. It is, except at
-  half speed and behind the slow card at 75%, where 18 ms are left.
+  half speed and behind the slow card at 75%, where 18 ms are left. The count-in varies by
+  20 from one start to the next, because the browser takes 40 to 75 ms to start.
 
 | Milliseconds after the song, at a virtual sound card (Chromium 159, 32 ms of delay) | Before | Now |
 | --- | --- | --- |
@@ -226,7 +232,7 @@ That works today too.
 | Metronome at 75% | 64 | -5 |
 | Synth, where a note rises fastest. 6 of it is its limiter | 47 | 13 |
 | A take played with the song: 100%, 75%, 50% | 41, 60, 63 | 8 to 9, 1 to 3, -18 |
-| Count-in: the song's beat 1 after its place | 53 | -14 to 3 |
+| Count-in: the song's beat 1 after its place | 53 | -19 to 7 |
 | With a card 150 ms slow, as Bluetooth is: metronome at 100% | 143, 153 | -5 to 7 |
 | The same at 75%, and the count-in | not measured, 70 | -18, -4 to 12 |
 

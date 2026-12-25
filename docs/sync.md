@@ -54,8 +54,8 @@ Seven real songs, against their own beat and against bass notes timed without th
 Targets at bass notes: median 10, 90% within 25. On Nemo and If I Don't Text You First,
 what is left there is the player's own timing, which the tab shouldn't follow. The cursor
 is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60 loose. At a virtual
-sound card, in Chromium, clicks and takes are within 9 ms of the recording, and beat 1 after
-a count-in within 14. At half speed a take is 18 ms early.
+sound card, in Chromium, clicks and takes are within 10 ms of the recording, and beat 1 after
+a count-in, or anything with a slowed song, within 20.
 
 With a fifth of the tab's notes at a wrong pitch, a fifth moved and a fifth missing, all
 seven still lined up, two of them with about 4% of the beats out.
@@ -69,7 +69,7 @@ seven still lined up, two of them with about 4% of the beats out.
 | Songs that the old converter imported from Songsterr (until December 2026) lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
 | Swing is one delay for the whole song. A song that swings in parts, or in triplets, isn't followed | 5.5 |
 | An uploaded Guitar Pro file where two or more endings close the repeat plays them in the wrong order, because alphaTab does. Songsterr imports get around it (`closeEndingsOnce` in `gp7.ts`) | not planned |
-| For a third of a second after a start or a jump, synth and clicks go by how long the last ones took to be heard. That is up to 70 ms out | not planned |
+| For a third of a second after a start or a jump, synth and clicks go by how long the last ones took to be heard, which varies. That is up to 110 ms out, and the first beat of every loop falls in it | not planned |
 
 Not checked: Safari, Firefox, iPhones, real Bluetooth, live songs, Songsterr, YouTube downloads.
 
@@ -122,8 +122,8 @@ npx vitest run features/player features/library lib/songsterr lib/youtube servic
 python -m unittest discover -s align      # the second pass on made-up music, a minute
 python align/bench.py align/fixtures/*    # how far each beat is from where it sounds
 python align/stress.py align/fixtures/*   # damaged and wrong recordings: refused? misplaced?
+node scripts/sync-lab/run.mjs             # playback: clicks, synth, count-in, takes at the speaker
 ```
 
-The last two need songs with a `truth.json`, which only exist where someone put them
-(values in [sync-audit-4.md](sync-audit-4.md#how-it-was-measured)). For playback, measure
-the sound that comes out of a real browser. Say so if you didn't.
+`bench.py` and `stress.py` need songs with a `truth.json`, which only exist where someone put
+them (values above). The rest makes its own. Say so if you didn't run one that applies.
