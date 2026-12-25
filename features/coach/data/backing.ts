@@ -81,7 +81,8 @@ export class SongBacking {
     const blob = await getBackingAudio(songId);
     if (!blob) return NO_RECORDING;
     // The map lives with the account; this device may not have opened the player yet.
-    const stored = getAudioSync(songId)?.syncMap ?? (await fetchSyncMapFromAccount(songId).catch(() => null));
+    const sync = getAudioSync(songId);
+    const stored = sync?.syncMap ?? (await fetchSyncMapFromAccount(songId, sync?.tab).catch(() => null));
     const { syncMap, syncSource } = buildPlaybackSyncMap({ stored: beatsOnly(stored ?? null), offsetMs: 0, scoreEndSec: stored?.scoreEndSec ?? 0, audioDurationSec: stored?.audioDurationSec ?? 0 });
     if (!syncMap || syncSource !== "dtw") return NOT_LINED_UP;
     const url = URL.createObjectURL((await toPlaybackAudio(blob)).blob);

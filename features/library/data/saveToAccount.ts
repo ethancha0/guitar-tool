@@ -67,6 +67,7 @@ export async function saveSongToAccount(songId: string): Promise<string> {
     // Only the user's own settings carry over; how the old copy's alignment
     // went says nothing about the new one.
     const {
+      tab: _tab,
       syncMap,
       dtwStatus: _dtwStatus,
       dtwMessage: _dtwMessage,

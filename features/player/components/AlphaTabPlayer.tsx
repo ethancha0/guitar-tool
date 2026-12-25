@@ -347,6 +347,7 @@ export function AlphaTabPlayer({
   );
   /** What an earlier Songsterr import cost this tab. */
   const [damage, setDamage] = useState<TabDamage | null>(null);
+  const [lookingForTab, setLookingForTab] = useState(false);
   const [playerReady, setPlayerReady] = useState(false);
   const [audioMetaReady, setAudioMetaReady] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -2370,9 +2371,15 @@ export function AlphaTabPlayer({
               onRetry={() => void handleDtwAlign()}
             />
             {/* Without a sign of damage, only a doubtful sync makes it worth asking. */}
-            {damage && songInfo && !overlayVisible && (damage !== "unknown" || syncInDoubt) && (
-              <TabDamageNotice damage={damage} song={{ id: songId, ...songInfo }} />
-            )}
+            {damage &&
+              songInfo &&
+              (lookingForTab || (!overlayVisible && (damage !== "unknown" || syncInDoubt))) && (
+                <TabDamageNotice
+                  damage={damage}
+                  song={{ id: songId, ...songInfo }}
+                  onLooking={setLookingForTab}
+                />
+              )}
           </div>
           {overlayVisible && (
             <LoadingScoreOverlay

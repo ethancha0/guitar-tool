@@ -1,8 +1,7 @@
 # Sync and imports: read this first
 
-How a bass tab ends up in time with a recording, how well that works, and what is known
-to be wrong. This is the short, current version. The audits behind it are evidence and
-stay as they were written.
+How a bass tab ends up in time with a recording, how well, and what is known to be wrong.
+The audits behind this are evidence and stay as they were written.
 
 _Describes aligner version 4. Last checked 2026-12-25._
 
@@ -20,11 +19,9 @@ instead of adding to them, and keep it under 130 lines.
 
 ```
 tab   Songsterr -> lib/songsterr, in the browser (JSON to .gp), or an uploaded file
-sound YouTube   -> services/yt-dlp-worker (on Fly, deployed by hand) -> lib/youtube,
-                   or an uploaded file
+sound YouTube   -> services/yt-dlp-worker (on Fly, deployed by hand), or an uploaded file
 align alignmentQueue.ts -> /api/align (dev), or GitHub Actions align-song.yml (live site)
-        gp-to-midi.mjs   tab -> score.mid + bars.json. A MIDI channel per instrument,
-                         and every bass a fretless one, because that starts on time
+        gp-to-midi.mjs   tab -> score.mid + bars.json, every bass fretless (starts on time)
         align.py         renders the tab, finds a rough path (first pass)
         refine.py        re-decides every beat near that path (second pass), or in the
                          whole recording if that isn't clearly right. Listens to the bass
@@ -100,6 +97,10 @@ another site's pages search it. If not, the import dialog offers a bookmark.
   so from the start jumped one song 8 s to the wrong place.
 - **A run that was cut off is not a refusal** (`dtwReason`: `interrupted` or `mismatch`).
   The first is tried again on the next open. The second would only end the same way.
+- **Only a song's first map holds the player,** for ten minutes at most. Any later run goes
+  on while it plays.
+- **Seconds in one tab mean nothing in another.** A song can get a new tab on any device,
+  also while a run is out. So sync settings and saves name the tab they are for.
 - **A wrong map is worse than none.** Under `MATCH_LIMIT` (`align.py`) there is none. Right
   songs match 0.18 or more, wrong ones 0.11 or less. Before changing any of that, run
   `stress.py`, which also tries wrong songs.
@@ -125,5 +126,4 @@ python align/stress.py align/fixtures/*   # damaged and wrong recordings: refuse
 
 The Python ones need songs with a `truth.json`, which only exist where someone put them
 (values in [sync-audit-4.md](sync-audit-4.md#how-it-was-measured)). For playback, measure
-the sound that comes out of a real browser: unit tests can't hear a jump land in the
-wrong place. Say so if you didn't.
+the sound that comes out of a real browser. Say so if you didn't.

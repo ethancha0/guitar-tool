@@ -11,7 +11,7 @@
  * A song without one gets `points: []`, which every reader treats as no map.
  *
  * Environment: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and optionally
- * ALIGN_ERROR_FILE (what align-song.mjs wrote: `{ message, reason }`) and RUN_URL.
+ * ALIGN_ERROR_FILE (what align-song.mjs wrote: `{ message, reason, tabPath }`) and RUN_URL.
  */
 
 import { readFile } from "node:fs/promises";
@@ -27,7 +27,7 @@ if (!songId || !url || !key) {
 const written = process.env.ALIGN_ERROR_FILE
   ? await readFile(process.env.ALIGN_ERROR_FILE, "utf8").catch(() => "")
   : "";
-const { message, reason } = written
+const { message, reason, tabPath } = written
   ? JSON.parse(written)
   : {
       // Nothing written means it died before aligning, while installing.
@@ -39,10 +39,13 @@ const headers = { apikey: key, Authorization: `Bearer ${key}` };
 const row = `${url}/rest/v1/songs?id=eq.${encodeURIComponent(songId)}`;
 
 try {
-  const res = await fetch(`${row}&select=sync_map`, { headers });
+  const res = await fetch(`${row}&select=sync_map,tab_path`, { headers });
   if (!res.ok) throw new Error(`read ${res.status} ${await res.text()}`);
   const [song] = await res.json();
   if (!song) throw new Error(`no song row with id ${songId}`);
+  if (tabPath && tabPath !== song.tab_path) {
+    throw new Error("the song has another tab by now, which gets a run of its own");
+  }
 
   const patch = await fetch(row, {
     method: "PATCH",

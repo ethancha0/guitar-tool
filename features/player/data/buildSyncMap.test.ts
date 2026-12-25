@@ -105,7 +105,7 @@ describe("buildPlaybackSyncMap", () => {
   });
 
   describe("a song with no alignment, lined up by hand", () => {
-    const byHand = (...places: [scoreTime: number, audioTime: number][]) =>
+    const handMap = (scoreEndSec: number, ...places: [scoreTime: number, audioTime: number][]) =>
       buildPlaybackSyncMap({
         stored: {
           points: [],
@@ -116,9 +116,10 @@ describe("buildPlaybackSyncMap", () => {
         },
         // Whatever was guessed before counts for nothing next to a place set by hand.
         offsetMs: 300,
-        scoreEndSec: 200,
+        scoreEndSec,
         audioDurationSec: 230,
       });
+    const byHand = (...places: [number, number][]) => handMap(200, ...places);
 
     // It used to pull two seconds either side of each place and leave the rest.
     it("runs straight from one place to the next, and on at the same pace", () => {
@@ -155,10 +156,13 @@ describe("buildPlaybackSyncMap", () => {
       expect(syncMap!.holds(16)).toBe(true);
     });
 
-    it("survives places that contradict each other", () => {
-      const { syncMap } = byHand([10, 50], [100, 40]);
-      expect(syncMap!.scoreTimeToAudioTime(10)).toBeCloseTo(50, 6);
-      expect(syncMap!.scoreTimeToAudioTime(200)).toBeGreaterThan(100);
+    // They broke the player page until the tab's length was known. The editor marks the
+    // place that isn't followed.
+    it.each([0, 200])("follows the first of two places that contradict each other", (end) => {
+      const { syncMap, syncSource } = handMap(end, [2, 20], [4, 9]);
+      expect(syncMap!.scoreTimeToAudioTime(2)).toBeCloseTo(20, 6);
+      expect(syncMap!.scoreTimeToAudioTime(4)).toBeCloseTo(22, 6);
+      expect(syncSource).toBe("offset");
     });
   });
 

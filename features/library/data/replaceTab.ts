@@ -8,6 +8,7 @@ import {
   addImportedSong,
   getImportedSong,
   isBrowserOnly,
+  NO_ALIGNMENT,
   patchAudioSync,
   setPreferredTrackIndex,
 } from "./songStore";
@@ -50,15 +51,7 @@ export async function replaceSongTab(
     });
   }
   if (tab.track !== undefined) setPreferredTrackIndex(songId, tab.track);
-  patchAudioSync(songId, {
-    syncMap: undefined,
-    offsetMs: 0,
-    dtwStatus: undefined,
-    dtwMessage: undefined,
-    dtwReason: undefined,
-    dtwQueuedAt: undefined,
-    realignedFor: undefined,
-  });
+  patchAudioSync(songId, NO_ALIGNMENT);
   if (audio) {
     void queueAlignment({
       songId,

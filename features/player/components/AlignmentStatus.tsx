@@ -18,7 +18,7 @@ import type { SyncSource } from "@/features/player/data/buildSyncMap";
 import { useAccount } from "@/lib/supabase/useAccount";
 
 type Status =
-  | { kind: "improving" }
+  | { kind: "running"; first: boolean }
   | { kind: "approximate"; reason: string; action: "retry" | "by-hand" | null }
   | { kind: "low-confidence" }
   | { kind: "other-key"; semitones: number }
@@ -96,17 +96,18 @@ export function AlignmentStatus({
 
   let status: Status | null = null;
   if (waiting) status = null;
-  else if (running && (syncSource === "dtw" || syncSource === "anchors")) {
-    status = { kind: "improving" };
-  }
-  else if (syncSource === "offset" && !running) {
+  else if (running) {
+    status = { kind: "running", first: syncSource !== "dtw" && syncSource !== "anchors" };
+  } else if (syncSource === "offset") {
     // One place lined up by hand says where the song starts. A tab the aligner found
     // doesn't fit won't fit the next time either.
     const byHand = !!places || dtwReason === "mismatch";
     status = {
       kind: "approximate",
       reason: places
-        ? "Only one place is lined up. Do the same with a note near the end."
+        ? places > 1
+          ? "The places you lined up contradict each other."
+          : "Only one place is lined up. Do the same with a note near the end."
         : (dtwMessage ??
           (browserOnly && capability.mode === "dispatch"
             ? "This song is only in this browser. Save it to your account from the library to align it."
@@ -135,12 +136,12 @@ export function AlignmentStatus({
         className,
       )}
     >
-      {status.kind === "improving" ? (
+      {status.kind === "running" ? (
         <>
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-muted" />
           <span className="text-ink-muted">
-            Improving sync with the recording. Keep playing; it switches over
-            when it&rsquo;s ready.
+            {status.first ? "Lining the tab up" : "Improving sync"} with the
+            recording. Keep playing; it switches over when it&rsquo;s ready.
           </span>
         </>
       ) : status.kind === "low-confidence" ? (
