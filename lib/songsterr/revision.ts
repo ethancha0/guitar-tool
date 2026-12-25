@@ -87,6 +87,8 @@ export interface SongsterrBeatPayload {
   vibratoWithTremoloBar?: string;
   pickStroke?: string;
   tuplet?: number;
+  /** "beforeBeat" or "onBeat". A grace note takes no time of its own in the bar. */
+  graceNote?: string;
 }
 
 export interface SongsterrVoicePayload {
@@ -99,8 +101,11 @@ export interface SongsterrMeasurePayload {
   signature?: [number, number];
   marker?: string | { text: string; width?: number };
   repeatStart?: boolean;
-  repeatCount?: number;
-  alternateEnding?: number;
+  /** On the last bar of a repeat: how many times it is played in all. */
+  repeat?: number;
+  /** The times round this bar is played on: `[1]`, `[2]`, `[1, 2]`. */
+  alternateEnding?: number[];
+  doubleBarline?: boolean;
   rest?: boolean;
 }
 
@@ -124,6 +129,10 @@ export interface ConversionWarning {
   code: string;
   message: string;
   location?: string;
+  /** The track it is about, when it is about one. */
+  partId?: number;
+  /** For `bar_length`: the bars, counted from 1. */
+  bars?: number[];
 }
 
 /**

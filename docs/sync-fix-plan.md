@@ -22,6 +22,7 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 
 | Item | Result |
 | --- | --- |
+| 1.1 Repeats, endings, grace notes | A repeated section plays as often as Songsterr says, each ending on its own time round. Grace notes take no time from the bar. Every bar of the five sample tabs adds up. Still to do: fetching the tabs of songs already imported again |
 | 2.1 Jumps in mp3s | 40 jumps and 12 loop passes while playing, in two variable-bitrate songs: all within 1 ms. It was up to 1.1 s |
 | 2.2 Practice view clock | Within 2 ms after each of 20 starts. Without the fix it ran 67-91 ms ahead in the same test |
 | 2.3 Reference synth | 25 starts and jumps in the player: 0.2 ms from the recording, 95% within 10, from a third of a second in. Before that, typically 3 ms, but up to 80 on the slow test machine |

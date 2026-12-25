@@ -2,6 +2,10 @@
  * Builds a Guitar Pro 7 file from Songsterr's per-track revision JSON by
  * assembling an alphaTab score model and running alphaTab's GP7 exporter.
  *
+ * The field mappings follow songsterr-downloader (MIT, see
+ * LICENSE-songsterr-downloader.txt). When a tab comes in wrong, look there first
+ * for a field it has learned to read since.
+ *
  * Two mappings drive most of the code here:
  *
  * - String numbering is reversed. Songsterr's string 0 is the highest-pitched
@@ -70,6 +74,11 @@ const SLIDE_OUT_TYPES: Record<string, alphaTab.model.SlideOutType> = {
   upwards: alphaTab.model.SlideOutType.OutUp,
   out_down: alphaTab.model.SlideOutType.OutDown,
   downwards: alphaTab.model.SlideOutType.OutDown,
+};
+
+const GRACE_TYPES: Record<string, alphaTab.model.GraceType> = {
+  beforebeat: alphaTab.model.GraceType.BeforeBeat,
+  onbeat: alphaTab.model.GraceType.OnBeat,
 };
 
 export interface Gp7ConversionInput {
@@ -290,11 +299,17 @@ function buildMasterBars({
     if (measure?.repeatStart) {
       masterBar.isRepeatStart = true;
     }
-    if (typeof measure?.repeatCount === "number" && measure.repeatCount > 0) {
-      masterBar.repeatCount = measure.repeatCount;
+    if (typeof measure?.repeat === "number" && measure.repeat > 0) {
+      masterBar.repeatCount = measure.repeat;
     }
-    if (typeof measure?.alternateEnding === "number" && measure.alternateEnding > 0) {
-      masterBar.alternateEndings = measure.alternateEnding;
+    if (Array.isArray(measure?.alternateEnding)) {
+      // A list of times round there, a bit for each in alphaTab.
+      for (const time of measure.alternateEnding) {
+        if (time >= 1 && time <= 8) masterBar.alternateEndings |= 1 << (time - 1);
+      }
+    }
+    if (measure?.doubleBarline) {
+      masterBar.isDoubleBar = true;
     }
 
     score.addMasterBar(masterBar);
@@ -479,6 +494,9 @@ function mapBeat({
     });
   }
 
+  const grace = GRACE_TYPES[String(beatData.graceNote ?? "").toLowerCase()];
+  if (grace !== undefined) beat.graceType = grace;
+
   if (typeof beatData.tuplet === "number" && beatData.tuplet > 1) {
     const [numerator, denominator] = tupletRatio(beatData.tuplet);
     beat.tupletNumerator = numerator;
@@ -652,6 +670,41 @@ function buildTrack({
   score.addTrack(track);
 }
 
+/** Rounding a bar of tuplets can lose a few ticks. A 64th note is 60. */
+const BAR_SLACK_TICKS = 59;
+
+/**
+ * A field of Songsterr's that we don't read can leave a bar longer or shorter than
+ * its time signature, and its notes out of time. Grace notes did that for months and
+ * nothing noticed, so every bar is added up. Needs a finished score.
+ */
+function checkBarLengths(
+  score: alphaTab.model.Score,
+  parts: SongsterrPart[],
+  warnings: ConversionWarning[],
+): void {
+  score.tracks.forEach((track, index) => {
+    const bars = track.staves[0].bars
+      .filter((bar) => {
+        const full = bar.masterBar.calculateDuration(false);
+        return bar.voices.some((voice) => {
+          if (voice.isEmpty) return false;
+          const written = voice.beats.reduce((sum, beat) => sum + beat.displayDuration, 0);
+          return Math.abs(written - full) > BAR_SLACK_TICKS;
+        });
+      })
+      .map((bar) => bar.index + 1);
+    if (bars.length === 0) return;
+
+    pushWarning(warnings, {
+      code: "bar_length",
+      message: `"${track.name}" has bars that don't add up to their time signature: ${bars.join(", ")}.`,
+      partId: parts[index].trackMeta.partId,
+      bars,
+    });
+  });
+}
+
 function buildScore({ meta, parts }: Gp7ConversionInput): {
   score: alphaTab.model.Score;
   settings: alphaTab.Settings;
@@ -704,6 +757,7 @@ export function convertRevisionToGp7(input: Gp7ConversionInput): Gp7ConversionRe
   const { score, settings, warnings } = buildScore(input);
   // Finalizes ties, tuplets and durations; the exporter needs it.
   score.finish(settings);
+  checkBarLengths(score, input.parts, warnings);
 
   return {
     data: new alphaTab.exporter.Gp7Exporter().export(score, settings),

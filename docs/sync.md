@@ -51,7 +51,7 @@ and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 
 | Fault | Plan |
 | --- | --- |
 | Good recordings refused: an intro, a missing start or end | 3.1 |
-| Songsterr tabs lose repeats and endings, and notes after a grace note come late | 1.1 |
+| Songs imported from Songsterr before 2026-12-26 lack repeats and endings, and notes after a grace note come late | 1.1 |
 | Songsterr very likely refuses the live site's server | 1.2 |
 | yt-dlp runs without the JavaScript runtime YouTube needs, and goes stale | 1.3 |
 | More than about 8 tracks: the aligner hears the wrong instruments | 3.2 |
