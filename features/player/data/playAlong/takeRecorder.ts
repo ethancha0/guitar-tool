@@ -38,6 +38,11 @@ export interface TakeAudio {
    * from where they say. Those takes are only in time with the file itself.
    */
   exactSong?: true;
+  /**
+   * A clip from a session: the song may stop, jump or loop inside it, and is silent
+   * where it was paused. A take made with Record never spans a jump.
+   */
+  jumps?: true;
 }
 
 /** Kept from before playback starts, for a first note struck early. */
@@ -114,6 +119,15 @@ class SampleLog {
   }
 }
 
+/** Adds a measured position, or with `refined` corrects the last one back to where it began. */
+export function addMarker(markers: TakeMarker[], marker: TakeMarker, refined: boolean): void {
+  const last = markers[markers.length - 1];
+  if (refined && last?.running) {
+    const back = (marker.ctxTime - last.ctxTime) * marker.rate;
+    markers[markers.length - 1] = { ...last, mediaTime: marker.mediaTime - back, rate: marker.rate };
+  } else markers.push(marker);
+}
+
 interface Open {
   from: number;
   /** Set once the playing has stopped and only the tail is awaited. */
@@ -182,13 +196,7 @@ export class TakeRecorder {
    * it began instead of adding a step.
    */
   mark(marker: TakeMarker, refined = false): void {
-    const markers = this.active?.markers;
-    if (!markers) return;
-    const last = markers[markers.length - 1];
-    if (refined && last.running) {
-      const back = (marker.ctxTime - last.ctxTime) * marker.rate;
-      markers[markers.length - 1] = { ...last, mediaTime: marker.mediaTime - back, rate: marker.rate };
-    } else markers.push(marker);
+    if (this.active) addMarker(this.active.markers, marker, refined);
   }
 
   /**
@@ -284,7 +292,7 @@ export function takeRate(take: Pick<TakeAudio, "markers">): number | null {
  * in any editor. At another speed it cannot, and is saved as played.
  */
 export function takeForFile(take: TakeAudio): { samples: Float32Array; aligned: boolean } {
-  if (takeRate(take) !== 1) return { samples: take.samples, aligned: false };
+  if (take.jumps || takeRate(take) !== 1) return { samples: take.samples, aligned: false };
   const zero = takeTimeAt(take, 0);
   if (zero === null) return { samples: take.samples, aligned: false };
   const shift = Math.round(zero * take.sampleRate);

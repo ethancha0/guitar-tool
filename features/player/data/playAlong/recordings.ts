@@ -155,7 +155,8 @@ export function recordingClip(
   const from = Math.max(0, Math.min(fromSec, length));
   if (length - from < 0.05) return null;
   const at = songAt(take, from);
-  if (!at) return null;
+  // A clip from a session can be all between songs.
+  if (!at) return take.jumps ? { from, duration: length - from, mediaFrom: 0, rate: 1 } : null;
   return { from, duration: length - from, mediaFrom: at.mediaTime, rate: at.rate };
 }
 

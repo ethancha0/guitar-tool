@@ -21,7 +21,8 @@ import { DEFAULT_SYNTH_TONE, type SettledSound, type SynthTone } from "@/feature
 import { TrackSynth } from "@/features/player/data/trackSynth";
 import { noteClip, wholeClip, type Take, type TakeNote } from "./takes";
 import { recordingClip } from "./recordings";
-import { slowDown } from "./slowDown";
+import { changeSpeed, slowDown } from "./slowDown";
+import { songOnTake } from "@/features/studio/data/songOnTake";
 
 export type ListenMode = "bass" | "song" | "written";
 
@@ -108,6 +109,9 @@ export function useTakePlayer(
   /** Where the sounding bass is in its take, for a playhead. */
   const at = useRef<{ ctx: AudioContext; when: number; from: number; end: number; speed: number } | null>(null);
   const songLevel = useRef(SONG_LEVEL);
+  /** The song laid under a clip that jumps, at one speed: an element would lag at every jump. */
+  const laid = useRef<{ takeId: number; src: string; speed: number; buffer: AudioBuffer } | null>(null);
+  const laidGain = useRef<GainNode | null>(null);
   const cleanLoaded = useRef<{ takeId: number; speed: number; source: Float32Array; buffer: AudioBuffer } | null>(null);
   /** The two paths of the sounding recording, to crossfade between. */
   const mix = useRef<{ ctx: AudioContext; raw: GainNode; clean: GainNode | null; boost: number } | null>(null);
@@ -134,6 +138,7 @@ export function useTakePlayer(
   const setSongLevel = useCallback(
     (level: number) => {
       songLevel.current = Math.max(0, Math.min(1, level));
+      if (laidGain.current) laidGain.current.gain.value = songLevel.current;
       if (song.current) applySongLevel(song.current);
     },
     [applySongLevel],
@@ -240,6 +245,31 @@ export function useTakePlayer(
     [songElement, applySongLevel],
   );
 
+  /** Null when there is no song here, or it can't be read. */
+  const laySong = useCallback(
+    async (ctx: AudioContext, take: Take, speed: number): Promise<AudioBuffer | null> => {
+      const src = recordingRef.current?.currentSrc || recordingRef.current?.src;
+      if (!src) return null;
+      const have = laid.current;
+      if (have?.takeId === take.id && have.src === src && have.speed === speed) return have.buffer;
+      laid.current = null;
+      try {
+        const file = await (await fetch(src)).arrayBuffer();
+        const decoded = await new OfflineAudioContext(1, 1, take.sampleRate).decodeAudioData(file);
+        const channels = Array.from({ length: decoded.numberOfChannels }, (_, c) => decoded.getChannelData(c));
+        const under = changeSpeed(songOnTake(take, channels, take.samples.length), take.sampleRate, speed);
+        const buffer = ctx.createBuffer(under.length, under[0].length, take.sampleRate);
+        under.forEach((x, c) => buffer.getChannelData(c).set(x));
+        laid.current = { takeId: take.id, src, speed, buffer };
+        return buffer;
+      } catch (err) {
+        console.warn("[takes] no song under this clip", err);
+        return null;
+      }
+    },
+    [recordingRef],
+  );
+
   const play = useCallback(
     async (take: Take, what: TakeNote | "all", mode: ListenMode, opts: PlayOptions = {}) => {
       stop();
@@ -304,7 +334,10 @@ export function useTakePlayer(
 
       let when = ctx.currentTime + 0.03;
       let from = clip.from;
-      if (mode === "song" && tap) {
+      const under = mode === "song" && take.jumps ? await laySong(ctx, take, speed) : null;
+      if (request.current !== mine) return;
+      when = ctx.currentTime + 0.03;
+      if (mode === "song" && !take.jumps && tap) {
         // Bring the song into the graph so it can be recorded.
         const el = songElement(ctx, take);
         // A song from another site without CORS would go silent in the graph,
@@ -315,7 +348,7 @@ export function useTakePlayer(
         }
         if (songGain.current) link(songGain.current);
       }
-      if (mode === "song") {
+      if (mode === "song" && !take.jumps) {
         const rate = clip.rate * speed;
         const at = await startSong(ctx, take, clip.mediaFrom - SONG_LEAD_SEC * rate, rate);
         if (request.current !== mine) return;
@@ -358,6 +391,11 @@ export function useTakePlayer(
       const raw = path(buffer, cleanOn ? 0 : boost);
       const clean = cleanBuffer ? path(cleanBuffer, cleanOn ? 1 : 0) : null;
       const sources = clean ? [raw.source, clean.source] : [raw.source];
+      if (under) {
+        const song = path(under, songLevel.current);
+        laidGain.current = song.g;
+        sources.push(song.source);
+      }
       mix.current = { ctx, raw: raw.g, clean: clean?.g ?? null, boost };
       at.current = { ctx, when, from, end: from + duration * speed, speed };
       raw.source.onended = ended;
@@ -372,7 +410,7 @@ export function useTakePlayer(
         }
       };
     },
-    [startSong, songElement, stop, applySongLevel],
+    [startSong, songElement, laySong, stop, applySongLevel],
   );
 
   return { play, stop, sounding, position, setClean, setSongLevel };

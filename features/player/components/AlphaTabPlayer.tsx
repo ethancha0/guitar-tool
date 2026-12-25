@@ -154,6 +154,8 @@ import { usePracticeTime } from "@/features/progress/data/practiceLog";
 import { usePlayAlong } from "@/features/player/data/playAlong/usePlayAlong";
 import { useTakePlayer, type ListenMode } from "@/features/player/data/playAlong/useTakePlayer";
 import type { TakeNote } from "@/features/player/data/playAlong/takes";
+import { SessionBar, SessionSaved } from "@/features/sessions/components/SessionControls";
+import { useSessionRecorder } from "@/features/sessions/data/useSessionRecorder";
 import { LoopControl } from "./LoopControl";
 import { SpeedStepper } from "./SpeedStepper";
 import { SyncDiagnostics } from "./SyncDiagnostics";
@@ -1512,6 +1514,8 @@ export function AlphaTabPlayer({
   const [recordOptionsOpen, setRecordOptionsOpen] = useState(false);
   /** Record was pressed and the input wouldn't open. */
   const [recordFailed, setRecordFailed] = useState(false);
+  /** A session was asked for: everything is recorded until it is stopped. See docs/sessions.md. */
+  const [sessionOn, setSessionOn] = useState(false);
   const tuningMidi = useMemo(() => {
     const staff = apiRef.current?.score?.tracks?.[selectedTrack]?.staves?.[0];
     const t: number[] = staff?.tuning ?? [];
@@ -1698,11 +1702,11 @@ export function AlphaTabPlayer({
   // Release the input once play along and Record are off and the setup and
   // Record's menu are closed. A moment later, so a take that just stopped gets its last note.
   useEffect(() => {
-    if (playAlongOn || setupOpen || recordArmed || recordOptionsOpen || pa.inputStatus !== "live") return;
+    if (playAlongOn || setupOpen || recordArmed || recordOptionsOpen || sessionOn || pa.inputStatus !== "live") return;
     const t = setTimeout(() => void pa.closeInput(), 1500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playAlongOn, setupOpen, recordArmed, recordOptionsOpen, pa.inputStatus]);
+  }, [playAlongOn, setupOpen, recordArmed, recordOptionsOpen, sessionOn, pa.inputStatus]);
   // Record's menu shows the input's level, so it opens the input. Not before
   // setup, which is where the browser's permission is asked for.
   useEffect(() => {
@@ -1714,7 +1718,7 @@ export function AlphaTabPlayer({
   // is open so you can line yourself up. It stays on a moment after, so the
   // take that just stopped gets its last frames.
   const videoOn = pa.settings.recordVideo;
-  const cameraWanted = recordArmed || recordOptionsOpen;
+  const cameraWanted = recordArmed || recordOptionsOpen || sessionOn;
   const [cameraLinger, setCameraLinger] = useState(false);
   useEffect(() => {
     if (cameraWanted) return setCameraLinger(true);
@@ -1724,7 +1728,36 @@ export function AlphaTabPlayer({
   const camera = useCamera(videoOn && (cameraWanted || cameraLinger), pa.settings.videoQuality);
   cameraRef.current = camera.stream;
 
-  useWakeLock(playing || countingIn || recordArmed);
+  // It begins once the input is open, and goes on when the input is lost.
+  const [sessionBegun, setSessionBegun] = useState(false);
+  const stopSession = useCallback(() => setSessionOn(false), []);
+  useEffect(() => {
+    if (!sessionOn) return setSessionBegun(false);
+    if (sessionBegun || pa.unknownInput) return;
+    if (pa.inputStatus === "live") {
+      if (pa.settings.recordInputs.length === 0) pa.rememberInput();
+      setSessionBegun(true);
+    } else if (pa.inputStatus === "error") {
+      setSessionOn(false);
+      setRecordFailed(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionOn, sessionBegun, pa.inputStatus, pa.unknownInput]);
+  // It is of one song.
+  useEffect(() => stopSession, [songId, stopSession]);
+  const session = useSessionRecorder({
+    on: sessionOn && sessionBegun,
+    inputOk: !pa.unknownInput,
+    input: pa.input,
+    audioRef: backingAudioRef,
+    camera: camera.stream,
+    latencySec: pa.latencySec,
+    song: { id: songId, title: takeTitle, track: selectedTrack },
+    onStopped: stopSession,
+  });
+  const markSession = session.mark;
+
+  useWakeLock(playing || countingIn || recordArmed || sessionOn);
 
   /** Record was pressed and playback hasn't been started for it yet. */
   const recordStartPending = useRef(false);
@@ -1747,6 +1780,15 @@ export function AlphaTabPlayer({
     setRecordOptionsOpen(false);
     recordStartPending.current = true;
     setRecordArmed(true);
+    if (pa.inputStatus !== "live" && pa.inputStatus !== "starting") void pa.openInput();
+  };
+
+  const beginSession = () => {
+    unlockAudio();
+    setRecordFailed(false);
+    setRecordOptionsOpen(false);
+    session.dismiss();
+    setSessionOn(true);
     if (pa.inputStatus !== "live" && pa.inputStatus !== "starting") void pa.openInput();
   };
 
@@ -1779,7 +1821,8 @@ export function AlphaTabPlayer({
       }
       return stopRecording();
     }
-    if (controlsDisabled || !hasBacking) return;
+    // It is being recorded already.
+    if (controlsDisabled || !hasBacking || sessionOn) return;
     // One press once it has been set up. The first time, setup comes first.
     if (recordNeedsSetup) openRecordSetup();
     else beginRecording();
@@ -1995,6 +2038,11 @@ export function AlphaTabPlayer({
           e.preventDefault();
           adjustSpeed("faster");
           return;
+        case "KeyM":
+          if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+          // Nothing to do without a session.
+          markSession();
+          return;
         default:
           return;
       }
@@ -2002,7 +2050,7 @@ export function AlphaTabPlayer({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [controlsDisabled, togglePlay, stop, adjustSpeed]);
+  }, [controlsDisabled, togglePlay, stop, adjustSpeed, markSession]);
 
   const overlayVisible =
     status === "error" ||
@@ -2277,12 +2325,29 @@ export function AlphaTabPlayer({
         {/* A glass capsule over the score; on a phone two rows, scrubber first,
             with the buttons under the thumb. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 px-2 md:bottom-5 md:px-5">
-          {recordArmed && !recordOptionsOpen && pa.inputStatus === "live" && (
+          {(recordArmed || sessionOn) && !recordOptionsOpen && pa.inputStatus === "live" && (
             <div className="mx-auto max-w-[1040px]">
               <TooLoudWarning input={pa.input} />
             </div>
           )}
-          {(recordOptionsOpen || recordFailed || (recordArmed && pa.unknownInput)) && (
+          {sessionOn && (session.running || !pa.unknownInput) && (
+            <div className="mx-auto mb-3 flex max-w-[1040px] justify-end">
+              <SessionBar
+                session={session}
+                waiting={!session.running}
+                inputError={session.running && pa.inputStatus === "error" ? (pa.inputError?.message ?? "The input isn’t working.") : null}
+                cameraError={videoOn ? camera.error : null}
+                onReconnect={() => void pa.openInput()}
+                onStop={stopSession}
+              />
+            </div>
+          )}
+          {session.ended && !sessionOn && !recordArmed && !recordOptionsOpen && !recordFailed && (
+            <div className="mx-auto mb-3 flex max-w-[1040px] justify-end">
+              <SessionSaved ended={session.ended} onClose={session.dismiss} />
+            </div>
+          )}
+          {(recordOptionsOpen || recordFailed || ((recordArmed || sessionOn) && pa.unknownInput)) && (
             <div className="mx-auto mb-3 flex max-w-[1040px] justify-end">
               {recordOptionsOpen ? (
                 <RecordOptions
@@ -2292,6 +2357,7 @@ export function AlphaTabPlayer({
                   camera={camera}
                   onVideo={() => pa.updateSettings({ recordVideo: !videoOn })}
                   onChangeInput={openRecordSetup}
+                  onSession={beginSession}
                   onClose={() => setRecordOptionsOpen(false)}
                 />
               ) : recordFailed ? (
@@ -2306,11 +2372,15 @@ export function AlphaTabPlayer({
               ) : (
                 <RecordNotice
                   title={`This would record from ${pa.unknownInput}`}
-                  detail="That isn’t the input you set up. If your interface is unplugged, plug it in and press Record again."
+                  detail={
+                    session.running
+                      ? "That isn’t the input you set up. Your session is waiting: plug your interface in and choose it again."
+                      : "That isn’t the input you set up. If your interface is unplugged, plug it in and press Record again."
+                  }
                   action="Record anyway"
                   onAction={pa.acceptInput}
                   onChangeInput={openRecordSetup}
-                  onClose={toggleRecord}
+                  onClose={session.running ? () => void pa.closeInput() : sessionOn ? stopSession : toggleRecord}
                 />
               )}
             </div>
@@ -2381,14 +2451,16 @@ export function AlphaTabPlayer({
                         : "Record your bass with the song"
                 }
                 title={
-                  !hasBacking
-                    ? "Record needs the song’s recording"
-                    : recState === "error"
-                      ? (pa.inputError?.message ?? "Record")
-                      : "Record"
+                  sessionOn
+                    ? "The whole session is recording"
+                    : !hasBacking
+                      ? "Record needs the song’s recording"
+                      : recState === "error"
+                        ? (pa.inputError?.message ?? "Record")
+                        : "Record"
                 }
                 aria-pressed={recordArmed}
-                disabled={!recordArmed && (controlsDisabled || !hasBacking)}
+                disabled={!recordArmed && (controlsDisabled || !hasBacking || sessionOn)}
                 className={cn(
                   "px-3 md:-mr-1.5",
                   recordArmed && "bg-accent text-paper hover:bg-accent/90",
@@ -2420,7 +2492,7 @@ export function AlphaTabPlayer({
                 aria-label="Recording options"
                 title="Recording options"
                 aria-expanded={recordOptionsOpen}
-                disabled={recordArmed || controlsDisabled || !hasBacking}
+                disabled={recordArmed || sessionOn || controlsDisabled || !hasBacking}
                 className={cn("hidden w-8 md:inline-flex", recordOptionsOpen && "bg-ink/[0.09]")}
                 onClick={() => {
                   unlockAudio();
@@ -2604,7 +2676,7 @@ export function AlphaTabPlayer({
                 setMixerOpen(false);
                 setRecordingsOpen(true);
               },
-              onOptions: hasBacking
+              onOptions: hasBacking && !sessionOn
                 ? () => {
                     unlockAudio();
                     setMixerOpen(false);
@@ -2645,10 +2717,11 @@ export function AlphaTabPlayer({
       </AnimatePresence>
 
       {/* Recording on camera: a small picture to stay in frame. */}
-      {recordArmed && !pa.unknownInput && camera.stream && (
+      {(recordArmed || sessionOn) && !pa.unknownInput && camera.stream && (
         <div
           className={cn(
-            "pointer-events-none fixed bottom-28 right-4 z-30 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule",
+            "pointer-events-none fixed right-4 z-30 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule",
+            sessionOn ? "bottom-[15.5rem] md:bottom-44" : "bottom-28",
             panelOpen && "md:right-[372px]",
           )}
         >
@@ -2692,8 +2765,9 @@ export function AlphaTabPlayer({
         onStart={() => {
           setSetupOpen(false);
           pa.rememberInput();
-          if (setupPurpose === "record") beginRecording();
-          else setPlayAlongOn(true);
+          if (setupPurpose !== "record") setPlayAlongOn(true);
+          // A session waiting for its input goes on by itself.
+          else if (!sessionOn) beginRecording();
         }}
       />
 

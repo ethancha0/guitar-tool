@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/Button";
 import type { CameraState } from "@/features/player/data/playAlong/useCamera";
 import { folderLibrary, useFolder } from "@/features/player/data/playAlong/folder";
 import { useInputMeter, type usePlayAlong } from "@/features/player/data/playAlong/usePlayAlong";
+import { StartSession } from "@/features/sessions/components/SessionControls";
 import { CameraSection } from "./CameraSection";
 import { HeadphonesTip } from "./HeadphonesTip";
 import { InputLevel, TOO_LOUD_TEXT } from "./InputLevel";
@@ -27,6 +28,7 @@ export function RecordOptions({
   camera,
   onVideo,
   onChangeInput,
+  onSession,
   onClose,
 }: {
   pa: PlayAlong;
@@ -37,6 +39,8 @@ export function RecordOptions({
   onVideo: () => void;
   /** Opens setup: input, tuning and timing. */
   onChangeInput: () => void;
+  /** Records everything until stopped; see docs/sessions.md. */
+  onSession: () => void;
   onClose: () => void;
 }) {
   const live = pa.inputStatus === "live";
@@ -106,6 +110,7 @@ export function RecordOptions({
       <div className="mt-3 border-t border-rule pt-1">
         <CameraSection on={videoOn} camera={camera} onToggle={onVideo} />
       </div>
+      {!needsSetup && <StartSession video={videoOn ? pa.settings.videoQuality : null} onStart={onSession} />}
       <FolderLine />
     </section>
   );

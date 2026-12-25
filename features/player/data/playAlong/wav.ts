@@ -63,6 +63,16 @@ export function pcm24(floats: readonly Float32Array[]): Uint8Array<ArrayBuffer> 
   return bytes;
 }
 
+/** `n` samples back as float, the first of every `frame` bytes. */
+export function readPcm24(bytes: Uint8Array, n: number, frame = 3): Float32Array {
+  const samples = new Float32Array(n);
+  for (let i = 0, at = 0; i < n; i++, at += frame) {
+    // The top byte carries the sign.
+    samples[i] = (((bytes[at] << 8) | (bytes[at + 1] << 16) | (bytes[at + 2] << 24)) >> 8) / 0x7fffff;
+  }
+  return samples;
+}
+
 /**
  * The first channel of a 24-bit WAV, as `encodeWav` writes them, back as float.
  * Null for anything else. Other programs may add chunks, so it looks for "data".
@@ -81,13 +91,7 @@ export function decodeWav24(bytes: Uint8Array): { samples: Float32Array; sampleR
     } else if (id(o) === "data") {
       if (!fmt || !fmt.channels || !fmt.rate || fmt.frame < 3) return null;
       const n = Math.floor(Math.min(size, bytes.length - o - 8) / fmt.frame);
-      const samples = new Float32Array(n);
-      for (let i = 0; i < n; i++) {
-        const at = o + 8 + i * fmt.frame;
-        // The top byte carries the sign.
-        samples[i] = (((bytes[at] << 8) | (bytes[at + 1] << 16) | (bytes[at + 2] << 24)) >> 8) / 0x7fffff;
-      }
-      return { samples, sampleRate: fmt.rate };
+      return { samples: readPcm24(bytes.subarray(o + 8), n, fmt.frame), sampleRate: fmt.rate };
     }
     o += 8 + size + (size % 2);
   }

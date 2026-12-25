@@ -11,11 +11,10 @@ import { getAudioSync } from "@/features/library/data/songStore";
 import type { Song } from "@/features/library/types/song";
 import { base64ToBytes } from "@/features/library/data/tabFile";
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
-import type { Recording } from "@/features/player/data/playAlong/recordings";
 import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
 import type { SyncMap } from "@/features/player/data/syncMap";
 import { extractTrackTab } from "@/features/player/data/trackSynth";
-import { songPieces, type SongPiece } from "./songOnTake";
+import { songPieces, type SongPiece, type SongTimes } from "./songOnTake";
 
 export interface Guide {
   bars: Array<{ sec: number; bar: number }>;
@@ -39,7 +38,7 @@ export function takeTimesOfTab(pieces: readonly SongPiece[], map: SyncMap, score
 
 export async function loadGuide(
   song: Pick<Song, "id" | "tabData"> | undefined,
-  take: Recording,
+  take: SongTimes,
   track: number,
   lengthSec: number,
 ): Promise<Guide | null> {

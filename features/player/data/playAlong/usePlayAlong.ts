@@ -429,7 +429,9 @@ export function usePlayAlong(a: Args) {
    */
   const keepRecording = useCallback(
     async (pass: number, sound: TakeAudio, scored: Take | null, video?: Promise<VideoClip | null>) => {
-      recordingCountRef.current += 1;
+      // Clips saved from a session, in another tab, take numbers too.
+      const known = takeStore()?.lastNumber(partRef.current.songId ?? "", partRef.current.track) ?? 0;
+      recordingCountRef.current = Math.max(recordingCountRef.current, known) + 1;
       const id = --recordingIdRef.current;
       const number = recordingCountRef.current;
       const notesNow = notesRef.current;
