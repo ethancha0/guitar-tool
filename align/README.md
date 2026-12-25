@@ -171,6 +171,10 @@ python align/stress.py align/fixtures/*   # the same after cutting, padding, spe
                                           # wrong song: is it refused, or misplaced?
 ```
 
+Both are only as good as that `truth.json`. `check_truth.py` compares it with the beats that
+madmom hears, a tracker that has nothing to do with this aligner. Its first lines say how to
+install madmom.
+
 Without any song at hand, `python -m unittest discover -s align` runs the second pass on
 made-up music: the wrong song, a part left out, long rests, another key, and places set by
 hand. It takes about a minute.

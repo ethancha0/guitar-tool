@@ -26,20 +26,22 @@ Run it after changing `audioClock.ts`, `playbackAudio.ts`, `metronome.ts`, `trac
 
 The recording has a 5 ms blip wherever the tab has a note, and the rhythm never repeats, so a few
 blips say which moment of the song is being heard. It has them on the left channel only. What the
-app adds is on both. The mp3 has a variable bit rate on purpose: browsers then land up to a second
+app adds is on both. The synth is timed by the click each of its notes starts with, above 3.5 kHz. The mp3 has a variable bit rate on purpose: browsers then land up to a second
 from where they say after a jump, unless the app plays a WAV copy.
 
 ## What to expect
 
-Middle of the clicks, ms after the song, Chromium 159:
+In ms after the song, Chromium 159:
 
 | | Before (the live version of 2026-12-25) | Now | Now, slow card |
 | --- | --- | --- | --- |
-| Metronome, after play and three jumps | 17, -23, -162, -52 | 6 to 8 | -8 to -3 |
-| Metronome at 75%, 50% | -56, -87 | 1, 5 | -11, -13 |
-| Synth, where a note rises fastest | -28, 167 | 15, 17 | 0, 6 |
-| The song after its count-in, and at 75% | 273, -87 | 0, 5 | 4, -3 |
-| A take with the song, at 100%, 75%, 50% | -368, 233, -334 | 5, 2, 9 | 10, -4, -5 |
+| Metronome, after play and three jumps | 12, -23, -162, -51 | 7 to 8 | -6 to 1 |
+| Metronome at 75%, 50% | -59, -98 | -1, 9 | -8, -2 |
+| Synth, after play and a jump | 22, -65 | 14, 14 | 6, 5 |
+| The song after its count-in, and at 75% | 269, -96 | -5, -12 | 16, 9 |
+| A take with the song, at 100%, 75%, 50% | -370, 233, -333 | 10, 3, 5 | -4, -6, -4 |
+
+The synth is behind the clicks because its limiter holds the sound back for 6 ms.
 
 A second run can be 10 ms different, and the count-in 20: browsers take 40 to 75 ms to start a
 song, and nobody can tell beforehand.

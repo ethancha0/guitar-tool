@@ -238,6 +238,7 @@ GitHub: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
 
 | … | Do this |
 | --- | --- |
+| Add a song to score against | `truth.json` as [`bench.py`](../align/bench.py) says, then check that with [`check_truth.py`](../align/check_truth.py) |
 | Change what the aligner puts out | Run `bench.py` and `stress.py` before and after. Raise `ALIGNER_VERSION` in both places, once per release. Correct the scores in `sync.md` |
 | Play a recording in a new place | `toPlaybackAudio(file)` for the source, an `AudioClock` for the position |
 | Add a sound that goes with the song | [As above](#sounds-that-go-with-the-song), then run the [lab](../scripts/sync-lab/README.md) |

@@ -39,7 +39,8 @@ to play on, and "Run the aligner again" starts from them.
 
 ## How good it is
 
-Seven real songs, against their own beat and against bass notes timed without the aligner:
+Seven real songs, against their own beat and against bass notes timed without the aligner.
+madmom, a beat tracker nobody here wrote, puts the beats within 6 ms (`align/check_truth.py`).
 
 | Median, 90% within (ms) | At beats | At bass notes | `truth.json`: offsetSec, tempoPpm |
 | --- | --- | --- | --- |
@@ -54,9 +55,8 @@ Seven real songs, against their own beat and against bass notes timed without th
 Targets at bass notes: median 10, 90% within 25. On Nemo and If I Don't Text You First,
 what is left there is the player's own timing, which the tab shouldn't follow. The cursor
 is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60 loose. At a virtual
-sound card, in Chromium, clicks and takes are within 10 ms of the recording, and beat 1 after
-a count-in, or anything with a slowed song, within 20.
-
+sound card, in Chromium, clicks and takes are within 10 ms of the recording, the synth within
+15, and beat 1 after a count-in, or anything with a slowed song, within 20.
 With a fifth of the tab's notes at a wrong pitch, a fifth moved and a fifth missing, all
 seven still lined up, two of them with about 4% of the beats out.
 

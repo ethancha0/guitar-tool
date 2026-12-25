@@ -5,7 +5,7 @@ import { execSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { attackOff, clicksOff, cursorOff, median, place, split, starts } from "./measure.mjs";
+import { clicksOff, cursorOff, median, place, plucks, split, starts } from "./measure.mjs";
 import { makeSong } from "./song.mjs";
 import { openSoundCard, RATE } from "./soundcard.mjs";
 
@@ -269,8 +269,9 @@ function judgeClicks(parts, app, played) {
 
 function judgeSynth(parts, app, played) {
   for (const part of parts) {
-    const values = [attackOff(app, starts(played, part.t + 1, part.to, BLIP, 0.02))];
-    results.push({ what: `synth, ${after(part)}, where a note rises fastest`, values });
+    const { t: from, at } = whereItSettled(part, played);
+    const own = plucks(app, from, part.to);
+    results.push({ what: `synth, ${after(part)}`, values: [behindSong(own, from, at, part.rate)] });
   }
 }
 
@@ -286,12 +287,16 @@ function judgeCountIn(parts, app, played) {
 
 function judgeTakes(parts, app, played) {
   for (const { t, rate, from } of parts) {
-    // Both have the song's rhythm, so each says by itself which moment it is at.
     const [take, blips] = [app, played].map((x) => starts(x, t + 1, t + 6.8, BLIP, 0.02));
     const t0 = blips[0];
-    const [own, songs] = [take, blips].map((b) => place(b, song.notes, t0, rate, from + (t0 - t - 0.5) * rate));
-    results.push({ what: `a take with the song${at(rate)}`, values: [((songs - own) / rate) * 1000] });
+    const songs = place(blips, song.notes, t0, rate, from + (t0 - t - 0.5) * rate);
+    results.push({ what: `a take with the song${at(rate)}`, values: [behindSong(take, t0, songs, rate)] });
   }
+}
+
+/** How late the app's own notes are when `at` is heard of the song at `t0`. They have its rhythm. */
+function behindSong(own, t0, at, rate) {
+  return ((at - place(own, song.notes, t0, rate, at)) / rate) * 1000;
 }
 
 /** Where in the song it is a second after a step. Until then the clock is still measuring. */

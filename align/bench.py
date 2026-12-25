@@ -23,7 +23,7 @@ Without the file, the script estimates the line by correlating the whole
 rendered score against the whole recording, a two-number fit that no single
 section can sway, and writes it to `<work>/<name>/truth.estimated.json`. Look at
 it once (the offset should match where the first note sounds), then copy it
-into the fixture as `truth.json`.
+into the fixture as `truth.json`, and check that with `check_truth.py`.
 
 A fixture is the same as for `sweep.py`: one Guitar Pro file and one recording.
 """

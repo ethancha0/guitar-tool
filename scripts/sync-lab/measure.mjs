@@ -92,30 +92,9 @@ export function clicksOff(app, song, t0, rate, from, to) {
   });
 }
 
-/** How long after the song's blips the synth's notes rise fastest, in milliseconds. */
-export function attackOff(app, blips) {
-  const step = 0.0005;
-  const around = [];
-  for (let d = -0.15; d < 0.2; d += step) around.push(d);
-  // Its level around every note, and the middle of those: one note can fall into another.
-  const level = around.map((d) => {
-    const each = blips.map((t) => {
-      let sum = 0;
-      const from = Math.round((t + d - 0.0005) * RATE);
-      for (let i = 0; i < 0.001 * RATE; i++) sum += app[from + i] ** 2;
-      return Math.log(Math.sqrt(sum / (0.001 * RATE)) + 1e-4);
-    });
-    return each.reduce((a, b) => a + b, 0) / each.length;
-  });
-  const smooth = level.map((_, i) => {
-    const near = level.slice(Math.max(0, i - 4), i + 5);
-    return near.reduce((a, b) => a + b, 0) / near.length;
-  });
-  let best = 5;
-  for (let i = 5; i < smooth.length - 5; i++) {
-    if (smooth[i + 1] - smooth[i] > smooth[best + 1] - smooth[best]) best = i;
-  }
-  return around[best] * 1000;
+/** When the synth's notes start: each does so with a click, far above the pitch of a bass. */
+export function plucks(app, from, to) {
+  return starts(highPass(highPass(app)), from, to, 0.001, 0.05);
 }
 
 /**

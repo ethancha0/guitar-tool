@@ -22,6 +22,7 @@ alone does not show.
 | Voice coach plan: what "best" means, what to build, research | [ai-coach-plan.md](ai-coach-plan.md) | Any new coach feature, voice, model or camera work |
 | **Sync and imports: read this first** | [sync.md](sync.md) | `align/`, `SyncMap`, anchors, alphaTab sync points, how a recording is loaded for playback, `lib/songsterr/`, `lib/youtube/`, `services/yt-dlp-worker/` |
 | Sync and imports, in depth: how the parts work together, what is stored where, recipes, traps | [sync-system.md](sync-system.md) | Changing something `sync.md` only touches on |
+| Sync: checking the 2026-12 rebuild independently | [sync-handoff.md](sync-handoff.md) | A chat that didn't build it. It has the claims, how to test them, what is untested, and the text to start with |
 | Sync: the evidence, and what is planned | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md), [4: scored on real bass lines](sync-audit-4.md) ([its plan](sync-audit-4-plan.md)), [fix plan](sync-fix-plan.md) | Auditing again, or doubting a number in `sync.md` |
 | UX refresh (only practice time and its heatmap are built): prompts for profile and practice history, home, player, logo | [ux-refresh-prompts.md](ux-refresh-prompts.md) | Redesigning the navigation, library, progress page, playback bar or logo |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |

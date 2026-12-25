@@ -221,7 +221,7 @@ That works today too.
   position for the tab's. alphaTab counts the time it takes to play, so on a slowed song it
   counted into another place, off the beat unless that happened to be on one. Into bar 21 of
   the lab's song, at 75%, the song came in 236 ms early. It uses `tabTimeSec` now, and comes
-  in within 8.
+  in within 12.
 - **Done when:** all of it is within 15 ms of the song at a sound card. It is, except at
   half speed and behind the slow card at 75%, where 18 ms are left. The count-in varies by
   20 from one start to the next, because the browser takes 40 to 75 ms to start.
