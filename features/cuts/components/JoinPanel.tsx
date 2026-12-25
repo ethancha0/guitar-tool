@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, Play, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Play, Trash2, WandSparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { cn } from "@/lib/cn";
 import {
   CROSSFADE_LIMIT_MS,
   DEFAULT_JOIN,
@@ -11,7 +12,16 @@ import {
   type JoinSettings,
 } from "../data/cutTypes";
 import type { CutTimeline } from "../data/cutTimeline";
+import type { JoinScore, Rating } from "../data/joinScore";
 import { Stepper } from "./Stepper";
+
+const FACTORS = [
+  ["key", "Key"],
+  ["tempo", "Tempo"],
+  ["loudness", "Loudness"],
+  ["harmony", "Harmony"],
+] as const;
+const RATING: Record<Rating, string> = { good: "Good", ok: "Fair", rough: "Rough", unknown: "Unknown" };
 
 const signed = (ms: number, less: string, more: string) =>
   ms === 0 ? "0 ms" : `${Math.abs(ms)} ms ${ms < 0 ? less : more}`;
@@ -20,20 +30,22 @@ const signed = (ms: number, less: string, more: string) =>
 export function JoinPanel({
   timeline,
   index,
+  score,
   onMove,
   onRemove,
   onJoin,
   onPreview,
-  children,
+  onAutoNudge,
 }: {
   timeline: CutTimeline;
   index: number;
+  /** Null for a part with no join before it. */
+  score: JoinScore | null;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
   onJoin: (change: Partial<JoinSettings>) => void;
   onPreview: () => void;
-  /** What is known about the join. */
-  children?: React.ReactNode;
+  onAutoNudge: () => void;
 }) {
   const part = timeline.parts[index];
   const before = timeline.parts[index - 1];
@@ -62,7 +74,19 @@ export function JoinPanel({
           </Button>
         )}
       </div>
-      {children}
+      {score && (
+        <dl className="grid gap-x-8 gap-y-1 text-sm sm:grid-cols-2">
+          {FACTORS.map(([key, label]) => (
+            <div key={key} className="flex items-baseline gap-2">
+              <dt className="w-[76px] shrink-0 text-ink-muted">{label}</dt>
+              <dd className={cn("min-w-0", score[key].rating === "rough" && "font-semibold text-accent")}>
+                {RATING[score[key].rating]}
+                <span className={score[key].rating === "rough" ? undefined : "text-ink-muted"}>: {score[key].reason}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {join?.seamless ? (
         <p className="text-sm text-ink-muted">
           The song itself plays these two in a row, so there is no join to hear.
@@ -106,13 +130,18 @@ export function JoinPanel({
               />
             </>
           )}
-          {changed && (
-            <div className="flex min-h-11 items-center">
-              <Button variant="plain" className="-ml-3.5" onClick={() => onJoin(DEFAULT_JOIN)}>
+          <div className="flex min-h-11 items-center gap-2">
+            {join && (
+              <Button variant="secondary" size="sm" title="Find the cleanest place to switch near the bar line" onClick={onAutoNudge}>
+                <WandSparkles className="h-4 w-4" /> Auto-nudge
+              </Button>
+            )}
+            {changed && (
+              <Button variant="plain" size="sm" onClick={() => onJoin(DEFAULT_JOIN)}>
                 Reset
               </Button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
     </div>

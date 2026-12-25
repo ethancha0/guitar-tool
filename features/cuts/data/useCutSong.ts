@@ -22,7 +22,9 @@ import { extractTrackTab, type TrackTab } from "@/features/player/data/trackSynt
 import { decodeAudio } from "@/features/player/data/waveform";
 import { pickBassTrackIndex } from "@/features/practice/data/buildChart";
 import { createCutTabBuilder, type CutTabBuilder } from "./cutTab";
+import { barLoudness, type SongFacts } from "./joinScore";
 import { buildSongGrid, type SongGrid } from "./songGrid";
+import { extractHarmony, type BarHarmony } from "./songHarmony";
 
 interface Loaded {
   songId: string;
@@ -32,10 +34,13 @@ interface Loaded {
   trackIndex: number;
   tab: TrackTab;
   builder: CutTabBuilder;
+  harmony: BarHarmony[];
 }
 
 export interface CutSong extends Loaded {
   grid: SongGrid;
+  /** For judging joins and suggesting cuts. */
+  facts: SongFacts;
 }
 
 export type CutSongState =
@@ -56,13 +61,14 @@ async function load(songId: string, tabData: string): Promise<Loaded> {
     const trackIndex = getPreferredTrackIndex(songId) ?? (await pickBassTrackIndex(bytes)) ?? 0;
     return { trackIndex, tab: await extractTrackTab(bytes, trackIndex) };
   };
-  const [buffer, timeline, { trackIndex, tab }, builder] = await Promise.all([
+  const [buffer, timeline, { trackIndex, tab }, builder, harmony] = await Promise.all([
     recording(),
     extractScoreTimeline(bytes),
     track(),
     createCutTabBuilder(bytes),
+    extractHarmony(bytes),
   ]);
-  return { songId, buffer, timeline, trackIndex, tab, builder };
+  return { songId, buffer, timeline, trackIndex, tab, builder, harmony };
 }
 
 export function useCutSong(songId: string, tabData: string): CutSongState {
@@ -135,6 +141,8 @@ export function useCutSong(songId: string, tabData: string): CutSongState {
     }
     const synced = built.syncSource === "dtw" || built.syncSource === "anchors";
     const grid = buildSongGrid(timeline, built.syncMap, buffer.duration, synced);
-    return { status: "ready", song: { ...loaded, grid } };
+    const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+    const facts = { harmony: loaded.harmony, loudness: barLoudness(grid, channels, buffer.sampleRate) };
+    return { status: "ready", song: { ...loaded, grid, facts } };
   }, [failed, loaded, songId, sync]);
 }

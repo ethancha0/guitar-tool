@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Pencil, Plus, Trash2, Undo2 } from "lucide-react";
+import { Copy, Pencil, Plus, Sparkles, Trash2, Undo2 } from "lucide-react";
 
 import { SongBar } from "@/components/layout/SongBar";
 import { Button } from "@/components/ui/Button";
@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/Input";
 import { Message } from "@/components/ui/Message";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/cn";
+import { findCleanJoin } from "../data/autoNudge";
 import type { CutTab } from "../data/cutTab";
 import { DEFAULT_ENDING, FADE_LIMIT_SEC, newCut, newId, type EndingType, type SongCut, type SongSection } from "../data/cutTypes";
 import {
@@ -29,7 +30,9 @@ import {
 } from "../data/cutsDoc";
 import { useSongCuts, type CutsSaveState, type SongCutsHandle } from "../data/cutsStore";
 import { buildCutTimeline, cutToSong, EMPTY_TIMELINE, joinWindow, type CutTimeline } from "../data/cutTimeline";
+import { scoreJoins } from "../data/joinScore";
 import { sectionHues } from "../data/sectionKinds";
+import { suggestionEntries, type Suggestion } from "../data/suggestCuts";
 import { soundFor, useCutPlayer } from "../data/useCutPlayer";
 import { useCutSong, type CutSong } from "../data/useCutSong";
 import { CutBar } from "./CutBar";
@@ -40,6 +43,7 @@ import { blockClass, blockStyle, formatTime } from "./SectionBlock";
 import { SectionPanel } from "./SectionPanel";
 import { SongTimeline } from "./SongTimeline";
 import { Stepper } from "./Stepper";
+import { SuggestPanel } from "./SuggestPanel";
 
 const SAVED: Record<CutsSaveState, string> = {
   device: "Saved on this device",
@@ -91,7 +95,7 @@ interface Drag {
 }
 
 function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
-  const { songId, grid, tab, builder, buffer, trackIndex } = song;
+  const { songId, grid, facts, tab, builder, buffer, trackIndex } = song;
   const { doc, update } = cuts;
   const { sections } = doc;
   const barCount = grid.bars.length;
@@ -147,6 +151,45 @@ function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
   function createAnySection() {
     const [from, to] = uncoveredBars(sections, barCount)[0] ?? [0, barCount];
     createSection(from, Math.min(to, from + 8));
+  }
+
+  const scores = useMemo(() => scoreJoins(timeline, grid, facts), [timeline, grid, facts]);
+  const rough = useMemo(
+    () => new Map([...scores].flatMap(([id, s]) => (s.problem ? [[id, s.problem] as const] : []))),
+    [scores],
+  );
+  const [suggesting, setSuggesting] = useState(false);
+
+  /** A changed cut on screen, or a new one next to it. An empty cut is filled instead. */
+  function takeSuggestion(s: Suggestion) {
+    const empty = cut.entries.length === 0;
+    const next: SongCut = {
+      ...(empty ? cut : newCut(songId, s.name)),
+      name: s.name,
+      entries: suggestionEntries(s),
+      ending: s.ending,
+    };
+    update((d) => putCut(d, next));
+    setActiveId(next.id);
+    setEntryId(null);
+    setSuggesting(false);
+  }
+
+  function autoNudge(id: string) {
+    const index = timeline.parts.findIndex((p) => p.entry.id === id);
+    const first = timeline.bars.find((b) => b.entry === index);
+    const last = timeline.bars.findLast((b) => b.entry === index - 1);
+    if (!first || !last) return;
+    const bar = grid.bars[last.songBar];
+    const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+    const found = findCleanJoin(
+      { channels, sampleRate: buffer.sampleRate },
+      bar.audioEnd,
+      grid.bars[first.songBar].audioStart,
+      (bar.audioEnd - bar.audioStart) / bar.beats,
+    );
+    previewNext.current = id;
+    editCut((c) => setJoin(c, id, found));
   }
 
   // --- playing --------------------------------------------------------------
@@ -433,13 +476,24 @@ function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
               setActiveId(next.id);
             }}
             onDelete={() => update((d) => removeCut(d, cut.id))}
+            onSuggest={sections.length ? () => setSuggesting(!suggesting) : undefined}
           />
+          {suggesting && (
+            <SuggestPanel
+              sections={sections}
+              hueOf={hueOf}
+              grid={grid}
+              facts={facts}
+              onUse={takeSuggestion}
+              onClose={() => setSuggesting(false)}
+            />
+          )}
           <CutRow
             ref={rowRef}
             timeline={timeline}
             hueOf={hueOf}
             selectedId={entryId}
-            rough={NONE}
+            rough={rough}
             dropAt={dropAt}
             transport={transport}
             onSelect={(id) => !dragged.current && setEntryId(id === entryId ? null : id)}
@@ -454,6 +508,7 @@ function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
             <JoinPanel
               timeline={timeline}
               index={entryIndex}
+              score={(entryId && scores.get(entryId)) || null}
               onMove={(by) =>
                 editCut((c) => {
                   const from = c.entries.findIndex((e) => e.id === entryId);
@@ -467,6 +522,7 @@ function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
                 editCut((c) => setJoin(c, entryId, change), `join ${entryId}`);
               }}
               onPreview={() => entryId && preview(entryId)}
+              onAutoNudge={() => entryId && autoNudge(entryId)}
             />
           )}
           {timeline.parts.length > 0 && (
@@ -516,8 +572,6 @@ function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
   );
 }
 
-const NONE: ReadonlyMap<string, string> = new Map();
-
 function CutHeader({
   doc,
   cut,
@@ -530,6 +584,7 @@ function CutHeader({
   onNew,
   onDuplicate,
   onDelete,
+  onSuggest,
 }: {
   doc: CutsDoc;
   cut: SongCut;
@@ -542,6 +597,7 @@ function CutHeader({
   onNew: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onSuggest?: () => void;
 }) {
   const [name, setName] = useState<string | null>(null);
   const kept = doc.cuts.some((c) => c.id === cut.id);
@@ -579,6 +635,9 @@ function CutHeader({
       <span role="status" className="mr-auto min-w-0 flex-1 truncate text-[13px] text-ink-muted" title={saved}>
         {saved}
       </span>
+      <Button variant="secondary" size="sm" aria-label="Suggest a cut" className="max-md:w-9 max-md:px-0" disabled={!onSuggest} onClick={onSuggest}>
+        <Sparkles className="h-4 w-4" /> <span className="max-md:hidden">Suggest</span>
+      </Button>
       <Button variant="secondary" size="iconSm" aria-label="Undo" title="Undo" disabled={!canUndo} onClick={onUndo}>
         <Undo2 className="h-4 w-4" />
       </Button>

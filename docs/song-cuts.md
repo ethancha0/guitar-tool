@@ -53,7 +53,25 @@ recording) → **sections** (bar ranges on the grid) → **cut** (sections in or
 - **Saving.** `cutsStore.ts`: on the device always, and in `song_sections` and `song_cuts` for a
   song in the account. If the tables aren't there it stays on the device and says so.
 
-**Measured** in Chromium on made-up sounds: live playback is the same as the rendered cut to
+## Suggestions and join scores
+
+All fixed rules, no model.
+
+- **Suggestions** (`suggestCuts.ts`) try every cut of up to three runs of sections, in the song's
+  order, and score them: near the length, a verse played through to its chorus, a start and an
+  end that sound like one, few joins and none rough. The three best that differ are shown.
+- **Which part is the chorus** comes from its name (`sectionKinds.ts`). Without one, the loudest
+  part that comes back stands in, and the panel says so.
+- **Join scores** (`joinScore.ts`) compare the bars each side of the join: *key* and *harmony* from
+  every track's notes in the tab, *tempo* from the sync map, *loudness* from the recording. Each is
+  good, fair, rough or unknown. They can't hear a word cut in half.
+- **Auto-nudge** (`autoNudge.ts`) looks in the recording for a quiet place, or one just before a
+  hit, up to 0.35 s before the bar line. It also lines up the two downbeats when both are clear.
+  Tested on made-up sounds only, never by ear on a song.
+
+## Measured
+
+In Chromium, on made-up sounds: live playback is the same as the rendered cut to
 within 0.0004 of full scale, for every ending. At 50% and 75% notes land within 2 ms and the
 pitch within 1 Hz of 110. The cursor is within 20 ms of the sound. Not tried: Safari, a real phone.
 
@@ -68,7 +86,7 @@ the copy is out of date.
 | Phase | What | Blockers and risks |
 | --- | --- | --- |
 | 1 (done) | Sections, cuts, playback with crossfades, the cut's own tab | |
-| 2 | Suggested cuts, scored joins, auto-nudge, endings | Rules need to know which part is the chorus, so they lean on section names |
+| 2 (done) | Suggested cuts, scored joins, auto-nudge, endings | |
 | 3 | Loop a join, count-in, speed-up | No accuracy per section, for the reason above |
 | 4 | No-bass track from a local script, toggle, export | Stem separation has to run on the Mac |
 | 5 | Section detection from a local script, as drafts | The best models are research code; none is made for a Mac |
