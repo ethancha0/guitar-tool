@@ -100,7 +100,7 @@ take, then the next tempo. It used to be called quiet mode.
 | `intents.ts` | Wake phrase, fixed commands, echo filter, sentence splitting for TTS |
 | `tabSection.ts` | Turns a tab section into an exercise; the per-bar overview Claude sees |
 | `songPlan.ts` | A song's parts, goal, progress per bar, today's bars, the drafted plan. All the rules, pure |
-| `songPlanStore.ts` | Keeps it: this device always, `coach_song_plans` when signed in |
+| `songPlanStore.ts` | Keeps it: this device always, `coach_song_plans` when signed in. A version of a song (easy, medium, hard, solo) has a plan of its own, under `<song id>:<version>` |
 | `weakSpots.ts`, `coachStore.ts` | Setup and weak spots (localStorage + Supabase), saving sessions |
 | `handTracker.ts` | MediaPipe Hand Landmarker at ~15 fps, frame capture |
 | `heldSound.ts` | One long sound (a growl, a buzz) heard as many plucks: those have no note |

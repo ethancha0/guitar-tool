@@ -7,7 +7,6 @@
 import type * as AlphaTab from "@coderline/alphatab";
 import {
   LEVELS,
-  LEVEL_NAMES,
   partKey,
   quartersIn,
   type Bar,
@@ -15,8 +14,8 @@ import {
   type Level,
   type SongVersions,
 } from "./bars";
-import { levelOfPart } from "./parts";
-import { findBassPart, readBass } from "./readBass";
+import { PART_NAMES, versionTracks, versionsIn } from "./parts";
+import { readBass } from "./readBass";
 
 export type AlphaTabLib = typeof AlphaTab;
 type Score = AlphaTab.model.Score;
@@ -24,45 +23,27 @@ type Score = AlphaTab.model.Score;
 /** A song's tab as the loading functions take it: the file, or the file and its versions. */
 export type TabSource = Uint8Array | { bytes: Uint8Array; versions: SongVersions | null };
 
-/** Where the versions sit among the tracks of a score that has them. */
-const versionTracks = new WeakMap<Score, Map<Level, number>>();
-
 /** Loads a tab, with its versions as extra tracks when it has any that fit. */
 export function loadTab(lib: AlphaTabLib, source: TabSource, settings: AlphaTab.Settings): Score {
   const { bytes, versions } = source instanceof Uint8Array ? { bytes: source, versions: null } : source;
   const score = lib.importer.ScoreLoader.loadScoreFromBytes(bytes, settings);
-  if (versions) addVersions(lib, score, versions, settings);
+  addVersions(lib, score, versions, settings);
   return score;
 }
 
 /**
- * The index in `score.tracks` of a part number, or null when there is no such
- * part. A version that is gone gives the bass it would have been made from.
- */
-export function trackOfPart(score: Score, part: number): number | null {
-  const level = levelOfPart(part);
-  if (level) return versionTracks.get(score)?.get(level) ?? findBassPart(score);
-  return part >= 0 && part < fileTracks(score).length ? part : null;
-}
-
-/** The versions a loaded score has. */
-export const versionsIn = (score: Score): Level[] => [...(versionTracks.get(score)?.keys() ?? [])];
-
-/** The tracks that come from the file, without the versions. */
-export const fileTracks = (score: Score): AlphaTab.model.Track[] =>
-  score.tracks.slice(0, score.tracks.length - versionsIn(score).length);
-
-/**
  * Puts the versions into a loaded score, in place of any it already has. False
- * when they were made from another tab than this one and were left out.
+ * when there are none, or they were made from another tab than this one.
  */
 export function addVersions(
   lib: AlphaTabLib,
   score: Score,
-  versions: SongVersions,
+  versions: SongVersions | null,
   settings: AlphaTab.Settings,
 ): boolean {
-  removeVersions(score);
+  score.tracks.splice(score.tracks.length - versionsIn(score).length);
+  versionTracks.delete(score);
+  if (!versions) return false;
   const part = readBass(score, versions.track);
   if (!part || partKey(part) !== versions.part) return false;
   const source = score.tracks[versions.track];
@@ -71,8 +52,8 @@ export function addVersions(
     const bars = versions.levels[level];
     if (bars?.length !== part.bars.length) continue;
     const track = buildTrack(lib, source, bars, part.grids);
-    track.name = LEVEL_NAMES[level];
-    track.shortName = LEVEL_NAMES[level];
+    track.name = PART_NAMES[level];
+    track.shortName = PART_NAMES[level];
     score.addTrack(track);
     added.set(level, track.index);
   }
@@ -81,13 +62,6 @@ export function addVersions(
   numberFrom(score.tracks.slice(0, first), score.tracks.slice(first));
   for (const track of score.tracks.slice(first)) track.finish(settings, new Map());
   return true;
-}
-
-function removeVersions(score: Score): void {
-  const had = versionTracks.get(score);
-  if (!had) return;
-  score.tracks.splice(score.tracks.length - had.size, had.size);
-  versionTracks.delete(score);
 }
 
 /**

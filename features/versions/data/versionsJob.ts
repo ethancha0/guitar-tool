@@ -9,10 +9,11 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { getImportedSong } from "@/features/library/data/songStore";
 import { partKey, type Bar, type BassPart, type Level, type SongVersions } from "./bars";
 import { ruleEasy, settleVersion } from "./easyRules";
 import { isVersionsReply, type VersionsFailure, type VersionsReply, type VersionsRequest } from "./protocol";
-import { findBassPart, readBass } from "./readBass";
+import type { SongBass } from "./parts";
 import { rateOriginal, tidyVersion } from "./rules";
 import { planSections, slicePart, type Section } from "./sections";
 import { loadDrafts, loadVersions, saveDrafts, saveVersions, type Drafts } from "./versionStore";
@@ -22,8 +23,10 @@ const AT_ONCE = 4;
 /** How long to wait when Claude says there were too many requests, and how often. */
 const LIMITED_WAIT_MS = 45_000;
 const LIMITED_TRIES = 4;
+/** A passage shorter than this is not cut in two when it takes too long. */
+const SPLIT_FROM_BARS = 8;
 
-export type JobFailure = VersionsFailure | "offline" | "no_bass";
+export type JobFailure = VersionsFailure | "offline";
 
 /** After one of these, asking for the next passage would end the same way. */
 const FINAL: ReadonlySet<JobFailure> = new Set<JobFailure>(["no_key", "signed_out", "limit", "offline"]);
@@ -43,15 +46,6 @@ export interface VersionsSong {
   id: string;
   title: string | null;
   artist: string | null;
-  tab: Uint8Array;
-  /** The song is saved to the account, so its versions are too. */
-  onAccount: boolean;
-}
-
-/** A song's bass part, and where it is in the file. */
-export interface SongBass {
-  track: number;
-  part: BassPart;
 }
 
 const jobs = new Map<string, VersionsJob>();
@@ -62,15 +56,6 @@ function setJob(songId: string, job: VersionsJob | null): void {
   if (job) jobs.set(songId, job);
   else jobs.delete(songId);
   listeners.forEach((l) => l());
-}
-
-/** Reads the bass part versions are made from; `shown` is the part on screen, kept if it is a bass. */
-export async function readSongBass(tab: Uint8Array, shown?: number): Promise<SongBass | null> {
-  const alphaTab = await import("@coderline/alphatab");
-  const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(tab, new alphaTab.Settings());
-  const track = findBassPart(score, shown);
-  const part = track === null ? null : readBass(score, track);
-  return track === null || !part ? null : { track, part };
 }
 
 /** Which passage of which tab a draft is for. */
@@ -99,6 +84,37 @@ async function askServer(body: VersionsRequest, signal: AbortSignal): Promise<Ve
   if (isVersionsReply(answer, body.levels, body.part.bars.length)) return answer;
   const { reason, usd } = (answer ?? {}) as Partial<Failure>;
   return { reason: reason ?? (res.status === 504 ? "timeout" : "failed"), usd: usd ?? 0 };
+}
+
+type Range = Pick<Section, "from" | "to">;
+
+/**
+ * Asks for one passage, and for its two halves when the whole takes Claude too
+ * long: asking for the same again would only run out of time again.
+ */
+async function askPassage(
+  request: (range: Range) => VersionsRequest,
+  { from, to }: Range,
+  signal: AbortSignal,
+): Promise<VersionsReply | Failure> {
+  const whole = await askServer(request({ from, to }), signal);
+  if (!("reason" in whole) || whole.reason !== "timeout" || to - from < SPLIT_FROM_BARS) return whole;
+  const middle = from + Math.ceil((to - from) / 8) * 4;
+  const halves = await Promise.all([
+    askServer(request({ from, to: middle }), signal),
+    askServer(request({ from: middle, to }), signal),
+  ]);
+  const [first, second] = halves;
+  const usd = whole.usd + first.usd + second.usd;
+  if ("reason" in first) return { ...first, usd };
+  if ("reason" in second) return { ...second, usd };
+  const reply: VersionsReply = { levels: {}, replaced: {}, usd };
+  for (const level of Object.keys(first.levels) as Level[]) {
+    reply.levels[level] = [...first.levels[level]!, ...second.levels[level]!];
+    const later = (second.replaced[level] ?? []).map((k) => k + middle - from);
+    reply.replaced[level] = [...(first.replaced[level] ?? []), ...later];
+  }
+  return reply;
 }
 
 /** The passages put together again as whole versions of the song. */
@@ -139,12 +155,11 @@ async function keep(
   const replaced = { ...old?.replaced };
   for (const level of Object.keys(made.levels) as Level[]) delete replaced[level];
   const levels = { ...old?.levels, ...made.levels };
-  // The rule-made Easy is free, so it leaves what the others cost as it was.
-  const total = usd === null ? (old?.usd ?? null) : usd;
+  const spent = old?.usd ?? null;
   await saveVersions(
     song.id,
-    { v: 1, madeAt: Date.now(), track, part: key, levels, replaced: { ...replaced, ...made.replaced }, usd: total },
-    song.onAccount,
+    { v: 1, madeAt: Date.now(), track, part: key, levels, replaced: { ...replaced, ...made.replaced }, usd: usd === null ? spent : (spent ?? 0) + usd },
+    Boolean(getImportedSong(song.id)?.persisted),
   );
 }
 
@@ -189,18 +204,18 @@ async function runJob(song: VersionsSong, bass: SongBass, levels: Level[], signa
   };
   report();
 
+  const request = (range: Range): VersionsRequest => ({
+    title: song.title,
+    artist: song.artist,
+    part: slicePart(part, range),
+    from: range.from + 1,
+    total: part.bars.length,
+    levels,
+    rated,
+  });
   const work = async () => {
     for (let section = queue.shift(); section && !signal.aborted; section = queue.shift()) {
-      const passage: VersionsRequest = {
-        title: song.title,
-        artist: song.artist,
-        part: slicePart(part, section),
-        from: section.from + 1,
-        total: part.bars.length,
-        levels,
-        rated,
-      };
-      const answer = await askServer(passage, signal);
+      const answer = await askPassage(request, section, signal);
       if ("levels" in answer) {
         drafts[draftId(key, section, levels)] = answer;
         await saveDrafts(song.id, drafts);
@@ -239,26 +254,20 @@ export async function makeSimpleEasy(song: VersionsSong, bass: SongBass): Promis
   await keep(song, bass, { levels: { easy: ruleEasy(bass.part) }, replaced: {} }, null);
 }
 
-/** Takes a failure off the screen. */
-export function dismissVersionsJob(songId: string): void {
-  if (jobs.get(songId)?.state === "failed") setJob(songId, null);
+/**
+ * What making versions costs, in dollars, from low to high. How much is written
+ * is known well; how much Claude thinks first is a guess until real requests
+ * have been counted.
+ */
+export function estimateUsd(part: BassPart, levels: Level[]): [low: number, high: number] {
+  const bars = planSections(part).reduce((sum, { from, to, same }) => (same === null ? sum + to - from : sum), 0);
+  const written = bars * levels.reduce((sum, level) => sum + TOKENS_PER_BAR[level], 0);
+  const usd = (written * USD_PER_MILLION) / 1e6;
+  return [usd * 1.5, usd * 4];
 }
 
-/** Roughly what making versions costs and how long it takes. */
-export function estimateVersions(part: BassPart, levels: Level[]): { usd: number; minutes: number } {
-  const wanted = planSections(part).filter((s) => s.same === null);
-  const bars = wanted.reduce((sum, { from, to }) => sum + to - from, 0);
-  const tokens = bars * levels.reduce((sum, level) => sum + TOKENS_PER_BAR[level], 0);
-  return {
-    usd: (tokens * THINKING * 20) / 1e6,
-    minutes: Math.max(1, Math.ceil(wanted.length / AT_ONCE) * MINUTES_PER_PASSAGE),
-  };
-}
-
-/** Written tokens, and how many times that Claude uses with its thinking. */
-const TOKENS_PER_BAR: Record<Level, number> = { easy: 45, medium: 85, hard: 110, solo: 95 };
-const THINKING = 2;
-const MINUTES_PER_PASSAGE = 2;
+const TOKENS_PER_BAR: Record<Level, number> = { easy: 58, medium: 80, hard: 113, solo: 89 };
+const USD_PER_MILLION = 20;
 
 // --- React binding -------------------------------------------------------------
 

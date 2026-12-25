@@ -8,6 +8,7 @@ import { AnimatePresence } from "motion/react";
 import { Message } from "@/components/ui/Message";
 import { Panel } from "@/components/ui/Panel";
 import { PanelSection } from "@/components/ui/PanelSection";
+import { Select } from "@/components/ui/Select";
 import { SongBar } from "@/components/layout/SongBar";
 import { cn } from "@/lib/cn";
 import type { Song } from "@/features/library/types/song";
@@ -15,7 +16,9 @@ import {
   AUDIO_SYNC_EVENT,
   AUDIO_SYNC_KEY,
   getAudioSync,
+  getPreferredTrackIndex,
   patchAudioSync,
+  setPreferredTrackIndex,
   type AudioSyncSettings,
   type StoredSyncMap,
 } from "@/features/library/data/songStore";
@@ -44,9 +47,13 @@ import {
   TrackSynth,
 } from "@/features/player/data/trackSynth";
 import { decodeAudio } from "@/features/player/data/waveform";
+import { LEVEL_NAMES, type Level } from "@/features/versions/data/bars";
+import { levelOfPart, partOfLevel } from "@/features/versions/data/parts";
+import { useSongVersions } from "@/features/versions/data/versionStore";
+import type { TabSource } from "@/features/versions/data/writeVersions";
 import {
   buildChart,
-  pickBassTrackIndex,
+  practiceParts,
   UnsupportedTrackError,
 } from "../data/buildChart";
 import {
@@ -127,33 +134,63 @@ export function PracticeStage({
   // --- chart -----------------------------------------------------------------
   const [chart, setChart] = useState<PracticeChart | null>(null);
   const [chartError, setChartError] = useState<string | null>(null);
-  // Which track the chart was built from — the reference synth has to play the
-  // same part the lanes are asking for, not the file's default track.
-  const [bassTrackIndex, setBassTrackIndex] = useState<number | null>(null);
+  // The song's bass and the versions made of it, by part number (`parts.ts`).
+  const [parts, setParts] = useState<{ bass: number; levels: Level[] } | null>(
+    null,
+  );
+  // What the chart is built from — the reference synth has to play the same
+  // part the lanes are asking for, not the file's default track. It holds on to
+  // its notes, so versions that arrive during a run don't change them.
+  const [chosen, setChosen] = useState<{
+    tabData: string;
+    tab: TabSource;
+    part: number;
+  } | null>(null);
+  const versions = useSongVersions(songId);
+  const level = chosen && levelOfPart(chosen.part);
 
   useEffect(() => {
+    if (versions === undefined) return;
     let cancelled = false;
-    setChart(null);
-    setChartError(null);
-    setBassTrackIndex(null);
-    const bytes = base64ToBytes(tabData);
+    const tab = { bytes: base64ToBytes(tabData), versions };
     // Practice mode plays whichever track actually reads as the bass part,
     // not whatever track the score player happens to be showing — a song's
     // default track is very often a guitar or vocal part, and picking that
     // blindly rejected the song even when a perfectly good bass track sat
-    // right next to it in the same file.
-    pickBassTrackIndex(bytes)
-      .then((bassIndex) => {
-        if (cancelled) return null;
-        if (bassIndex === null) {
+    // right next to it in the same file. A version is always of the bass.
+    practiceParts(tab)
+      .then(({ bass, levels }) => {
+        if (cancelled) return;
+        if (bass === null) {
           setChartError("This song has no 4-string bass track to practice.");
-          return null;
+          return;
         }
-        setBassTrackIndex(bassIndex);
-        return buildChart(bytes, bassIndex);
+        setParts({ bass, levels });
+        const shown = getPreferredTrackIndex(songId) ?? bass;
+        const version = levels.some((l) => partOfLevel(l) === shown);
+        setChosen((now) =>
+          now?.tabData === tabData
+            ? now
+            : { tabData, tab, part: version ? shown : bass },
+        );
       })
+      .catch(() => {
+        if (!cancelled)
+          setChartError("Could not build a rhythm chart for this song.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [songId, tabData, versions]);
+
+  useEffect(() => {
+    if (!chosen) return;
+    let cancelled = false;
+    setChart(null);
+    setChartError(null);
+    buildChart(chosen.tab, chosen.part)
       .then((c) => {
-        if (!cancelled && c) setChart(c);
+        if (!cancelled) setChart(c);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -166,7 +203,7 @@ export function PracticeStage({
     return () => {
       cancelled = true;
     };
-  }, [tabData]);
+  }, [chosen]);
 
   // --- audio + sync ------------------------------------------------------------
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -449,9 +486,9 @@ export function PracticeStage({
   }, []);
 
   useEffect(() => {
-    if (bassTrackIndex === null) return;
+    if (!chosen) return;
     let cancelled = false;
-    extractTrackNotes(base64ToBytes(tabData), bassTrackIndex)
+    extractTrackNotes(chosen.tab, chosen.part)
       .then((notes) => {
         if (cancelled) return;
         // The chart leaves muted (x) notes out, so the reference tone does too.
@@ -464,7 +501,7 @@ export function PracticeStage({
     return () => {
       cancelled = true;
     };
-  }, [tabData, bassTrackIndex, syncRefPlayback]);
+  }, [chosen, syncRefPlayback]);
 
   useEffect(() => {
     refSynthRef.current?.setSyncMap(syncMap);
@@ -776,6 +813,14 @@ export function PracticeStage({
     setPhase("idle");
   }, [resetRun]);
 
+  /** The original or one of its versions, from the start. */
+  function choosePart(part: number) {
+    handleRestart();
+    const bytes = base64ToBytes(tabData);
+    setChosen({ tabData, tab: { bytes, versions: versions ?? null }, part });
+    setPreferredTrackIndex(songId, part);
+  }
+
   const handleSpeedChange = useCallback((next: number) => {
     setSpeed(next);
     if (audioRef.current) audioRef.current.playbackRate = next;
@@ -995,7 +1040,7 @@ export function PracticeStage({
       }
     }
 
-    const best = getPracticeBest(songId);
+    const best = getPracticeBest(songId, level);
 
     return {
       songTitle: song.title,
@@ -1024,6 +1069,7 @@ export function PracticeStage({
     phase,
     notes,
     songId,
+    level,
     song,
     speed,
     runNumber,
@@ -1038,12 +1084,12 @@ export function PracticeStage({
 
   useEffect(() => {
     if (!runSummaryData) return;
-    recordPracticeRun(songId, {
+    recordPracticeRun(songId, level, {
       accuracy: runSummaryData.accuracy,
       score: runSummaryData.score,
       bestCombo: runSummaryData.bestCombo,
     });
-  }, [runSummaryData, songId]);
+  }, [runSummaryData, songId, level]);
 
   const currentBar = useMemo(() => {
     if (!chart) return 1;
@@ -1065,6 +1111,26 @@ export function PracticeStage({
         title={song.title}
         subtitle={song.artist}
         view="practice"
+        leading={
+          parts &&
+          parts.levels.length > 0 &&
+          chosen && (
+            <Select
+              variant="glass"
+              aria-label="Version"
+              value={chosen.part}
+              onChange={choosePart}
+              options={[
+                { value: parts.bass, label: "Original" },
+                ...parts.levels.map((l) => ({
+                  value: partOfLevel(l),
+                  label: LEVEL_NAMES[l],
+                })),
+              ]}
+              className="hidden md:inline-flex [&>button]:h-12"
+            />
+          )
+        }
         actions={
           finished ? undefined : (
             <>

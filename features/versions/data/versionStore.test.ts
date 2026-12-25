@@ -37,8 +37,17 @@ vi.mock("@/lib/supabase/client", () => ({
   }),
 }));
 
-const { deleteVersions, loadDrafts, loadVersions, moveVersions, saveDrafts, saveVersions, setVersionsBackend, syncVersions } =
-  await import("./versionStore");
+const {
+  deleteVersions,
+  loadDrafts,
+  loadVersions,
+  loadVersionsToOpen,
+  moveVersions,
+  saveDrafts,
+  saveVersions,
+  setVersionsBackend,
+  syncVersions,
+} = await import("./versionStore");
 
 const versions = (madeAt: number): SongVersions => ({
   v: 1,
@@ -81,6 +90,23 @@ describe("versions on this device", () => {
   it("does not trust a row it can't read", async () => {
     device.set("song", { v: 1, levels: { easy: [["x"]] } });
     expect(await loadVersions("song")).toBeNull();
+  });
+
+  it("lets a song open when the device's copy is slow, and has it later", async () => {
+    vi.useFakeTimers();
+    let arrive = (_: unknown) => {};
+    setVersionsBackend({
+      get: () => new Promise((resolve) => (arrive = resolve)),
+      put: async () => undefined,
+      remove: async () => undefined,
+    });
+    const opened = loadVersionsToOpen("song");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await opened).toBeNull();
+    const later = loadVersions("song");
+    arrive(versions(1));
+    expect(await later).toEqual(versions(1));
+    vi.useRealTimers();
   });
 
   it("shows new versions even where the browser won't store them", async () => {

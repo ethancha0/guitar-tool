@@ -45,12 +45,11 @@ function bassScore(track: alphaTab.model.Track): number | null {
  * The part to make versions of: the one on screen when that is a bass, else the
  * part that looks most like one. Null when the song has no bass part.
  */
-export function findBassPart(score: alphaTab.model.Score, shown?: number | null): number | null {
-  if (shown != null && score.tracks[shown] && (bassScore(score.tracks[shown]) ?? 0) >= 2) return shown;
+export function findBassPart(tracks: alphaTab.model.Track[], shown?: number): number | null {
+  if (shown !== undefined && tracks[shown] && (bassScore(tracks[shown]) ?? 0) >= 2) return shown;
   let best: number | null = null;
   let bestScore = -1;
-  // The first of equals wins, so versions, which sit after the bass, never do.
-  score.tracks.forEach((track, i) => {
+  tracks.forEach((track, i) => {
     const points = bassScore(track);
     if (points !== null && points > bestScore) {
       best = i;

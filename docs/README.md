@@ -21,7 +21,7 @@ alone does not show.
 | Score-to-recording sync | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md) | `SyncMap`, anchors, alphaTab sync points |
 | UX refresh (not built): prompts for profile and practice history, home, player, logo | [ux-refresh-prompts.md](ux-refresh-prompts.md) | Redesigning the navigation, library, progress page, playback bar or logo |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
-| Bass tabs and easy, medium, hard and solo versions with AI (not built): tests, other ways weighed, order of work | [ai-bass-tabs.md](ai-bass-tabs.md) | Any work on tab versions, writing a tab from a recording, separating the bass, or sending a tab to Claude |
+| Easy, medium, hard and solo versions of a bass tab (built), and a tab from a recording (not built): how it works, tests, other ways weighed | [ai-bass-tabs.md](ai-bass-tabs.md) | `features/versions/`, `lib/versions/`, `app/api/versions`, part numbers, loading a score, writing a tab from a recording, separating the bass |
 
 ## Keeping them useful
 

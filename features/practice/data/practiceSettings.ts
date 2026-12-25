@@ -7,6 +7,7 @@
  * `learn-bass.*` key, per-song data keyed by song id inside it.
  */
 
+import type { Level } from "@/features/versions/data/bars";
 import { DEFAULT_HIT_WINDOW_SEC } from "./judge";
 
 export type LaneKeys = [string, string, string, string];
@@ -128,21 +129,30 @@ function readBests(): Record<string, PracticeBest> {
   }
 }
 
-export function getPracticeBest(songId: string): PracticeBest | undefined {
-  return readBests()[songId];
+/** Every version of a song has a best of its own. */
+const bestKey = (songId: string, level: Level | null) =>
+  level ? `${songId}:${level}` : songId;
+
+export function getPracticeBest(
+  songId: string,
+  level: Level | null,
+): PracticeBest | undefined {
+  return readBests()[bestKey(songId, level)];
 }
 
 /** Records a run, keeping it only if it beats the previous best score. */
 export function recordPracticeRun(
   songId: string,
+  level: Level | null,
   run: Omit<PracticeBest, "updatedAt">,
 ): boolean {
   if (typeof window === "undefined") return false;
+  const key = bestKey(songId, level);
   const bests = readBests();
-  const prev = bests[songId];
+  const prev = bests[key];
   const isBest = !prev || run.score > prev.score;
   if (isBest) {
-    bests[songId] = { ...run, updatedAt: Date.now() };
+    bests[key] = { ...run, updatedAt: Date.now() };
     window.localStorage.setItem(BEST_KEY, JSON.stringify(bests));
   }
   return isBest;

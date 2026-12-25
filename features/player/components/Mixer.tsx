@@ -76,10 +76,13 @@ interface MixerProps {
   onSynth: (v: number) => void;
   onSynthMute: (muted: boolean) => void;
   synthTrackName?: string;
-  tracks: MixerTrack[];
-  shownTrackIndex: number;
-  onShowTrack: (index: number) => void;
+  /** The parts of the file, and the versions of its bass. */
+  parts: { value: number; label: string }[];
+  shownPart: number;
+  onShowPart: (part: number) => void;
   onClose: () => void;
+  /** On a phone the way to the versions of the bass is here too; `detail` says how far a job is. */
+  versions?: { detail: string; onOpen: () => void };
   /** On a phone the playback bar has no room for the Recordings button, so it is here. */
   recordings?: { count: number; onOpen: () => void; onOptions?: () => void };
 }
@@ -142,6 +145,31 @@ function ColorField({
         className="h-8 w-12 cursor-pointer rounded-full border border-rule bg-transparent p-0 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-0"
       />
     </label>
+  );
+}
+
+/** A row that opens another panel. */
+function OpenRow({
+  label,
+  detail,
+  onClick,
+}: {
+  label: string;
+  detail?: string | number;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg bg-ink/[0.045] px-4 text-left text-sm focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent dark:bg-ink/[0.07]"
+    >
+      <span>{label}</span>
+      <span className="flex items-center gap-1 text-ink-muted">
+        {detail}
+        <ChevronRight className="h-4 w-4" strokeWidth={2} />
+      </span>
+    </button>
   );
 }
 
@@ -217,10 +245,11 @@ export function Mixer({
   onSynth,
   onSynthMute,
   synthTrackName,
-  tracks,
-  shownTrackIndex,
-  onShowTrack,
+  parts,
+  shownPart,
+  onShowPart,
   onClose,
+  versions,
   recordings,
 }: MixerProps) {
   // A picked colour is saved together with the ones on screen, so the palette
@@ -230,31 +259,11 @@ export function Mixer({
 
   return (
     <Panel title="Mixer" onClose={onClose}>
-      {recordings && (
-        <div className="flex flex-col gap-2 pb-5 md:hidden">
-          <button
-            type="button"
-            onClick={recordings.onOpen}
-            className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg bg-ink/[0.045] px-4 text-left text-sm focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent dark:bg-ink/[0.07]"
-          >
-            <span>Recordings</span>
-            <span className="flex items-center gap-1 text-ink-muted">
-              {recordings.count}
-              <ChevronRight className="h-4 w-4" strokeWidth={2} />
-            </span>
-          </button>
-          {recordings.onOptions && (
-            <button
-              type="button"
-              onClick={recordings.onOptions}
-              className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg bg-ink/[0.045] px-4 text-left text-sm focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent dark:bg-ink/[0.07]"
-            >
-              <span>Recording options</span>
-              <ChevronRight className="h-4 w-4 text-ink-muted" strokeWidth={2} />
-            </button>
-          )}
-        </div>
-      )}
+      <div className="flex flex-col gap-2 pb-5 md:hidden">
+        {versions && <OpenRow label="Versions" detail={versions.detail} onClick={versions.onOpen} />}
+        {recordings && <OpenRow label="Recordings" detail={recordings.count} onClick={recordings.onOpen} />}
+        {recordings?.onOptions && <OpenRow label="Recording options" onClick={recordings.onOptions} />}
+      </div>
       {(hasBacking || hasSynth) && (
         <PanelSection title="Levels">
           {hasBacking && (
@@ -355,26 +364,26 @@ export function Mixer({
         </PanelSection>
       )}
 
-      {tracks.length > 0 && (
+      {parts.length > 0 && (
         <PanelSection
           title="Part shown"
           footer="The synth plays the part shown."
         >
           <div className="-mx-2 -my-2">
-            {tracks.map((track) => {
-              const shown = track.index === shownTrackIndex;
+            {parts.map((part) => {
+              const shown = part.value === shownPart;
               return (
                 <button
-                  key={track.index}
+                  key={part.value}
                   type="button"
                   aria-pressed={shown}
-                  onClick={() => onShowTrack(track.index)}
+                  onClick={() => onShowPart(part.value)}
                   className={cn(
                     "press press-row flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-[15px] hover:bg-ink/[0.05] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent",
                     shown && "font-semibold",
                   )}
                 >
-                  <span className="min-w-0 truncate">{track.name}</span>
+                  <span className="min-w-0 truncate">{part.label}</span>
                   {shown && (
                     <Check className="h-[18px] w-[18px] shrink-0 text-accent" />
                   )}

@@ -113,6 +113,12 @@ optional About me profile, and what you type into the chat. It never sends
 audio or account details, and per-run chats are not saved. Claude only writes
 text: the buttons a tip shows always come from the app's own rules.
 
+The same key lets the player write easy, medium, hard and solo versions of a
+song's bass tab (the Versions button). That sends Anthropic the bass part, its
+tempo and section names, and the song's title and artist. It costs roughly $1 to
+$3 a song, and counts towards `COACH_MONTHLY_CAP_USD`. Without a key, a simple
+Easy version can still be made. See [docs/ai-bass-tabs.md](docs/ai-bass-tabs.md).
+
 For the voice coach's live mode and natural voice (`/coach`), also add
 `OPENAI_API_KEY`, `COACH_LIVE_USERS` (the account emails or user ids allowed to
 use it, comma separated) and optionally `COACH_MONTHLY_CAP_USD` (default 30).
@@ -131,10 +137,12 @@ app/                         Next.js pages and API route handlers
 features/library/            import dialog, song grid, local/Supabase song stores
 features/player/components/  alphaTab player, transport, mixer, diagnostics UI
 features/player/data/        sync maps, audio clock, DTW queue, waveform/onset logic
+features/versions/           easy, medium, hard and solo versions of a bass tab
 lib/songsterr/               Songsterr lookup, revision parsing, GP conversion
 lib/youtube/                 yt-dlp/ffmpeg wrappers and media validation
 lib/supabase/                browser/server Supabase clients
 lib/coach/                   server-only Claude calls and prompts for the coach
+lib/versions/                server-only Claude call and prompt for the versions
 align/                       offline score-to-recording DTW alignment tools
 docs/                        implementation notes and sync audits
 supabase/schema.sql          account storage schema, bucket, and RLS policies

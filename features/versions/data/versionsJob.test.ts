@@ -1,16 +1,13 @@
-import * as alphaTab from "@coderline/alphatab";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { partKey, type Bar, type BassPart, type Level } from "./bars";
 import { ruleEasy } from "./easyRules";
 import type { VersionsRequest } from "./protocol";
 import { checkVersion } from "./rules";
 import { planSections } from "./sections";
-import { song as makeSong } from "./testSong";
-import { readBass } from "./readBass";
 
 vi.mock("@/lib/supabase/client", () => ({ isSupabaseConfigured: () => false }));
 
-const { assemble, estimateVersions, makeSimpleEasy, makeVersions, readSongBass, stopVersionsJob } = await import("./versionsJob");
+const { assemble, estimateUsd, makeSimpleEasy, makeVersions, stopVersionsJob } = await import("./versionsJob");
 const { loadDrafts, loadVersions, setVersionsBackend } = await import("./versionStore");
 
 const FOUR = { slots: 16, beat: 4, perQuarter: 4 } as const;
@@ -22,7 +19,7 @@ function longPart(count = 48): BassPart {
   return { tuning: [28, 33, 38, 43], bars, grids: bars.map(() => ({ ...FOUR })), bpm: bars.map(() => 120), sections: bars.map(() => null) };
 }
 
-const info = { id: "song", title: "Test", artist: null, tab: new Uint8Array(), onAccount: false };
+const info = { id: "song", title: "Test", artist: null };
 const LEVELS: Level[] = ["easy", "solo"];
 
 let asked: VersionsRequest[];
@@ -74,7 +71,7 @@ describe("makeVersions", () => {
   });
 
   it("keeps finished passages, and asks only for the rest the next time", async () => {
-    answers = [good, () => Response.json({ reason: "timeout", usd: 0.1 }), good];
+    answers = [good, () => Response.json({ reason: "refusal", usd: 0.1 }), good];
     const bass = { track: 1, part: longPart() };
     await makeVersions(info, bass, LEVELS);
     expect(await loadVersions("song")).toBeNull();
@@ -84,6 +81,21 @@ describe("makeVersions", () => {
     await makeVersions(info, bass, LEVELS);
     expect(asked).toHaveLength(1);
     expect((await loadVersions("song"))!.usd).toBe(0.75);
+  });
+
+  it("asks for a passage in two halves when the whole takes too long", async () => {
+    const part = longPart(16);
+    answers = [
+      () => Response.json({ reason: "timeout", usd: 0 }),
+      good,
+      (body) => Response.json({ levels: { easy: body.part.bars.map(() => root(1)), solo: body.part.bars.map(() => root(6)) }, replaced: { solo: [2] }, usd: 0.5 }),
+    ];
+    await makeVersions(info, { track: 1, part }, LEVELS);
+    expect(asked.map((b) => [b.from, b.part.bars.length])).toEqual([[1, 16], [1, 8], [9, 8]]);
+    const made = (await loadVersions("song"))!;
+    expect(made.levels.solo!.map((bar) => bar[0][2])).toEqual([...Array(8).fill(5), ...Array(8).fill(6)]);
+    // Bar 2 of the first half and bar 3 of the second, counted in the song.
+    expect(made).toMatchObject({ usd: 0.75, replaced: { solo: [2, 11] } });
   });
 
   it("stops asking when the next passage would fail the same way", async () => {
@@ -134,6 +146,7 @@ describe("makeVersions", () => {
     const second = (await loadVersions("song"))!;
     expect(second.levels.easy).toEqual(first.levels.easy);
     expect(second.levels.solo![0]).toEqual(root(7));
+    expect(second.usd).toBeCloseTo(first.usd! + 0.1);
     // The bar that was replaced the first time is a new one now.
     expect(second.replaced).toEqual({});
   });
@@ -169,22 +182,17 @@ describe("assemble", () => {
 });
 
 describe("the rest", () => {
-  it("reads the bass of a file, and makes the free Easy from it", async () => {
-    const score = makeSong("3.4 3.4 3.4 3.4 | 5.4 5.4 5.4 5.4", {});
-    const tab = new alphaTab.exporter.Gp7Exporter().export(score, new alphaTab.Settings());
-    const bass = (await readSongBass(tab))!;
-    expect(bass.track).toBe(1);
-    expect(partKey(bass.part)).toBe(partKey(readBass(score, 1)!));
-    await makeSimpleEasy(info, bass);
-    expect(await loadVersions("song")).toMatchObject({ usd: null, levels: { easy: ruleEasy(bass.part) } });
+  it("makes the free Easy without asking anyone", async () => {
+    const part = longPart();
+    await makeSimpleEasy(info, { track: 1, part });
+    expect(await loadVersions("song")).toMatchObject({ usd: null, levels: { easy: ruleEasy(part) } });
     expect(asked).toEqual([]);
   });
 
   it("estimates more for a longer song and for more versions", () => {
-    const short = estimateVersions(longPart(16), ["solo"]);
-    const long = estimateVersions(longPart(160), ["easy", "medium", "hard", "solo"]);
-    expect(short.usd).toBeGreaterThan(0.02);
-    expect(long.usd).toBeGreaterThan(short.usd * 10);
-    expect(long.minutes).toBeGreaterThan(short.minutes);
+    const [low, high] = estimateUsd(longPart(16), ["solo"]);
+    expect(low).toBeGreaterThan(0.02);
+    expect(high).toBeGreaterThan(low);
+    expect(estimateUsd(longPart(160), ["easy", "medium", "hard", "solo"])[0]).toBeGreaterThan(low * 10);
   });
 });

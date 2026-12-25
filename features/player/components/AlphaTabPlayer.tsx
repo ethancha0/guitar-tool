@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type * as AlphaTab from "@coderline/alphatab";
 import {
   Activity,
   AudioWaveform,
+  ChartNoAxesColumnIncreasing,
   ChevronUp,
   ListMusic,
   Music,
@@ -154,6 +156,22 @@ import { SpeedStepper } from "./SpeedStepper";
 import { SyncDiagnostics } from "./SyncDiagnostics";
 import { AlignmentStatus } from "./AlignmentStatus";
 import { useSyncDiagnosticsEnabled } from "@/features/player/data/syncDiagnosticsFlag";
+import type { Level, SongVersions } from "@/features/versions/data/bars";
+import {
+  PART_NAMES,
+  existingPart,
+  fileTracks,
+  findSongBass,
+  levelOfPart,
+  partOfLevel,
+  trackOfPart,
+  versionsIn,
+} from "@/features/versions/data/parts";
+import { changeVersions } from "@/features/versions/data/playerVersions";
+import { loadVersionsToOpen, useSongVersions } from "@/features/versions/data/versionStore";
+import { useVersionsJob } from "@/features/versions/data/versionsJob";
+import { loadTab } from "@/features/versions/data/writeVersions";
+import { VersionsPanel } from "@/features/versions/components/VersionsPanel";
 
 /** Gates the console debug handles only; the panel has its own opt-in. */
 const IS_DEV = process.env.NODE_ENV !== "production";
@@ -193,6 +211,12 @@ function isEditableTarget(target: EventTarget | null): boolean {
     tag === "SELECT" ||
     target.isContentEditable
   );
+}
+
+/** The track on screen: one of the file, or a version of its bass. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function shownTrack(api: any, part: number): AlphaTab.model.Track | undefined {
+  return api?.score?.tracks[trackOfPart(api.score, part) ?? -1];
 }
 
 const NOTE_NAMES = [
@@ -374,7 +398,28 @@ export function AlphaTabPlayer({
   const [tracks, setTracks] = useState<MixerTrack[]>([]);
   const [trackNames, setTrackNames] = useState<string[]>([]);
   const [tuning, setTuning] = useState<string>("");
+  // A part number: a track of the file, or a version of its bass (`parts.ts`).
   const [selectedTrack, setSelectedTrack] = useState(0);
+  // Easier and harder versions: the song's, and those the open score has.
+  const songVersions = useSongVersions(songId);
+  const [inScore, setInScore] = useState<{
+    versions: SongVersions | null;
+    levels: Level[];
+  } | null>(null);
+  const parts = useMemo(
+    () => [
+      ...trackNames.map((label, value) => ({ value, label })),
+      ...(inScore?.levels ?? []).map((level) => ({
+        value: partOfLevel(level),
+        label: PART_NAMES[level],
+      })),
+    ],
+    [trackNames, inScore],
+  );
+  /** For reading the shown part again: only a version needs the versions. */
+  const shownVersions = levelOfPart(selectedTrack)
+    ? (inScore?.versions ?? null)
+    : null;
   // Read from localStorage after mount so the server and client agree on the
   // first render; the renderer itself is configured from the stored value.
   const [tabOnly, setTabOnlyState] = useState(false);
@@ -404,7 +449,12 @@ export function AlphaTabPlayer({
   );
 
   // Recording + calibration state
-  const [mixerOpen, setMixerOpen] = useState(false);
+  // The panel beside the score, one at a time.
+  const [panel, setPanel] = useState<
+    "mixer" | "recordings" | "versions" | null
+  >(null);
+  const togglePanel = (name: "mixer" | "recordings" | "versions") =>
+    setPanel((open) => (open === name ? null : name));
   const [diagOpen, setDiagOpen] = useState(false);
   // Development, `NEXT_PUBLIC_SYNC_DIAGNOSTICS=1`, or `?diag=1` in this browser.
   const diagEnabled = useSyncDiagnosticsEnabled();
@@ -526,10 +576,9 @@ export function AlphaTabPlayer({
     getGeneratedSyncPoints: readGeneratedSyncPoints,
   });
 
-  const renderTrack = useCallback((index: number) => {
+  const renderTrack = useCallback((part: number) => {
     const api = apiRef.current;
-    if (!api?.score) return;
-    const track = api.score.tracks[index];
+    const track = shownTrack(api, part);
     if (!track) return;
     api.renderTracks([track]);
 
@@ -563,7 +612,10 @@ export function AlphaTabPlayer({
 
     (async () => {
       try {
-        const alphaTab = await import("@coderline/alphatab");
+        const [alphaTab, versions] = await Promise.all([
+          import("@coderline/alphatab"),
+          loadVersionsToOpen(songId),
+        ]);
         if (disposed || !hostRef.current) return;
         alphaTabRef.current = alphaTab;
 
@@ -704,8 +756,7 @@ export function AlphaTabPlayer({
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         api.scoreLoaded.on((score: any) => {
           if (disposed) return;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const scoreTracks: any[] = score.tracks ?? [];
+          const scoreTracks = fileTracks(score);
           const names = scoreTracks.map(
             (t, i) => t.name || t.shortName || `Track ${i + 1}`,
           );
@@ -729,16 +780,15 @@ export function AlphaTabPlayer({
             onScoreMetaRef.current?.({ metre: `${num}/${den}` });
           }
 
-          const stored = getPreferredTrackIndex(songId);
-          const initial =
-            stored !== undefined && stored >= 0 && stored < scoreTracks.length
-              ? stored
-              : 0;
+          const stored = getPreferredTrackIndex(songId) ?? 0;
+          const initial = existingPart(score, stored) ?? 0;
+          setInScore({ versions, levels: versionsIn(score) });
           setSelectedTrack(initial);
           renderTrack(initial);
         });
 
-        api.load(base64ToBytes(tabData));
+        const tab = { bytes: base64ToBytes(tabData), versions };
+        api.renderScore(loadTab(alphaTab, tab, api.settings));
       } catch (err) {
         console.error("[AlphaTabPlayer] setup failed", err);
         if (!disposed) setStatus("error");
@@ -754,9 +804,53 @@ export function AlphaTabPlayer({
       }
       apiRef.current = null;
       alphaTabRef.current = null;
+      setInScore(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabData, songId]);
+
+  // The bass that versions are made from: once there are some, the one they
+  // came from. Read again only while the panel is there to use it.
+  const versionsOpen = panel === "versions";
+  const songBass = useMemo(() => {
+    const score = apiRef.current?.score;
+    if (!versionsOpen || !score || !inScore) return null;
+    return findSongBass(
+      score,
+      inScore.levels.length ? inScore.versions?.track : selectedTrack,
+    );
+  }, [versionsOpen, inScore, selectedTrack]);
+  const versionsJob = useVersionsJob(songId);
+  const versionsRunning = versionsJob?.state === "running";
+  // Versions that came, or failed to, while the panel was closed.
+  const [newVersions, setNewVersions] = useState(false);
+  useEffect(() => {
+    if (versionsOpen) setNewVersions(false);
+  }, [versionsOpen, inScore]);
+  const versionsDetail = versionsRunning
+    ? `${versionsJob.done}/${versionsJob.total || "…"}`
+    : versionsOpen
+      ? ""
+      : versionsJob
+        ? "not finished"
+        : newVersions
+          ? "new"
+          : "";
+
+  // Versions that were made, or came from the account, while the song is open.
+  useEffect(() => {
+    const api = apiRef.current;
+    const alphaTab = alphaTabRef.current;
+    if (!api?.score || !alphaTab || !inScore) return;
+    if (songVersions === undefined || songVersions === inScore.versions) return;
+    changeVersions(alphaTab, api, songVersions);
+    setInScore({ versions: songVersions, levels: versionsIn(api.score) });
+    setNewVersions(songVersions !== null);
+    if (!levelOfPart(selectedTrack)) return;
+    const next = existingPart(api.score, selectedTrack) ?? 0;
+    setSelectedTrack(next);
+    renderTrack(next);
+  }, [songVersions, inScore, selectedTrack, renderTrack]);
 
   // Bar → tick table for the loop section. alphaTab builds its tick cache when
   // it generates the MIDI, which is after `scoreLoaded`, so this waits for the
@@ -1142,7 +1236,8 @@ export function AlphaTabPlayer({
   // Notes follow whichever track is on screen.
   useEffect(() => {
     let cancelled = false;
-    extractTrackNotes(base64ToBytes(tabData), selectedTrack)
+    const tab = { bytes: base64ToBytes(tabData), versions: shownVersions };
+    extractTrackNotes(tab, selectedTrack)
       .then((notes: SynthNote[]) => {
         if (cancelled) return;
         synthRef.current?.setNotes(notes);
@@ -1156,7 +1251,7 @@ export function AlphaTabPlayer({
     return () => {
       cancelled = true;
     };
-  }, [tabData, selectedTrack, syncSynthPlayback]);
+  }, [tabData, selectedTrack, shownVersions, syncSynthPlayback]);
 
   // The synth is positioned by the same mapping as the cursor.
   useEffect(() => {
@@ -1463,7 +1558,7 @@ export function AlphaTabPlayer({
   const highlightBars = useCallback(
     (range: BarRange) => {
       const api = apiRef.current;
-      const staff = api?.score?.tracks?.[selectedTrack]?.staves?.[0];
+      const staff = shownTrack(api, selectedTrack)?.staves[0];
       if (!api?.highlightPlaybackRange || !staff) return;
       const beatsIn = (barNumber: number) =>
         staff.bars?.[barNumber - 1]?.voices?.[0]?.beats ?? [];
@@ -1572,13 +1667,11 @@ export function AlphaTabPlayer({
   const [setupPurpose, setSetupPurpose] = useState<"play-along" | "record">("play-along");
   // --- recorder: the Record button and the Recordings panel ---------------
   const [recordArmed, setRecordArmed] = useState(false);
-  const [recordingsOpen, setRecordingsOpen] = useState(false);
   const [recordOptionsOpen, setRecordOptionsOpen] = useState(false);
   /** Record was pressed and the input wouldn't open. */
   const [recordFailed, setRecordFailed] = useState(false);
   const tuningMidi = useMemo(() => {
-    const staff = apiRef.current?.score?.tracks?.[selectedTrack]?.staves?.[0];
-    const t: number[] = staff?.tuning ?? [];
+    const t = shownTrack(apiRef.current, selectedTrack)?.staves[0]?.tuning ?? [];
     return t.length ? [...t].reverse() : [28, 33, 38, 43];
     // The score model is stable once rendered; the track picks the tuning.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1604,6 +1697,7 @@ export function AlphaTabPlayer({
     prepare: setupOpen,
     tabData,
     selectedTrack,
+    versions: shownVersions,
     tuning: tuningMidi,
     syncMap,
     audioRef: backingAudioRef,
@@ -1623,7 +1717,7 @@ export function AlphaTabPlayer({
       setLooping(true);
       if (apiRef.current) apiRef.current.isLooping = true;
     },
-    showTrack: (index) => selectTrack(index),
+    showTrack: selectTrack,
   });
 
   // Reviewing a take: hearing back what was just played.
@@ -1676,6 +1770,7 @@ export function AlphaTabPlayer({
           speedPercent: Math.round(rate * 100),
           bars: take.bars,
           title: songInfo?.title ?? heading.title,
+          version: levelOfPart(selectedTrack),
         }),
       );
     }
@@ -1706,6 +1801,7 @@ export function AlphaTabPlayer({
     () => ({
       songId,
       song: { title: songInfo?.title ?? heading.title, artist: songInfo?.artist ?? "" },
+      version: levelOfPart(selectedTrack),
       track: pa.trackInfo,
       sync: syncMap?.diagnostics
         ? { method: syncMap.diagnostics.method, suspectRegions: syncMap.diagnostics.suspectRegions }
@@ -1716,7 +1812,7 @@ export function AlphaTabPlayer({
     }),
     // deviceKey reads the live device; the settings object changes when it does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [songId, songInfo?.title, songInfo?.artist, heading.title, pa.trackInfo, syncMap, pa.settings],
+    [songId, songInfo?.title, songInfo?.artist, heading.title, selectedTrack, pa.trackInfo, syncMap, pa.settings],
   );
 
   /** A coach button: only ever runs on the player's click. */
@@ -1782,7 +1878,7 @@ export function AlphaTabPlayer({
   // A side panel takes ~360 px from the playback bar: drop the button labels
   // until the window is wide enough for both.
   // Speed and count-in are in the mixer too, so they go first.
-  const panelOpen = mixerOpen || recordingsOpen;
+  const panelOpen = panel !== null;
   const barLabel = panelOpen ? "hidden 2xl:inline" : "hidden lg:inline";
   const recState = recordState({
     armed: recordArmed,
@@ -1804,8 +1900,7 @@ export function AlphaTabPlayer({
     cancelCountIn();
     apiRef.current?.pause();
     setRecordArmed(false);
-    setMixerOpen(false);
-    setRecordingsOpen(true);
+    setPanel("recordings");
   }, [cancelCountIn]);
 
   const openRecordSetup = () => {
@@ -1871,8 +1966,7 @@ export function AlphaTabPlayer({
     if (!recordSawPlaying.current) return;
     const t = setTimeout(() => {
       setRecordArmed(false);
-      setMixerOpen(false);
-      setRecordingsOpen(true);
+      setPanel("recordings");
     }, 400);
     return () => clearTimeout(t);
   }, [recordArmed, playing, countingIn]);
@@ -1900,7 +1994,7 @@ export function AlphaTabPlayer({
     setRecSelectedId(newestRecId);
     setRecCursor(0);
   }, [newestRecId]);
-  const cleanBass = useCleanBass(pa.recordings, recordingsOpen ? selectedRec : null);
+  const cleanBass = useCleanBass(pa.recordings, panel === "recordings" ? selectedRec : null);
   const cleanOn = pa.settings.cleanBass;
   const recPlaying =
     selectedRec !== null &&
@@ -2022,10 +2116,10 @@ export function AlphaTabPlayer({
     }
   }
 
-  function selectTrack(index: number) {
-    setSelectedTrack(index);
-    setPreferredTrackIndex(songId, index);
-    renderTrack(index);
+  function selectTrack(part: number) {
+    setSelectedTrack(part);
+    setPreferredTrackIndex(songId, part);
+    renderTrack(part);
   }
 
   function handleOffsetChange(nextMs: number) {
@@ -2180,6 +2274,8 @@ export function AlphaTabPlayer({
         : undefined;
   const seekProgress =
     durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
+  /** Changes when the sheet shows other notes, for what is drawn over it. */
+  const layoutKey = `${selectedTrack}:${shownVersions?.madeAt}:${tabOnly}:${status}`;
 
   // alphaTab prints with the on-screen colours, so a dark sheet would come out
   // as pale ink on white paper.
@@ -2249,15 +2345,34 @@ export function AlphaTabPlayer({
             {...heading}
             view="score"
             leading={
-              trackNames.length > 0 && (
-                <Select
-                  variant="glass"
-                  aria-label="Part"
-                  value={selectedTrack}
-                  onChange={selectTrack}
-                  options={trackNames.map((label, value) => ({ value, label }))}
-                  className="hidden md:inline-flex [&>button]:h-12"
-                />
+              parts.length > 0 && (
+                <>
+                  <Select
+                    variant="glass"
+                    aria-label="Part"
+                    value={selectedTrack}
+                    onChange={selectTrack}
+                    options={parts}
+                    className="hidden md:inline-flex [&>button]:h-12"
+                  />
+                  <Button
+                    variant="glass"
+                    title="Easier and harder versions"
+                    aria-label={["Versions", versionsDetail].filter(Boolean).join(", ")}
+                    aria-expanded={panel === "versions"}
+                    // Beside a panel there is only room for it on a wide window.
+                    className={cn("hidden h-12 px-4", panelOpen ? "xl:inline-flex" : "md:inline-flex")}
+                    onClick={() => togglePanel("versions")}
+                  >
+                    <ChartNoAxesColumnIncreasing className="h-5 w-5" strokeWidth={1.75} />
+                    <span className={cn("text-sm tabular-nums", barLabel)}>
+                      Versions{versionsRunning && ` ${versionsDetail}`}
+                    </span>
+                    {versionsDetail && !versionsRunning && (
+                      <span aria-hidden className="h-2 w-2 rounded-full bg-accent" />
+                    )}
+                  </Button>
+                </>
               )
             }
             actions={
@@ -2328,7 +2443,9 @@ export function AlphaTabPlayer({
                 lastResult={pa.lastResult}
                 stats={pa.stats}
                 lastPass={pa.lastPass}
-                wrongTrack={pa.bassTrack !== null && pa.bassTrack !== selectedTrack}
+                wrongTrack={
+                  pa.bassTrack !== null && pa.bassTrack !== selectedTrack && !levelOfPart(selectedTrack)
+                }
                 needsTiming={pa.needsTiming}
                 onOpenSetup={() => setSetupOpen(true)}
                 onShowBass={() => pa.bassTrack !== null && selectTrack(pa.bassTrack)}
@@ -2374,13 +2491,13 @@ export function AlphaTabPlayer({
                           }
                         : undefined
                     }
-                    layoutKey={`${selectedTrack}:${tabOnly}:${status}`}
+                    layoutKey={layoutKey}
                   />
                 )}
                 {showCounts && status === "ready" && !overlayVisible && (
                   <CountingOverlay
                     apiRef={apiRef}
-                    layoutKey={`${selectedTrack}:${tabOnly}:${status}`}
+                    layoutKey={layoutKey}
                     inkColor={scoreColors.inkColor}
                     scale={
                       scoreAppearance.scale *
@@ -2579,12 +2696,12 @@ export function AlphaTabPlayer({
                 variant="ghost"
                 aria-label={`Recordings, ${pa.recordings.length}`}
                 title="Recordings"
-                aria-expanded={recordingsOpen}
-                className={cn("hidden px-3 md:inline-flex", recordingsOpen && "bg-ink/[0.09]")}
-                onClick={() => {
-                  setMixerOpen(false);
-                  setRecordingsOpen((o) => !o);
-                }}
+                aria-expanded={panel === "recordings"}
+                className={cn(
+                  "hidden px-3 md:inline-flex",
+                  panel === "recordings" && "bg-ink/[0.09]",
+                )}
+                onClick={() => togglePanel("recordings")}
               >
                 <ListMusic className="h-5 w-5" strokeWidth={1.75} />
                 {pa.recordings.length > 0 && (
@@ -2624,12 +2741,9 @@ export function AlphaTabPlayer({
                 size="icon"
                 aria-label="Mixer"
                 title="Mixer"
-                aria-expanded={mixerOpen}
-                className={cn(mixerOpen && "bg-ink/[0.09]")}
-                onClick={() => {
-                  setRecordingsOpen(false);
-                  setMixerOpen((o) => !o);
-                }}
+                aria-expanded={panel === "mixer"}
+                className={cn(panel === "mixer" && "bg-ink/[0.09]")}
+                onClick={() => togglePanel("mixer")}
               >
                 <SlidersHorizontal className="h-5 w-5" strokeWidth={1.75} />
               </Button>
@@ -2686,7 +2800,7 @@ export function AlphaTabPlayer({
       </div>
 
       <AnimatePresence>
-        {mixerOpen && (
+        {panel === "mixer" && (
           <Mixer
             key="mixer"
             speedPercent={speedToPercent(speed)}
@@ -2732,28 +2846,45 @@ export function AlphaTabPlayer({
             synthMuted={synthMuted}
             onSynth={setSynthVol}
             onSynthMute={setSynthMuted}
-            synthTrackName={trackNames[selectedTrack]}
-            tracks={tracks}
-            shownTrackIndex={selectedTrack}
-            onShowTrack={selectTrack}
-            onClose={() => setMixerOpen(false)}
+            synthTrackName={parts.find((p) => p.value === selectedTrack)?.label}
+            parts={parts}
+            shownPart={selectedTrack}
+            onShowPart={selectTrack}
+            onClose={() => setPanel(null)}
+            versions={
+              inScore
+                ? { detail: versionsDetail, onOpen: () => setPanel("versions") }
+                : undefined
+            }
             recordings={{
               count: pa.recordings.length,
-              onOpen: () => {
-                setMixerOpen(false);
-                setRecordingsOpen(true);
-              },
+              onOpen: () => setPanel("recordings"),
               onOptions: hasBacking
                 ? () => {
                     unlockAudio();
-                    setMixerOpen(false);
+                    setPanel(null);
                     setRecordOptionsOpen(true);
                   }
                 : undefined,
             }}
           />
         )}
-        {recordingsOpen && (
+        {panel === "versions" && (
+          <VersionsPanel
+            key="versions"
+            song={{
+              id: songId,
+              title: songInfo?.title ?? heading.title,
+              artist: songInfo?.artist || null,
+            }}
+            bass={songBass}
+            versions={inScore?.levels.length ? inScore.versions : null}
+            shownPart={selectedTrack}
+            onShow={selectTrack}
+            onClose={() => setPanel(null)}
+          />
+        )}
+        {panel === "recordings" && (
           <RecordingsPanel
             key="recordings"
             recordings={pa.recordings}
@@ -2801,7 +2932,7 @@ export function AlphaTabPlayer({
             onDismissDropped={pa.clearRecordingsDropped}
             onClose={() => {
               videoAbort.current?.abort();
-              setRecordingsOpen(false);
+              setPanel(null);
             }}
           />
         )}

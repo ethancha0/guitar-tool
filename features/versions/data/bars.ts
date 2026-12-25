@@ -65,7 +65,7 @@ export interface SongVersions {
   levels: Partial<Record<Level, Bar[]>>;
   /** 1-based bars where Claude's bar broke a rule twice and a safe one stands in. */
   replaced: Partial<Record<Level, number[]>>;
-  /** What the requests cost, when Claude was asked. */
+  /** What all requests for this song have cost, or null when Claude was never asked. */
   usd: number | null;
 }
 

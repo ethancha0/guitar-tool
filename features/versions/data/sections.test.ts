@@ -26,7 +26,7 @@ describe("planSections", () => {
     expect(odd.at(-1)![1]).toBe(131);
     odd.forEach(([from, to], i) => {
       expect(to - from).toBeGreaterThanOrEqual(8);
-      expect(to - from).toBeLessThanOrEqual(25);
+      expect(to - from).toBeLessThanOrEqual(20);
       if (i) expect(from).toBe(odd[i - 1][1]);
     });
   });
@@ -51,6 +51,20 @@ describe("planSections", () => {
     // The same notes at another tempo are not the same passage.
     part.bpm.fill(90, 32);
     expect(planSections(part).map((s) => s.same)).toEqual([null, null, null]);
+  });
+
+  it("cuts a section out whole when it comes back, so it is written once", () => {
+    // Verse and chorus twice, then an ending that is short for a passage of its own.
+    const part = songOf(71, { 0: "Verse", 16: "Chorus", 32: "Verse", 48: "Chorus", 64: "Outro" }, (i) => [
+      [0, 1, i < 64 ? i % 32 : i, 4],
+    ]);
+    expect(planSections(part)).toEqual([
+      { from: 0, to: 16, same: null },
+      { from: 16, to: 32, same: null },
+      { from: 32, to: 48, same: 0 },
+      { from: 48, to: 64, same: 1 },
+      { from: 64, to: 71, same: null },
+    ]);
   });
 
   it("slices the part along with its grid and tempo", () => {

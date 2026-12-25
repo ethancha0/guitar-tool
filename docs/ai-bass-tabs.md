@@ -1,16 +1,17 @@
-# Bass tabs and difficulty versions with AI: research and plan (December 2026)
+# Bass tabs and difficulty versions with AI (December 2026)
 
 Two questions. Can the app make easy, medium, hard and solo versions of a song that already has a
 tab? And can it write the tab itself, from the recording, when there is none?
 
-**Part 1 is being built** (`features/versions`, `lib/versions`); nothing of it shows in the app yet.
-Part 2 is not started. The numbers come from trying it on real recordings. The test scripts are
-not in the repo; the method and settings are at the end.
+- **Part 1, versions of an existing tab, is built** (`features/versions`, `lib/versions`). It has
+  not been run with a real Claude key yet: see Not tested.
+- **Part 2, a tab from a recording, is not started.** The numbers there come from trying it on real
+  recordings. The test scripts are not in the repo; the method and settings are at the end.
 
 ## Short answer
 
-1. **Versions of an existing tab: yes, build this first.** Claude writes them, code checks every
-   bar. It needs no audio work, and the app can already show and play them as extra parts.
+1. **Versions of an existing tab: yes.** Claude writes them, code checks every bar. It needs no
+   audio work, and the app shows and plays them as extra parts.
 2. **A tab from a recording: yes, as a draft to correct.** Programs find the notes, then Claude
    repairs the draft. On three whole songs 95%, 86% and 70% of the notes came out right. On the last
    two, most bars still had a mistake. Before building this, try [MuScriptor][mus], which may find
@@ -20,27 +21,51 @@ not in the repo; the method and settings are at the end.
 
 ## 1. Versions of an existing tab
 
-### How
+### What it does
 
-1. Read the bass part into bars of `[slot, string, fret, length]`, 16 slots to a bar. Claude gets
-   and returns this form.
-2. Ask for one section at a time, 16 to 25 bars. A whole song in one go went wrong (see Tests).
-   A section that comes back in the song can be reused.
-3. Check every answer in code: number of bars, no overlaps (across the bar line too), the limits
-   below, hand speed. Send failures back once, then fall back to the original bar.
-4. Rate the original first, and only offer versions that differ from it. One test song was already
-   medium, so its medium version came back as the original. Songsterr rates its tracks from 1 to 5;
-   tabs from a file are all saved as `intermediate` today, so rate those from their notes.
+The Versions button next to the Part menu (on phones, a row in the Mixer) opens a panel. "Make
+versions" has Claude write them in the background, while the song can go on playing. "Only a simple
+Easy, free" makes Easy by rule, without Claude. Each version can be made again on its own.
 
-| Version | Notes in a bar | Notes start on | Frets | In words |
-| --- | --- | --- | --- | --- |
-| Easy | up to 4 | beats | 0 to 5 | Mostly the root of each chord. Keep the stops. |
-| Medium | up to 8 | eighths | 0 to 9 | The original's rhythm and best-known moves, without what is awkward |
-| Hard | up to 14 | sixteenths | 0 to 14 | The original's groove plus fills, octaves and approach notes |
-| Solo | up to 14 | sixteenths | 0 to 20 | A melody with phrases and rests over the same chords |
+A version is one more part of the song. The Part menu, score, counting, synth, loops, printing, Play
+Along and recordings treat it like any other. Practice has its own Version menu and keeps a best
+score for each. The coach plans each version as a song of its own, and the progress page draws it
+separately.
 
-**Fast songs.** These limits count notes in a bar. At 194 bpm, eighths already come 6.5 a second, so
-Medium also needs a limit per second. Not tried yet.
+### Files
+
+| File | Holds |
+| --- | --- |
+| `features/versions/data/bars.ts` | The form everything uses: bars of `[slot, string, fret, length]` |
+| `readBass.ts`, `writeVersions.ts` | From a loaded score to bars, and from bars to extra tracks |
+| `parts.ts` | Part numbers, and which track belongs to which part |
+| `playerVersions.ts` | Adds versions to a song that is already open |
+| `rules.ts`, `easyRules.ts` | The limits and checks. Easy by rule, and the bars that stand in for bad ones |
+| `sections.ts`, `versionsJob.ts` | Cuts the song into passages, asks for them, puts them together |
+| `versionStore.ts`, `accountVersions.ts` | The copy on this device, and the one in the account |
+| `lib/versions/prompt.ts`, `arrange.ts` | The prompt, and the call with its checks. Server only |
+| `app/api/versions/route.ts` | One passage per request, behind sign-in and the monthly cap |
+
+### How a version is made
+
+1. Read the bass into bars, 16 slots to a 4/4 bar. Bars with triplets get 3, 6 or 12 slots to a
+   quarter note instead of 4.
+2. Rate the original from its notes, and leave out the level it already has.
+3. Cut the song into passages of about 16 bars, 20 at most, at the section names in the tab. Four are
+   asked for at a time. A section that comes back bar for bar is written once.
+4. Check every bar in code. Bars that break a rule go back to Claude once, with the reason. What is
+   still wrong becomes a safe bar: the original if it fits the level, else one made by rule. The
+   panel says which bars those are.
+5. Put the passages together and check the joins again.
+
+| Version | Notes in a 4/4 bar | Notes a second | Notes start on | Frets | In words |
+| --- | --- | --- | --- | --- | --- |
+| Easy | up to 4 | up to 3.4 | beats (every other beat in very fast songs) | 0 to 5 | Mostly the root of each chord. Keep the stops. |
+| Medium | up to 8 | up to 6.7 | eighths | 0 to 9 | The original's rhythm and best-known moves, without what is awkward |
+| Hard | up to 14 | up to 10 | sixteenths, triplets | 0 to 14 | The original's groove plus fills, octaves and approach notes |
+| Solo | up to 14 | up to 10 | sixteenths, triplets | 0 to 20 | A melody with phrases and rests over the same chords |
+
+Hard may always be as busy and as high as the original.
 
 **Hand speed.** Four frets fit under the hand. Past that, allow 25 frets a second, counted from the
 start of one note to the start of the next. An open string in between frees the hand. In the two
@@ -51,31 +76,33 @@ held over the bar line. Don't demand a note on beat 1, because rock pushes it. L
 to 4 notes when the tempo makes them faster than 9 a second. Chord names help little: Claude reads
 the harmony from the bass line.
 
-**Easy without Claude.** Plain rules also work: take the note the original plays on each beat and
-move it into the first five frets. It is free and instant. It loses the stops, which Claude keeps.
+### What the code depends on
 
-### Where it goes in the app
+- **The Guitar Pro file never changes.** `align/gp-to-midi.mjs` plays every track as the reference for
+  syncing, so extra bass tracks would spoil it. Versions are stored beside the file and added to the
+  score in memory each time it is read (`loadTab`).
+- **Part numbers are saved**, with recordings and as the part last shown. Parts of the file are 0 and
+  up, versions always 1000 to 1003. Where only the file's own tracks are meant, use `fileTracks(score)`
+  and not `score.tracks`.
+- **Versions belong to one exact bass part** (`partKey`: tuning, notes, grid). With another tab they
+  no longer fit and are left out. The song then shows its bass.
+- **An open song must not stop.** alphaTab's `renderScore` and `loadMidiForScore` go back to the
+  start, so `playerVersions.ts` swaps only the private `_tickCache` that the cursor reads. Check this
+  after every alphaTab update; its test compares the result with a fresh load.
+- **New bars, beats and notes need ids of their own.** A file counts from 0, and so does anything
+  loaded beside it. With the same ids an export mixed the first three tracks with the versions.
+- **Time.** A request may run for 300 seconds and gives up at 280. A passage that runs out of time is
+  asked for again as two halves. The route sends a space every 10 seconds, because Safari drops a
+  connection that is silent for a minute.
+- **Money.** Finished passages are kept until all are done, so a stop, a reload or a failure doesn't
+  pay for them twice. The cost counts towards the coach's monthly cap (`COACH_MONTHLY_CAP_USD`).
+- **The model** (`VERSIONS_MODEL`) needs an Anthropic account that keeps data for 30 days. If it
+  declines a request, the API tries another model by itself (`fallbacks`).
+- **In the account**, versions are a `versions-<time>.json` in the song's folder in Storage. The newest
+  wins, whole. `supabase/schema.sql` did not have to change.
 
-- **The Claude call exists already.** `structuredCall` in `lib/coach/claude.ts` asks for strict JSON
-  and reports what was used, so `recordUsage` can add it to the coach's meter. The key is the
-  coach's `ANTHROPIC_API_KEY`. Its `guard` only says yes or no, so do step 3 on the reply
-  afterwards, where the reasons can go back to Claude. Keep `requireUser` in front of the route.
-- **One request took 32 to 76 seconds** for 16 to 25 bars and two to four versions. Set the timeout
-  for that, and ask for sections at the same time.
-- Versions are extra tracks, so the Part menu, the score, counting and playback work as they are.
-  Tried in the browser with the original and four versions.
-- **Keep the original file as it is** and store the versions beside it. `align/gp-to-midi.mjs` plays
-  every track as the reference for syncing, so extra bass tracks would spoil it.
-- `convertRevisionToGp7` in `lib/songsterr/gp7.ts` can write the versions as they are. To show them
-  with the song, load both files with alphaTab, `addTrack`, and export with `Gp7Exporter`.
-  **Give the new bars, voices, beats and notes new ids first.** Both files count from 0, and without
-  this the export mixed the first three tracks with the versions. With it, all 12 tracks of a test
-  song read back the same.
-- Put versions after the original tracks. `pickBassTrackIndex` then still finds the original.
-- `AlphaTabPlayer.tsx` sets `wrongTrack` for any track but that one, so Play Along says "This part is
-  not the bass" on a version. It has to accept versions.
-- `PracticeStage.tsx` always takes the original bass, so it needs a choice of version.
-- Recordings are saved by song and track number. A version must keep its number.
+To try all of it without paying, start the app with `ANTHROPIC_BASE_URL` set to a small server that
+answers like the Messages API, and any text as the key.
 
 ## 2. A tab from a recording
 
@@ -134,7 +161,7 @@ sixteenth with the right pitch.
 
 ### Versions
 
-All written by a mid-size Claude model on the first try, without seeing any check results.
+First tries, by a mid-size Claude model, without seeing any check results:
 
 | Passage | Versions | Result |
 | --- | --- | --- |
@@ -147,7 +174,23 @@ All written by a mid-size Claude model on the first try, without seeing any chec
 On the J-pop song and the melodic line, every note on beats 1 and 3 of the easy, medium and hard
 versions belongs to the chord. In the solos it is 88% to 96%.
 
+Then the prompt the app uses, answered by a bigger model and put through the app's own checks. No bar
+was missing, none broke a rule, and none had to be replaced:
+
+| Passage | Notes a bar: original | Easy | Medium | Hard | Solo |
+| --- | --- | --- | --- | --- | --- |
+| Fast rock, 194 bpm, 20 bars | 6.1 | 3.6 | 5.0 | 7.7 | 5.2 |
+| Shuffle in triplets, 13 bars | 7.5 | 3.7 | 5.9 | 8.9 | 6.7 |
+| J-pop, 16 bars | 7.3 | 3.7 | 6.6 | 10.4 | 7.1 |
+| Slow ballad, already easy, 16 bars | 1.3 | | 5.4 | 8.1 | 6.0 |
+
+On beat 1, easy, medium and hard play the root of the chord in every bar that was checked.
+
 Whether a solo **sounds** good was not judged. Only rules were checked.
+
+The app itself was run in a browser with a made-up song and a stand-in for Claude: versions arriving
+and being switched while the song plays, Play Along, a Practice run, the coach, printing, a stop, a
+reload, failures, no key, and phone size.
 
 ### Finding the notes
 
@@ -193,25 +236,38 @@ Each cell is the share of notes right, then how many bars came out exactly right
 ## What did not help
 
 - Letting similar bars vote in plain code. It made the draft worse than leaving it alone.
+- A whole song in one request, and passages over 20 bars: the first loses count of the bars, the
+  second may not be written in time.
 - `htdemucs_ft`, four times slower, for the same result.
 - A rule that lifts notes by an octave, and a shortest note tied to the tempo: better on some songs,
   worse on others.
 
 ## Cost
 
-Running our own job is free: GitHub does not charge public repos for standard runners. Claude's part
-was not measured. From how long the answers took, at list prices and paid once per song:
+**Versions.** The panel shows an estimate before it starts: about $1 to $3 for a song of 100 bars
+without repeats, all four versions. The length of the answers is measured, but how long Claude thinks
+first is a guess (1.5 to 4 times the answer, `estimateUsd`). After the first real songs, compare it
+with "These cost $…" in the panel and correct it.
 
-- the versions, by a mid-size model: well under a dollar
-- the repair of a draft: about 10 to 20 cents by a mid-size model, $1 to $3 by a bigger one
+**A tab from a recording.** Running our own job is free: GitHub does not charge public repos for
+standard runners. The repair was not measured. From how long the answers took, at list prices and paid
+once per song: about 10 to 20 cents by a mid-size model, $1 to $3 by a bigger one.
 
 ## Not tested
 
+Versions:
+
+- A real call to Claude from the app: how long a passage takes, what it costs, how often a bar has to
+  be replaced.
+- How the solos sound.
+- The copy in a real Supabase account. The tests use a stand-in.
+- Safari and a real phone.
+- Guitar Pro files made by other programs. Only files from our own converter and alphaTab were tried.
+
+A tab from a recording:
+
 - Loud, distorted modern mixes, slap and ghost notes, five strings, songs that change tempo.
-- Triplets, shuffle, and bars that are not 4/4. Both parts count 16 steps to a bar, so these need
-  another grid.
-- Adding versions to Guitar Pro files made by other programs. Only a file from our own converter
-  was tried.
+- Triplets, shuffle, and bars that are not 4/4. The test scripts count 16 steps to a bar.
 
 **Before building part 2,** take about three songs with a trusted tab: driving eighths, slap or ghost
 notes, and a drummer who doesn't play to a click. Compare three drafts of each: MuScriptor's, ours,

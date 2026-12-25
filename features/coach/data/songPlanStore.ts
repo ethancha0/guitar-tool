@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LEVELS, type Level } from "@/features/versions/data/bars";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { dayOf, emptyPlan, parsePlan, partsFromTab, songBars, songView, type SongBars, type SongPlan, type SongView } from "./songPlan";
 import type { TabSong } from "./useCoachSession";
@@ -66,13 +67,17 @@ async function saveRemote(songId: string, plan: SongPlan): Promise<void> {
   }
 }
 
+/** A version of a song is learned on its own, so it has a plan of its own. */
+const planId = (songId: string, version: Level | null | undefined) => (version ? `${songId}:${version}` : songId);
+
 /** Called when a song is deleted. */
 export async function deleteSongPlan(songId: string): Promise<void> {
-  const { [songId]: gone, ...rest } = readAll();
-  if (gone !== undefined) writeAll(rest);
+  const ids = [null, ...LEVELS].map((version) => planId(songId, version));
+  const all = readAll();
+  if (ids.some((id) => id in all)) writeAll(Object.fromEntries(Object.entries(all).filter(([id]) => !ids.includes(id))));
   const acct = await signedIn();
   if (!acct) return;
-  const { error } = await acct.supabase.from("coach_song_plans").delete().eq("song_id", songId);
+  const { error } = await acct.supabase.from("coach_song_plans").delete().in("song_id", ids);
   if (error) throw error;
 }
 
@@ -90,7 +95,7 @@ export interface SongPlanHandle {
 /** The plan of the open song, or null while there's no song or it's still loading. */
 export function useSongPlan(open: TabSong | null): SongPlanHandle | null {
   const song = useMemo(() => (open ? songBars(open.tab) : null), [open]);
-  const id = open?.id ?? null;
+  const id = open && planId(open.id, open.tab.version);
   const [loaded, setLoaded] = useState<{ id: string; plan: SongPlan } | null>(null);
   const ref = useRef<{ id: string; plan: SongPlan } | null>(null);
   const canSave = useRef(false);

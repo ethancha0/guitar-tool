@@ -85,6 +85,18 @@ export async function loadVersions(songId: string): Promise<SongVersions | null>
   return known.get(songId) ?? remember(songId, isSongVersions(stored) ? stored : null);
 }
 
+const OPEN_WAIT_MS = 2000;
+
+/**
+ * As {@link loadVersions}, for a song that is being opened, which does not wait
+ * for a database that hangs. Late versions come through {@link useSongVersions}.
+ */
+export const loadVersionsToOpen = (songId: string): Promise<SongVersions | null> =>
+  Promise.race([
+    loadVersions(songId),
+    new Promise<null>((resolve) => setTimeout(resolve, OPEN_WAIT_MS, null)),
+  ]);
+
 /** Keeps new versions. They are shown even where the browser refuses to store them. */
 export async function saveVersions(songId: string, versions: SongVersions, onAccount: boolean): Promise<void> {
   remember(songId, versions);
@@ -116,8 +128,9 @@ export async function deleteVersions(songId: string): Promise<void> {
 
 /** A song that moves into the account gets a new id; its versions go with it. */
 export async function moveVersions(from: string, to: string): Promise<void> {
-  const versions = await loadVersions(from);
+  const [versions, drafts] = [await loadVersions(from), await loadDrafts(from)];
   if (versions) await saveVersions(to, versions, true);
+  if (Object.keys(drafts).length) await saveDrafts(to, drafts);
   remember(from, null);
   await Promise.all([backend.remove(from), backend.remove(draftKey(from))]);
 }

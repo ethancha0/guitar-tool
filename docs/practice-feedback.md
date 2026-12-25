@@ -208,6 +208,8 @@ are saved as a session.
 - **No audio is uploaded.** The plan asked for takes in Supabase Storage; that
   breaks the rule that audio never leaves the device, so `audio_path` is always
   null. Changing that is the owner's decision.
+- A session on an easy, medium, hard or solo version of a song says so in
+  `scores.version`. The progress page draws each version as a song of its own.
 - Deleting a song deletes its sessions (`deleteSong.ts`).
 - The chart is two small charts stacked, not one with two y-axes: % and BPM have
   different scales. Hover shows the session; "Show as table" lists them.

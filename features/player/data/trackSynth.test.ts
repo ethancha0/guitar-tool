@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { partKey, type SongVersions } from "@/features/versions/data/bars";
+import { partOfLevel } from "@/features/versions/data/parts";
+import { readBass } from "@/features/versions/data/readBass";
 import { buildTempoMap, extractTrackTab, readScoreTempo, tickToSec } from "./trackSynth";
 
 const DIVISION = 960; // ticks per quarter note (alphaTab default)
@@ -172,6 +175,33 @@ describe("extractTrackTab on small tabs", () => {
     expect(swungBars).toContain(true);
     expect(swungBars).toContain(false);
     inBar.forEach((t, i) => expect(t).toBeCloseTo(swungBars[i] ? 1 / 3 : 0.25, 3));
+  });
+
+  it("gives the notes of a version, and of the bass when the version is gone", async () => {
+    const bytes = await gp(`${BASS} :4 3.4 3.4 3.4 3.4 | :1 r |`);
+    const alphaTab = await import("@coderline/alphatab");
+    const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, new alphaTab.Settings());
+    const versions: SongVersions = {
+      v: 1,
+      madeAt: 1,
+      track: 0,
+      part: partKey(readBass(score, 0)!),
+      levels: { solo: [[[0, 4, 5, 6], [6, 3, 7, 2]], []] },
+      replaced: {},
+      usd: null,
+    };
+    const solo = await extractTrackTab({ bytes, versions }, partOfLevel("solo"));
+    expect(solo).toMatchObject({ trackName: "Bass solo", version: "solo", stringCount: 4, barCount: 2 });
+    expect(solo.notes.map((n) => [n.scoreTime, n.string, n.fret, n.midi])).toEqual([
+      [0, 4, 5, 48],
+      [0.75, 3, 7, 45],
+    ]);
+    expect((await extractTrackTab({ bytes, versions }, partOfLevel("easy"))).notes).toHaveLength(4);
+    const gone = await extractTrackTab(bytes, partOfLevel("solo"));
+    expect(gone).toMatchObject({ trackName: "Bass", version: null });
+    expect(gone.notes).toHaveLength(4);
+    expect((await extractTrackTab({ bytes, versions }, 0)).notes).toHaveLength(4);
+    expect((await extractTrackTab(bytes, 7)).notes).toEqual([]);
   });
 
   it("keeps muted x notes, flagged", async () => {

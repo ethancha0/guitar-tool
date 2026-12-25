@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import type { DrillId } from "@/features/drills/data/drills";
 import { DRILL_IDS } from "@/features/drills/data/drills";
 import type { Grade, TakeAnalysis } from "@/features/player/data/playAlong/takeAnalysis";
+import type { Level } from "@/features/versions/data/bars";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 
 export interface CheckScore {
@@ -39,6 +40,8 @@ export interface SessionScores {
   bars: { from: number; to: number } | null;
   /** Songs: the title, so progress reads without the library. */
   title: string | null;
+  /** Songs: the version of the tab that was played. Not there for the tab itself. */
+  version?: Level;
 }
 
 /** One note, as the plan lists it: compact, for the coach and later charts. */
@@ -86,6 +89,7 @@ export function sessionFromAnalysis(a: TakeAnalysis, opts: {
   fingerGapDb?: number | null;
   bars?: { from: number; to: number } | null;
   title?: string | null;
+  version?: Level | null;
   now?: number;
 }): PracticeSession {
   const t = a.checks.timing;
@@ -108,6 +112,7 @@ export function sessionFromAnalysis(a: TakeAnalysis, opts: {
       fingerGapDb: opts.fingerGapDb ?? null,
       bars: opts.bars ?? null,
       title: opts.title ?? null,
+      ...(opts.version && { version: opts.version }),
     },
     notes: a.notes.slice(0, MAX_SESSION_NOTES).map((n) => ({
       expectedMs: Math.round((n.dueSec - first) * 1000),

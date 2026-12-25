@@ -25,8 +25,8 @@ When the attempt has a take, its measurements join in (see
   notes, misses, timing patterns) claimed the focus. Touch adds a "Try
   <drill>" button (`open_drill`), except on a loop pass, and never inside a drill.
 - `report.ts` adds `sound` (the summary and at most 12 standout notes, plus the
-  suggested drill) and `history` (the last 10 sessions of this song or drill,
-  from before this visit). Both are optional and checked in `isAttemptReport`.
+  suggested drill) and `history` (the last 10 sessions of this drill, or of this
+  version of the song, from before this visit). Both are optional and checked in `isAttemptReport`.
 - The tip request **waits up to 2.5 s** for the take's numbers
   (`SOUND_WAIT_MS` in `useQuickTip.ts`), since a take is handed over 1 s after
   stopping. After that it is sent without `sound`, and the local tip stands.

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useAllSongs } from "@/features/library/data/songStore";
 import { DRILLS } from "@/features/drills/data/drills";
+import { versionTitle } from "@/features/versions/data/parts";
 import { usePracticeSessions, type PracticeSession } from "../data/practiceSessions";
 import { ProgressChart, sessionDate } from "./ProgressChart";
 
@@ -21,14 +22,15 @@ export function ProgressOverview() {
 
   const groups = new Map<string, Group>();
   for (const s of sessions) {
-    const key = s.drill ? `drill:${s.drill}` : `song:${s.songId}`;
+    const { version } = s.scores;
+    const key = s.drill ? `drill:${s.drill}` : `song:${s.songId}:${version ?? ""}`;
     const g =
       groups.get(key) ??
       (s.drill
         ? { key, title: `${DRILLS[s.drill].title} drill`, href: `/drills/${s.drill}`, sessions: [] }
         : {
             key,
-            title: titles.get(s.songId!) ?? s.scores.title ?? "A song",
+            title: versionTitle(titles.get(s.songId!) ?? s.scores.title ?? "A song", version),
             href: `/player/${s.songId}`,
             sessions: [],
           });

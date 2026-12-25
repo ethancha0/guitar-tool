@@ -28,6 +28,13 @@ describe("sessionFromAnalysis", () => {
     expect(sanitizeSession(JSON.parse(JSON.stringify(s)))).toEqual(s);
   });
 
+  it("knows which version of the song was played", () => {
+    const easy = sessionFromAnalysis(take(), { songId: "abc", bpm: 60, version: "easy" });
+    expect(easy.scores.version).toBe("easy");
+    expect(sanitizeSession(JSON.parse(JSON.stringify(easy)))).toEqual(easy);
+    expect(sessionFromAnalysis(take(), { songId: "abc", bpm: 60, version: null }).scores).not.toHaveProperty("version");
+  });
+
   it("belongs to a song or a drill, never both", () => {
     const s = sessionFromAnalysis(take(), { drill: "the-shift", songId: "abc", bpm: 60 });
     expect(s.songId).toBeNull();

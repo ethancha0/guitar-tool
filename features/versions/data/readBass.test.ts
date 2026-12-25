@@ -1,25 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { findBassPart, readBass } from "./readBass";
+import { readBass } from "./readBass";
+import { findSongBass } from "./parts";
 import { song } from "./testSong";
 
 const NOTE = ":1 3.4";
 const read = (bars: string, options = {}) => readBass(song(bars, options), 1)!;
 
-describe("findBassPart", () => {
+describe("findSongBass", () => {
   it("finds the bass, not the guitar", () => {
-    expect(findBassPart(song(NOTE))).toBe(1);
+    const score = song(NOTE);
+    expect(findSongBass(score)).toEqual({ track: 1, part: readBass(score, 1) });
   });
 
   it("keeps the part on screen only when that is a bass", () => {
     const score = song(NOTE);
-    expect(findBassPart(score, 0)).toBe(1);
-    expect(findBassPart(score, 1)).toBe(1);
+    expect(findSongBass(score, 0)?.track).toBe(1);
+    expect(findSongBass(score, 1)?.track).toBe(1);
   });
 
   it("takes a five-string part when it is a bass, and never a six-string guitar", () => {
     const five = { tuning: "g2 d2 a1 e1 b0" };
-    expect(findBassPart(song(NOTE, five))).toBe(1);
-    expect(findBassPart(song(NOTE, { ...five, name: "Lead", program: 30 }))).toBeNull();
+    expect(findSongBass(song(NOTE, five))?.track).toBe(1);
+    expect(findSongBass(song(NOTE, { ...five, name: "Lead", program: 30 }))).toBeNull();
   });
 });
 

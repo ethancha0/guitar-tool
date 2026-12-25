@@ -14,6 +14,8 @@ import { hydrateSupabaseSong } from "@/features/library/data/supabaseSongStore";
 import { useCamera } from "@/features/player/data/playAlong/useCamera";
 import { extractTrackTab } from "@/features/player/data/trackSynth";
 import { pickBassTrackIndex } from "@/features/practice/data/buildChart";
+import { levelOfPart, versionTitle } from "@/features/versions/data/parts";
+import { loadVersions } from "@/features/versions/data/versionStore";
 import { cn } from "@/lib/cn";
 import { expandGhosts, stringName } from "../data/exercise";
 import { DEFAULT_SETUP, loadSetup, loadWeakSpots, saveSetup, type CoachSetup } from "../data/coachStore";
@@ -112,9 +114,10 @@ export function CoachStage() {
       }
       if (cancelled) return;
       const bytes = base64ToBytes(tabData);
-      const track = getPreferredTrackIndex(song.id) ?? (await pickBassTrackIndex(bytes)) ?? 0;
-      const tab = await extractTrackTab(bytes, track);
-      if (!cancelled) coach.setSong({ id: song.id, title: song.title, tab });
+      const part = getPreferredTrackIndex(song.id) ?? (await pickBassTrackIndex(bytes)) ?? 0;
+      const versions = levelOfPart(part) ? await loadVersions(song.id) : null;
+      const tab = await extractTrackTab({ bytes, versions }, part);
+      if (!cancelled) coach.setSong({ id: song.id, title: versionTitle(song.title, tab.version), tab });
     })()
       .catch((err) => {
         console.error("[coach] could not load the tab", err);

@@ -28,11 +28,14 @@ import { useCoachChat } from "@/features/player/data/playAlong/useCoachChat";
 import type { SoundTip } from "@/features/player/data/playAlong/soundTip";
 import type { TakeAnalysis } from "@/features/player/data/playAlong/takeAnalysis";
 import { usePracticeSessions } from "@/features/progress/data/practiceSessions";
+import type { Level } from "@/features/versions/data/bars";
 
 /** What the coach tells Claude about the song and setup, beyond the attempt. */
 export interface CoachContext {
   songId: string;
   song: { title: string; artist: string };
+  /** The version of the tab on screen, or null for the tab itself. */
+  version: Level | null;
   track: TrackInfo | null;
   sync: ReportContext["sync"];
   timingWindow: TimingWindow;
@@ -95,8 +98,11 @@ export function CoachCard({
   const [visitStart] = useState(() => Date.now());
   const saved = usePracticeSessions({ songId: coach.songId });
   const history = useMemo(
-    () => saved.sessions.filter((x) => x.createdAt < visitStart),
-    [saved.sessions, visitStart],
+    () =>
+      saved.sessions.filter(
+        (x) => x.createdAt < visitStart && (x.scores.version ?? null) === coach.version,
+      ),
+    [saved.sessions, visitStart, coach.version],
   );
   const patterns = useMemo(
     () =>

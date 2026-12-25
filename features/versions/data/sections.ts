@@ -18,8 +18,11 @@ export interface Section {
 }
 
 const IDEAL = 16;
-const MOST = 25;
+/** Four versions of more bars than this might not be written in the time a request has. */
+const MOST = 20;
 const FEWEST = 8;
+/** What it is worth not to write a bar again, against the costs in `sectionCost`. */
+const REPEATED_BAR = 0.5;
 /** This many bars without the bass are left out, not arranged. */
 const LONG_REST = 4;
 
@@ -33,7 +36,12 @@ function sectionCost(from: number, length: number, named: Set<number>, start: nu
 }
 
 /** The cheapest way to cut bars `start` to `end`: at section names, else every 4 bars. */
-function cut(start: number, end: number, named: Set<number>): [number, number][] {
+function cut(
+  start: number,
+  end: number,
+  named: Set<number>,
+  repeats: (from: number, to: number) => boolean,
+): [number, number][] {
   const cost = [0];
   const cameFrom = [0];
   for (let to = start + 1; to <= end; to++) {
@@ -41,6 +49,7 @@ function cut(start: number, end: number, named: Set<number>): [number, number][]
     for (let from = Math.max(start, to - MOST); from < to; from++) {
       let own = sectionCost(from, to - from, named, start);
       if (to !== end && !named.has(to) && (to - from) % 4) own += 4;
+      if (repeats(from, to)) own -= (to - from) * REPEATED_BAR;
       if (cost[from - start] + own < cost[to - start]) {
         cost[to - start] = cost[from - start] + own;
         cameFrom[to - start] = from;
@@ -70,15 +79,28 @@ export function planSections(part: BassPart): Section[] {
   }
   if (start !== null) ranges.push([start, lastPlayed + 1]);
 
+  const bars = part.bars.map((bar, i) => JSON.stringify([bar, part.grids[i], part.bpm[i]]));
+  const keyOf = (from: number, to: number) => bars.slice(from, to).join();
+
+  // A chorus that comes back bar for bar is cut out whole each time: it is then
+  // written once, and stays the same for the player.
+  const marks = [...new Set([...named, ...ranges.flat()])];
+  const times = new Map<string, number>();
+  for (const from of marks) {
+    for (const to of marks) {
+      if (to - from < FEWEST || to - from > MOST) continue;
+      const key = keyOf(from, to);
+      times.set(key, (times.get(key) ?? 0) + 1);
+    }
+  }
+  const repeats = (from: number, to: number) =>
+    marks.includes(from) && marks.includes(to) && (times.get(keyOf(from, to)) ?? 0) > 1;
+
   const seen = new Map<string, number>();
   return ranges
-    .flatMap(([from, to]) => cut(from, to, named))
+    .flatMap(([from, to]) => cut(from, to, named, repeats))
     .map(([from, to], index) => {
-      const key = JSON.stringify([
-        part.bars.slice(from, to),
-        part.grids.slice(from, to),
-        part.bpm.slice(from, to),
-      ]);
+      const key = keyOf(from, to);
       const same = seen.get(key) ?? null;
       if (same === null) seen.set(key, index);
       return { from, to, same };

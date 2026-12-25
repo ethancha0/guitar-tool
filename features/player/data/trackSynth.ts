@@ -16,6 +16,9 @@
  * chasing it.
  */
 
+import type { Level } from "@/features/versions/data/bars";
+import { existingPart, levelOfPart, trackOfPart } from "@/features/versions/data/parts";
+import { loadTab, type TabSource } from "@/features/versions/data/writeVersions";
 import type { SyncMap } from "./syncMap";
 import { getAudioContext, unlockAudio } from "./audioEngine";
 
@@ -77,6 +80,8 @@ export interface TrackTab {
   timeSignatures: Array<{ fromBar: number; sig: string }>;
   /** Named sections written in the file ("Intro", "Chorus"), by 1-based first bar. */
   sections?: Array<{ fromBar: number; name: string }>;
+  /** Set when these are the notes of a version of the bass. */
+  version?: Level | null;
 }
 
 // --- extraction --------------------------------------------------------------
@@ -151,24 +156,24 @@ export function tickToSec(segments: TempoSegment[], tick: number): number {
 }
 
 /**
- * Notes of one track, on the score timeline. Uses alphaTab's MIDI generator so
+ * Notes of one part, on the score timeline. Uses alphaTab's MIDI generator so
  * tick→time (including tempo changes) matches playback exactly.
+ *
+ * `part` is a track of the file, or one of the song's versions (`parts.ts`).
  */
-export async function extractTrackNotes(
-  gpBytes: Uint8Array,
-  trackIndex: number,
-): Promise<SynthNote[]> {
-  return (await extractTrackTab(gpBytes, trackIndex)).notes;
+export async function extractTrackNotes(tab: TabSource, part: number): Promise<SynthNote[]> {
+  return (await extractTrackTab(tab, part)).notes;
 }
 
 /** As {@link extractTrackNotes}, plus the tab geometry needed to draw a staff. */
-export async function extractTrackTab(
-  gpBytes: Uint8Array,
-  trackIndex: number,
-): Promise<TrackTab> {
+export async function extractTrackTab(tab: TabSource, part: number): Promise<TrackTab> {
   const alphaTab = await import("@coderline/alphatab");
   const settings = new alphaTab.Settings();
-  const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(gpBytes, settings);
+  const score = loadTab(alphaTab, tab, settings);
+  const track = score.tracks[trackOfPart(score, part) ?? -1];
+  if (!track) {
+    return { notes: [], stringCount: 6, trackName: null, barCount: 0, timeSignatures: [] };
+  }
   const midi = new alphaTab.midi.MidiFile();
   const gen = new alphaTab.midi.MidiFileGenerator(
     score,
@@ -176,11 +181,6 @@ export async function extractTrackTab(
     new alphaTab.midi.AlphaSynthMidiFileHandler(midi),
   );
   gen.generate();
-
-  const track = score.tracks[trackIndex];
-  if (!track) {
-    return { notes: [], stringCount: 6, trackName: null, barCount: 0, timeSignatures: [] };
-  }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const lookupBars: any[] = (gen.tickLookup as any).masterBars;
@@ -276,6 +276,7 @@ export async function extractTrackTab(
     barCount: score.masterBars.length,
     timeSignatures,
     sections,
+    version: levelOfPart(existingPart(score, part) ?? part),
   };
 }
 

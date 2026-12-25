@@ -15,6 +15,9 @@ import {
   type SynthNote,
 } from "@/features/player/data/trackSynth";
 import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
+import type { Level } from "@/features/versions/data/bars";
+import { fileTracks, versionsIn } from "@/features/versions/data/parts";
+import { loadTab, type TabSource } from "@/features/versions/data/writeVersions";
 import type { Lane, PracticeChart, PracticeNote } from "../types/practice";
 
 export class UnsupportedTrackError extends Error {}
@@ -37,12 +40,20 @@ const GM_BASS_PROGRAM_MAX = 39;
  * track qualifies at all.
  */
 export async function pickBassTrackIndex(gpBytes: Uint8Array): Promise<number | null> {
-  const alphaTab = await import("@coderline/alphatab");
-  const settings = new alphaTab.Settings();
-  const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(gpBytes, settings);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const tracks: any[] = score.tracks ?? [];
+  return (await practiceParts(gpBytes)).bass;
+}
 
+/** What rhythm practice can play from a tab: its bass, and the versions made of it. */
+export async function practiceParts(
+  tab: TabSource,
+): Promise<{ bass: number | null; levels: Level[] }> {
+  const alphaTab = await import("@coderline/alphatab");
+  const score = loadTab(alphaTab, tab, new alphaTab.Settings());
+  return { bass: bassIndex(fileTracks(score)), levels: versionsIn(score) };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function bassIndex(tracks: any[]): number | null {
   let bestIndex: number | null = null;
   let bestScore = -Infinity;
   for (let i = 0; i < tracks.length; i++) {
@@ -71,13 +82,10 @@ export async function pickBassTrackIndex(gpBytes: Uint8Array): Promise<number | 
   return bestIndex;
 }
 
-export async function buildChart(
-  gpBytes: Uint8Array,
-  trackIndex: number,
-): Promise<PracticeChart> {
+export async function buildChart(tab: TabSource, part: number): Promise<PracticeChart> {
   const [{ notes, stringCount }, timeline] = await Promise.all([
-    extractTrackTab(gpBytes, trackIndex),
-    extractScoreTimeline(gpBytes),
+    extractTrackTab(tab, part),
+    extractScoreTimeline(tab instanceof Uint8Array ? tab : tab.bytes),
   ]);
 
   if (stringCount > 4) {

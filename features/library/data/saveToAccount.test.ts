@@ -86,6 +86,28 @@ describe("saveSongToAccount", () => {
     );
   });
 
+  it("takes the song's versions along, and the passages of a job it stops", async () => {
+    const { saveSongToAccount } = await load();
+    const store = await import("@/features/versions/data/versionStore");
+    const kept = new Map<string, unknown>();
+    store.setVersionsBackend({
+      get: async (key) => kept.get(key),
+      put: async (key, value) => void kept.set(key, value),
+      remove: async (key) => void kept.delete(key),
+    });
+    const versions = { v: 1 as const, madeAt: 1, track: 1, part: "x", levels: { easy: [[]] }, replaced: {}, usd: 1 };
+    const drafts = { passage: { levels: {}, replaced: {}, usd: 0.5 } };
+    await store.saveVersions("monster", versions, false);
+    await store.saveDrafts("monster", drafts);
+
+    const id = await saveSongToAccount("monster");
+
+    expect(await store.loadVersions(id)).toEqual(versions);
+    expect(await store.loadDrafts(id)).toEqual(drafts);
+    expect(await store.loadVersions("monster")).toBeNull();
+    expect([...kept.keys()].filter((key) => !key.startsWith(id))).toEqual([]);
+  });
+
   it("keeps an existing map instead of aligning again", async () => {
     const { store, saveSongToAccount } = await load();
     const syncMap = {

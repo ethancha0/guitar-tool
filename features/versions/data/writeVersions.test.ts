@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { oneAtATime, partKey, placeNotes, type Bar, type Grid, type SongVersions } from "./bars";
-import { partOfLevel } from "./parts";
+import { oneAtATime, partKey, placeNotes, type Bar, type Grid, type Level, type SongVersions } from "./bars";
+import { existingPart, fileTracks, findSongBass, partOfLevel, trackOfPart, versionsIn } from "./parts";
 import { readBass } from "./readBass";
 import { lib, song } from "./testSong";
-import { addVersions, fileTracks, layOut, toBeats, trackOfPart, versionsIn } from "./writeVersions";
+import { addVersions, layOut, toBeats } from "./writeVersions";
 
 const settings = new lib.Settings();
 const NOTE = ":1 3.4";
@@ -60,7 +60,7 @@ describe("addVersions", () => {
     const before = JSON.stringify(readBass(score, 1));
     const bar: Bar = [[0, 1, 5, 4]];
     expect(addVersions(lib, score, versionsFor(score, { easy: [bar, bar], hard: [bar, []] }), settings)).toBe(true);
-    expect(score.tracks.map((t) => t.name)).toEqual(["Guitar", "Bass", "Easy", "Hard"]);
+    expect(score.tracks.map((t) => t.name)).toEqual(["Guitar", "Bass", "Easy bass", "Hard bass"]);
     expect(fileTracks(score).map((t) => t.name)).toEqual(["Guitar", "Bass"]);
     expect(versionsIn(score)).toEqual(["easy", "hard"]);
     expect(JSON.stringify(readBass(score, 1))).toBe(before);
@@ -76,6 +76,24 @@ describe("addVersions", () => {
     // Not made: the bass itself. Not a part of the file: nothing.
     expect(trackOfPart(score, partOfLevel("hard"))).toBe(1);
     expect(trackOfPart(score, 2)).toBeNull();
+    expect(["easy", "hard"].map((level) => existingPart(score, partOfLevel(level as Level)))).toEqual([1000, 1]);
+    expect([existingPart(score, 0), existingPart(score, 2)]).toEqual([0, null]);
+  });
+
+  it("never takes a version for the song's own bass", () => {
+    // Nothing says that this part is a bass, but its versions are called one.
+    const score = song(NOTE, { name: "Track 2", program: 26 });
+    addVersions(lib, score, versionsFor(score, { easy: [[]] }), settings);
+    expect(findSongBass(score)?.track).toBe(1);
+    expect(trackOfPart(score, partOfLevel("solo"))).toBe(1);
+  });
+
+  it("takes the versions out again", () => {
+    const score = song(NOTE);
+    addVersions(lib, score, versionsFor(score, { easy: [[]] }), settings);
+    expect(addVersions(lib, score, null, settings)).toBe(false);
+    expect(score.tracks.map((t) => t.name)).toEqual(["Guitar", "Bass"]);
+    expect(versionsIn(score)).toEqual([]);
   });
 
   it("leaves out versions made from another tab", () => {
@@ -89,7 +107,7 @@ describe("addVersions", () => {
     const score = song(NOTE);
     addVersions(lib, score, versionsFor(score, { easy: [[]], hard: [[]] }), settings);
     addVersions(lib, score, versionsFor(score, { easy: [[[0, 1, 5, 16]]] }), settings);
-    expect(score.tracks.map((t) => t.name)).toEqual(["Guitar", "Bass", "Easy"]);
+    expect(score.tracks.map((t) => t.name)).toEqual(["Guitar", "Bass", "Easy bass"]);
     expect(readBass(score, 2)!.bars).toEqual([[[0, 1, 5, 16]]]);
   });
 

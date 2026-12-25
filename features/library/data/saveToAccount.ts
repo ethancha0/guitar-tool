@@ -7,6 +7,7 @@ import {
 } from "@/features/player/data/audioStore";
 import { queueAlignment } from "@/features/player/data/alignmentQueue";
 import { moveVersions } from "@/features/versions/data/versionStore";
+import { stopVersionsJob } from "@/features/versions/data/versionsJob";
 import {
   addImportedSong,
   getAudioSync,
@@ -82,6 +83,8 @@ export async function saveSongToAccount(songId: string): Promise<string> {
   }
   const track = getPreferredTrackIndex(songId);
   if (track !== undefined) setPreferredTrackIndex(id, track);
+  // A job knows the song by its old id. What it has finished moves along.
+  stopVersionsJob(songId);
   await moveVersions(songId, id).catch((err) =>
     console.error("[saveSongToAccount] could not move the versions", err),
   );

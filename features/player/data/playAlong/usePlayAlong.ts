@@ -23,6 +23,7 @@ import { AudioClock } from "@/features/player/data/audioClock";
 import { getAudioContext } from "@/features/player/data/audioEngine";
 import type { SyncMap } from "@/features/player/data/syncMap";
 import { extractTrackTab, type NoteMeta } from "@/features/player/data/trackSynth";
+import type { SongVersions } from "@/features/versions/data/bars";
 import {
   BassInput,
   describeInputError,
@@ -107,7 +108,10 @@ interface Args {
   /** Build the notes before turning on, e.g. while the setup dialog is open. */
   prepare?: boolean;
   tabData: string;
+  /** The part on screen: a track of the file, or a version of its bass. */
   selectedTrack: number;
+  /** The song's versions, when the part on screen is one of them. */
+  versions: SongVersions | null;
   /** Open-string MIDI numbers of the shown part, so the tuner hears every string. */
   tuning?: readonly number[];
   syncMap: SyncMap | null;
@@ -459,8 +463,8 @@ export function usePlayAlong(a: Args) {
     if (!(a.enabled || a.prepare || a.recording) || !a.syncMap || !a.hasBacking) return;
     let cancelled = false;
     const map = a.syncMap;
-    const bytes = base64ToBytes(a.tabData);
-    extractTrackTab(bytes, a.selectedTrack)
+    const source = { bytes: base64ToBytes(a.tabData), versions: a.versions };
+    extractTrackTab(source, a.selectedTrack)
       .then((tab) => {
         if (cancelled) return;
         const out: ScoredNote[] = [];
@@ -496,7 +500,7 @@ export function usePlayAlong(a: Args) {
     return () => {
       cancelled = true;
     };
-  }, [a.enabled, a.prepare, a.recording, a.syncMap, a.hasBacking, a.tabData, a.selectedTrack]);
+  }, [a.enabled, a.prepare, a.recording, a.syncMap, a.hasBacking, a.tabData, a.selectedTrack, a.versions]);
 
   // Is the visible track the bass? Offer the right one if not.
   useEffect(() => {
