@@ -90,6 +90,9 @@ export interface PlayAlongSettings {
  * 2: the clock no longer adds about 50 ms.
  * 3: on an iPhone, the clicks go through the audio context as songs do there. Elsewhere
  * nothing changed, so what was measured there still counts.
+ *
+ * A page that has just loaded doesn't know yet that it is on an iPhone, and gets 2. So 3
+ * is always kept, and whoever uses the delays loads the settings again once it is known.
  */
 const latencyClock = () => (mediaVolumeIsSettable() ? 2 : 3);
 const CHANNEL_VERSION = 2;
@@ -121,8 +124,9 @@ export function sanitizePlayAlongSettings(
   value: Partial<PlayAlongSettings> | null | undefined,
 ): PlayAlongSettings {
   const latencyMs: Record<string, number> = {};
+  const clock = value?.latencyClock === 3 ? 3 : latencyClock();
   if (
-    value?.latencyClock === latencyClock() &&
+    value?.latencyClock === clock &&
     value.latencyMs &&
     typeof value.latencyMs === "object"
   ) {
@@ -156,7 +160,7 @@ export function sanitizePlayAlongSettings(
         : DEFAULT_PLAY_ALONG_SETTINGS.quickTips,
     profile: sanitizeProfile(value?.profile),
     latencyMs,
-    latencyClock: latencyClock(),
+    latencyClock: clock,
     cleanBass:
       typeof value?.cleanBass === "boolean" ? value.cleanBass : DEFAULT_PLAY_ALONG_SETTINGS.cleanBass,
     recordingSongLevel:

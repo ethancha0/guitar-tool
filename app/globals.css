@@ -564,6 +564,13 @@ body {
  * colours, so the moving "slider" is invisible until styled here. Scoped to the
  * score container in AlphaTabPlayer.
  */
+/* Holding the score picks bars to loop; it must not select text or open a menu. */
+.alphatab-host {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .alphatab-host .at-cursors {
   pointer-events: none;
 }

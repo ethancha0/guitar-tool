@@ -22,6 +22,11 @@ export function LevelControl({
   onMuteToggle: () => void;
   disabled?: boolean;
 }) {
+  // A muted slider sits at 0, so moving it has to unmute or it would snap back.
+  const changeLevel = (v: number) => {
+    if (muted && v > 0) onMuteToggle();
+    onVolume(v);
+  };
   const Icon = muted ? VolumeX : Volume2;
   return (
     <div>
@@ -51,7 +56,7 @@ export function LevelControl({
           step={0.01}
           value={muted ? 0 : volume}
           disabled={disabled}
-          onChange={(e) => onVolume(Number(e.target.value))}
+          onChange={(e) => changeLevel(Number(e.target.value))}
           aria-label={`${label} level`}
         />
       </div>

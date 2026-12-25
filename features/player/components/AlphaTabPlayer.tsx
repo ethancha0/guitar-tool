@@ -97,11 +97,9 @@ import {
 } from "@/features/player/data/loopRange";
 import { buildCountInPlan } from "@/features/player/data/countIn";
 import {
-  captureMediaElement,
   getAudioContext,
-  mediaVolumeIsSettable,
+  useMediaLevel,
   unlockAudio,
-  useAudioContextState,
 } from "@/features/player/data/audioEngine";
 import { playCountIn } from "@/features/player/data/clickTrack";
 import {
@@ -145,7 +143,8 @@ import { usePracticeTime } from "@/features/progress/data/practiceLog";
 import { usePlayAlong } from "@/features/player/data/playAlong/usePlayAlong";
 import { useTakePlayer, type ListenMode } from "@/features/player/data/playAlong/useTakePlayer";
 import type { TakeNote } from "@/features/player/data/playAlong/takes";
-import { LoopControl } from "./LoopControl";
+import { LoopBars, LoopControl } from "./LoopControl";
+import { useTouchBarSelect } from "./useTouchBarSelect";
 import { SpeedStepper } from "./SpeedStepper";
 import { SyncDiagnostics } from "./SyncDiagnostics";
 import { AlignmentStatus } from "./AlignmentStatus";
@@ -375,9 +374,6 @@ export function AlphaTabPlayer({
   });
   const metronomeRef = useRef<SongMetronome | null>(null);
   const playerFinishedRef = useRef<() => void>(() => {});
-  // Set only where `audio.volume` is ignored (iOS): the recording's level then
-  // comes from this gain node instead. See the level effect below.
-  const backingGainRef = useRef<GainNode | null>(null);
 
   // Instrument / track state
   const [tracks, setTracks] = useState<MixerTrack[]>([]);
@@ -446,7 +442,6 @@ export function AlphaTabPlayer({
   const [synthNoteCount, setSynthNoteCount] = useState(0);
   const [synthProgram, setSynthProgram] = useState<number | undefined>();
   const synthRef = useRef<TrackSynth | null>(null);
-  const audioContextState = useAudioContextState();
   const synthPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [autoAligning, setAutoAligning] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | undefined>();
@@ -1066,27 +1061,6 @@ export function AlphaTabPlayer({
     };
   }, []);
 
-  // Take the recording's output over once — and only once — the context is
-  // actually running. Capturing an element is a one-way door: from then on it
-  // plays *only* through the graph, so doing it against a suspended context
-  // would silence the recording outright.
-  useEffect(() => {
-    if (mediaVolumeIsSettable() || backingGainRef.current) return;
-    if (audioContextState !== "running") return;
-    const audio = backingAudioRef.current;
-    if (!audio || !hasBacking) return;
-    const gain = captureMediaElement(audio);
-    if (!gain) return;
-    gain.gain.value = backingMuted ? 0 : Math.min(1, backingVol);
-    backingGainRef.current = gain;
-    if (IS_DEV) {
-      (window as unknown as { __backingGain?: GainNode }).__backingGain = gain;
-    }
-    // The element's own volume is meaningless now; leave it wide open so the
-    // gain node is the only thing attenuating.
-    audio.volume = 1;
-  }, [audioContextState, hasBacking, backingVol, backingMuted]);
-
   // One synth for the life of the player, on the context shared with the
   // recording — see `audioEngine.ts`.
   useEffect(() => {
@@ -1266,28 +1240,20 @@ export function AlphaTabPlayer({
     }
   }, [tracks, playerReady]);
 
-  // Recording level → the <audio> element, and persist (debounced).
-  //
-  // iOS ignores writes to `audio.volume` (level is the hardware buttons' job
-  // there), which left the recording slider and its mute button doing nothing
-  // on a phone. Where the write doesn't stick, the element is routed through
-  // the Web Audio graph instead and a `GainNode` carries the level.
-  useEffect(() => {
-    const audio = backingAudioRef.current;
-    const level = backingMuted ? 0 : Math.min(1, backingVol);
-    const gain = backingGainRef.current;
-    if (gain) {
-      const ctx = getAudioContext()!;
-      gain.gain.setTargetAtTime(level, ctx.currentTime, 0.015);
-    } else if (audio) {
-      audio.volume = level;
-    }
+  useMediaLevel(
+    backingAudioRef,
+    backingMuted ? 0 : Math.min(1, backingVol),
+    hasBacking,
+    playerReady,
+  );
 
+  // Persist the recording level (debounced).
+  useEffect(() => {
     if (backingPersistTimer.current) clearTimeout(backingPersistTimer.current);
     backingPersistTimer.current = setTimeout(() => {
       persistSync({ backingVol, backingMuted });
     }, PERSIST_DEBOUNCE_MS);
-  }, [backingVol, backingMuted, hasBacking, playerReady, persistSync]);
+  }, [backingVol, backingMuted, persistSync]);
 
   useEffect(() => {
     return () => {
@@ -1611,6 +1577,25 @@ export function AlphaTabPlayer({
   const [reviewNote, setReviewNote] = useState<TakeNote | null>(null);
   const [listenMode, setListenMode] = useState<ListenMode>("bass");
   const reviewing = playAlongOn ? (pa.takes.find((t) => t.id === reviewId) ?? null) : null;
+
+  // alphaTab only listens to the mouse; on a touch screen, hold and drag.
+  useTouchBarSelect({
+    viewportRef,
+    hostRef,
+    apiRef,
+    enabled: !controlsDisabled && barTicks.length > 0 && !reviewing,
+    onPreview: highlightBars,
+    onSelect: (range) => {
+      applyLoopRange(range);
+      setLooping(true);
+      if (apiRef.current) apiRef.current.isLooping = true;
+    },
+    onCancel: () => {
+      if (loopRange) highlightBars(loopRange);
+      else apiRef.current?.clearPlaybackRangeHighlight?.();
+    },
+  });
+
   const reviewMarks = useMemo(
     () => reviewing && new Map(reviewing.notes.map((n) => [n.note.key, n.result])),
     [reviewing],
@@ -2365,6 +2350,18 @@ export function AlphaTabPlayer({
             aria-label="Playback"
             className="glass pointer-events-auto mx-auto flex max-w-[1040px] flex-col rounded-xl px-5 pb-3 pt-2 md:flex-row md:items-center md:gap-1.5 md:rounded-full md:px-3 md:py-2.5"
           >
+            {/* Phones have no room for the bar numbers beside the loop button. */}
+            {loopRange && (
+              <LoopBars
+                className="md:hidden"
+                range={loopRange}
+                onRangeChange={applyLoopRange}
+                onClear={clearLoopRange}
+                firstBar={barTicks[0]?.barNumber ?? 1}
+                lastBar={barTicks[barTicks.length - 1]?.barNumber ?? 1}
+                disabled={controlsDisabled}
+              />
+            )}
             <div className="order-last flex items-center justify-between gap-1 md:contents">
               {/* No speed readout on a phone: Record took its place. Speed is
                   in the mixer. While recording, the timer needs the room too, so

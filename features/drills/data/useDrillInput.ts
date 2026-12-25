@@ -8,6 +8,7 @@ import {
   listInputDevices,
   type InputDevice,
 } from "@/features/player/data/playAlong/bassInput";
+import { useMediaVolumeSettable } from "@/features/player/data/audioEngine";
 import { runCalibration } from "@/features/player/data/playAlong/calibrate";
 import {
   DEFAULT_PLAY_ALONG_SETTINGS,
@@ -27,7 +28,9 @@ export type InputStatus = "off" | "starting" | "live" | "error";
  */
 export function useDrillInput() {
   const [settings, setSettings] = useState<PlayAlongSettings>(DEFAULT_PLAY_ALONG_SETTINGS);
-  useEffect(() => setSettings(loadPlayAlongSettings()), []);
+  const settable = useMediaVolumeSettable();
+  // Again once it is known which delays count here; see `latencyClock`.
+  useEffect(() => setSettings(loadPlayAlongSettings()), [settable]);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 

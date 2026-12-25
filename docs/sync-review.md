@@ -62,7 +62,9 @@ late at 75% and 27 at 50%. Only another way of slowing the song down can mend it
 
 ## Red flags, worst first
 
-1 to 5 are fixed. Also the last part of 7: setting a place no longer wipes a failure.
+1 to 5 are fixed. Number 2 didn't happen on a real iPhone yet: a fault there kept songs off the audio
+context, until `acaa976` on `main` mended it. Without the fix it would have started with that. Of 7, the last part is fixed too: setting a place no
+longer wipes a failure.
 
 | | What goes wrong | How often | Seen? | Smallest fix |
 | --- | --- | --- | --- | --- |
