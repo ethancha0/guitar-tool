@@ -107,6 +107,12 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=...
 Then run `supabase/schema.sql` in Supabase, enable Google Auth, and configure
 the OAuth callback for `/auth/callback`.
 
+Under Authentication > URL Configuration, set the Site URL to the address players
+use and add `https://<that address>/**` to the Redirect URLs, again for every
+other address the app is served from. An address that is missing there can't be
+signed in from: Google sends the player to the Site URL instead, and the page they
+started on stays signed out.
+
 For the Play Along practice coach, optionally add `ANTHROPIC_API_KEY` to
 `.env.local` (server-only) and set a monthly spend limit in the Anthropic
 Console. Without a key, quick tips come from the built-in rules and "Ask the

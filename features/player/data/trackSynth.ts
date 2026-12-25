@@ -20,6 +20,8 @@
 import { AudioClock, projectMediaTime, type Anchor } from "./audioClock";
 import type { SyncMap } from "./syncMap";
 import { getAudioContext, unlockAudio } from "./audioEngine";
+import { BassVoices } from "./bassVoices";
+import { sampleLick, strokeFor, type SettledSound, type Struck, type SynthTone } from "./synthTone";
 
 export interface SynthNote {
   /** Onset on the score timeline, seconds. */
@@ -36,6 +38,8 @@ export interface SynthNote {
   fret?: number;
   /** A muted (x) note: a percussive thud whose `midi` is not really heard. */
   dead?: boolean;
+  /** Marked palm mute: short and dark. */
+  palmMute?: boolean;
   /**
    * Where the note sits in the score model: bar (master bar index), voice and
    * beat index within that bar. With `string` this identifies the rendered
@@ -73,6 +77,8 @@ export interface TrackTab {
   stringCount: number;
   /** The track's name in the file, e.g. "Bass"; null when it has none. */
   trackName: string | null;
+  /** The track's General MIDI instrument; 36 and 37 are the slap basses. */
+  program?: number;
   /** Bars in the score (not counting repeats). */
   barCount: number;
   /** Each time-signature change, by 1-based bar number. */
@@ -228,6 +234,7 @@ export async function extractTrackTab(
               string: note.isStringed ? note.string : undefined,
               fret: note.isStringed ? note.fret : undefined,
               ...(note.isDead ? { dead: true } : null),
+              ...(note.isPalmMute ? { palmMute: true } : null),
               ...techniqueOf(note, beat),
               pos: {
                 bar: lookupBar.masterBar?.index ?? bar.index,
@@ -275,6 +282,7 @@ export async function extractTrackTab(
     notes,
     stringCount,
     trackName: track.name || null,
+    program: track.playbackInfo?.program,
     barCount: score.masterBars.length,
     timeSignatures,
     sections,
@@ -355,11 +363,16 @@ const LATE_SEC = 0.05;
 const SAME_PLAY_SEC = 0.12;
 
 /** What a voice needs to know about a note. */
-type Voiced = Pick<SynthNote, "midi" | "velocity" | "dead">;
+type Voiced = Struck & { velocity: number };
+
+/** How loud the string sounds are before the limiter, close to the plain tone. */
+const STRING_LEVEL = 0.085;
 
 interface Voice {
-  osc: OscillatorNode[];
-  gain: GainNode;
+  /** Takes it back before it has started. */
+  cancel: () => void;
+  /** Lets go of it while it may be sounding. */
+  release: () => void;
   /** When it starts, in context time. */
   when: number;
   /** Which of the song's notes it is; -1 when sounded on its own. */
@@ -387,6 +400,10 @@ export class TrackSynth {
   private stopAt: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private voices: Voice[] = [];
+  /** The string sounds; the plain tone below makes its own. */
+  private strings: BassVoices;
+  private sound: SettledSound = "finger";
+  private stringCount = 4;
 
   constructor(ctx: AudioContext, destination?: AudioNode) {
     this.ctx = ctx;
@@ -410,6 +427,7 @@ export class TrackSynth {
 
     this.out.connect(this.limiter).connect(this.trim);
     this.trim.connect(destination ?? ctx.destination);
+    this.strings = new BassVoices(ctx, this.out, STRING_LEVEL);
   }
 
   get output(): GainNode {
@@ -455,7 +473,33 @@ export class TrackSynth {
 
   setNotes(notes: SynthNote[]): void {
     this.notes = notes;
+    this.stringCount = notes.reduce((n, x) => Math.max(n, x.string ?? 0), 4);
     this.restart();
+    this.prepareStrings();
+  }
+
+  /** The sound from the next note on. */
+  setSound(sound: SettledSound): void {
+    if (sound === this.sound) return;
+    this.sound = sound;
+    this.prepareStrings();
+  }
+
+  /** The tone sliders, which reach notes already ringing. */
+  setTone(tone: SynthTone): void {
+    this.strings.setTone(tone);
+  }
+
+  private prepareStrings(): void {
+    const sound = this.sound;
+    if (sound === "plain") return;
+    this.strings.prepare(
+      this.notes.map((n) => ({
+        midi: n.midi,
+        stroke: strokeFor(n, sound, this.stringCount),
+        durationSec: n.scoreDuration,
+      })),
+    );
   }
 
   setSyncMap(map: SyncMap | null): void {
@@ -526,6 +570,7 @@ export class TrackSynth {
 
   dispose(): void {
     this.detach();
+    this.strings.dispose();
     try {
       this.out.disconnect();
       this.limiter.disconnect();
@@ -536,7 +581,7 @@ export class TrackSynth {
   }
 
   /** Sound one note on its own, outside the song. */
-  audition(note: { midi: number; dead?: boolean }, when: number, durationSec: number): void {
+  audition(note: Struck, when: number, durationSec: number): void {
     this.stopVoices();
     this.playNote({ ...note, velocity: 1 }, when, durationSec);
   }
@@ -548,6 +593,14 @@ export class TrackSynth {
     this.requeue();
   }
 
+  /** A few notes in the current sound, to hear it without the song. */
+  playSample(): void {
+    this.resume();
+    this.stopVoices();
+    const first = this.ctx.currentTime + 0.06;
+    for (const n of sampleLick(this.sound)) this.playNote(n, first + n.at, n.length);
+  }
+
   /** Schedule again whatever hasn't started. What already sounds is left alone. */
   private requeue(): void {
     const now = this.ctx.currentTime;
@@ -557,12 +610,7 @@ export class TrackSynth {
         this.played = Math.max(this.played, v.index);
         return true;
       }
-      try {
-        v.gain.disconnect();
-        for (const o of v.osc) o.stop();
-      } catch {
-        /* already stopped */
-      }
+      v.cancel();
       return false;
     });
     const { anchor, map } = this;
@@ -602,16 +650,25 @@ export class TrackSynth {
     }
   }
 
-  /**
-   * One voice: triangle + detuned saw through a lowpass with a plucked
-   * envelope. Reads as a plausible bass/guitar reference tone without shipping a
-   * soundfont.
-   */
   private playNote(note: Voiced, when: number, durationSec: number, index = -1): void {
-    if (note.dead) {
-      this.playThud(note, when, index);
+    if (this.sound === "plain") {
+      if (note.dead) this.playThud(note, when, index);
+      else this.playPlain(note, when, durationSec, index);
       return;
     }
+    const stroke = strokeFor(note, this.sound, this.stringCount);
+    const voice: Voice = { when, index, cancel: () => {}, release: () => {} };
+    voice.cancel = this.strings.play(
+      { midi: note.midi, stroke, durationSec },
+      note.velocity,
+      when,
+      () => this.ended(voice),
+    );
+    this.voices.push(voice);
+  }
+
+  /** The plain tone: triangle + detuned saw through a lowpass, plucked envelope. */
+  private playPlain(note: Voiced, when: number, durationSec: number, index: number): void {
     const ctx = this.ctx;
     const freq = 440 * Math.pow(2, (note.midi - 69) / 12);
     const dur = Math.min(durationSec, 4);
@@ -678,19 +735,43 @@ export class TrackSynth {
       osc.stop(stopAt);
     }
 
-    this.addVoice({ osc: oscillators, gain, when, index }, cleanupNodes);
+    this.addVoice(oscillators, gain, when, index, cleanupNodes);
   }
 
-  private addVoice(voice: Voice, alsoDisconnect: AudioNode[] = []): void {
+  private addVoice(
+    osc: OscillatorNode[],
+    gain: GainNode,
+    when: number,
+    index: number,
+    alsoDisconnect: AudioNode[] = [],
+  ): void {
+    const voice: Voice = {
+      when,
+      index,
+      cancel: () => {
+        try {
+          gain.disconnect();
+          for (const o of osc) o.stop();
+        } catch {
+          /* already stopped */
+        }
+      },
+      release: () => {
+        try {
+          const now = this.ctx.currentTime;
+          gain.gain.cancelScheduledValues(now);
+          gain.gain.setTargetAtTime(1e-4, now, 0.01);
+          for (const o of osc) o.stop(now + 0.05);
+        } catch {
+          /* already stopped */
+        }
+      },
+    };
     this.voices.push(voice);
-    voice.osc[0].onended = () => {
-      const i = this.voices.indexOf(voice);
-      if (i >= 0) {
-        this.voices.splice(i, 1);
-        this.played = Math.max(this.played, voice.index);
-      }
+    osc[0].onended = () => {
+      this.ended(voice);
       try {
-        voice.gain.disconnect();
+        gain.disconnect();
         for (const node of alsoDisconnect) node.disconnect();
       } catch {
         /* noop */
@@ -698,8 +779,15 @@ export class TrackSynth {
     };
   }
 
+  private ended(voice: Voice): void {
+    const i = this.voices.indexOf(voice);
+    if (i < 0) return;
+    this.voices.splice(i, 1);
+    this.played = Math.max(this.played, voice.index);
+  }
+
   /**
-   * A muted (x) note: a short thump that drops in pitch, so it marks the rhythm
+   * A muted (x) note in the plain tone: a short thump that drops in pitch, so it marks the rhythm
    * without sounding like a note to find on the neck.
    */
   private playThud(note: Voiced, when: number, index: number): void {
@@ -717,19 +805,12 @@ export class TrackSynth {
     osc.start(when);
     osc.stop(when + 0.08);
 
-    this.addVoice({ osc: [osc], gain, when, index });
+    this.addVoice([osc], gain, when, index);
   }
 
   private stopVoices(): void {
-    for (const v of this.voices) {
-      try {
-        v.gain.gain.cancelScheduledValues(this.ctx.currentTime);
-        v.gain.gain.setTargetAtTime(1e-4, this.ctx.currentTime, 0.01);
-        for (const o of v.osc) o.stop(this.ctx.currentTime + 0.05);
-      } catch {
-        /* already stopped */
-      }
-    }
+    this.strings.stop();
+    for (const v of this.voices) v.release();
     this.voices = [];
   }
 }

@@ -17,6 +17,7 @@ import {
   unlockAudio,
 } from "@/features/player/data/audioEngine";
 import { AudioClock, mediaTimeAtCtx, type Anchor } from "@/features/player/data/audioClock";
+import { DEFAULT_SYNTH_TONE, type SettledSound, type SynthTone } from "@/features/player/data/synthTone";
 import { TrackSynth } from "@/features/player/data/trackSynth";
 import { noteClip, wholeClip, type Take, type TakeNote } from "./takes";
 import { recordingClip } from "./recordings";
@@ -86,7 +87,11 @@ function canCapture(el: HTMLMediaElement): boolean {
 export function useTakePlayer(
   /** The player's recording element; only its source is read. */
   recordingRef: RefObject<HTMLAudioElement | null>,
+  /** How "as written" sounds; the plain defaults without one. */
+  written?: { settled: SettledSound; tone: SynthTone },
 ) {
+  const writtenRef = useRef(written);
+  writtenRef.current = written;
   const [sounding, setSounding] = useState<Sounding>(null);
   const loaded = useRef<Loaded | null>(null);
   const song = useRef<HTMLAudioElement | null>(null);
@@ -254,6 +259,8 @@ export function useTakePlayer(
           synth.current = new TrackSynth(ctx);
           synth.current.setVolume(0.9);
         }
+        synth.current.setSound(writtenRef.current?.settled ?? "finger");
+        synth.current.setTone(writtenRef.current?.tone ?? DEFAULT_SYNTH_TONE);
         const { midi, timingOnly } = what.note;
         synth.current.audition({ midi, dead: timingOnly }, ctx.currentTime + 0.05, one.noteLength);
         const timer = setTimeout(ended, (Math.min(one.noteLength, 4) + 0.3) * 1000);

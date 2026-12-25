@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import type { SynthSound } from "@/features/player/data/synthTone";
 import type { Song } from "../types/song";
 import { songs as seedSongs, getSongById as getSeedSongById } from "./songs";
 import {
@@ -615,6 +616,8 @@ export interface AudioSyncSettings {
   /** Persisted level for the synthesized reference tone of the shown track. */
   synthVol?: number;
   synthMuted?: boolean;
+  /** The synth's sound, e.g. "slap". One song is slapped, the next is not. */
+  synthSound?: SynthSound;
   /**
    * Practice mode's *input* synth — the note the player's own keystroke fires.
    * A channel of its own rather than a share of `synthVol`: the whole point of
