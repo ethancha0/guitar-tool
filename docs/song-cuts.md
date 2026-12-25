@@ -49,7 +49,8 @@ recording) → **sections** (bar ranges on the grid) → **cut** (sections in or
 - **Speed.** Off 100% the pieces play slower, pitch and all, and one stretcher puts the pitch
   back. It answers 0.12 s late, so runs through it start that much earlier.
 - **Tab.** A Guitar Pro file is made of the cut's bars, and a second alphaTab draws it. That
-  alphaTab follows the transport and can't drive it (`CutScore.tsx`).
+  alphaTab follows the transport and can't drive it (`CutScore.tsx`). The file format keeps the
+  bars of every track in one list, so ids must be unique across tracks, or their notes mix.
 - **Saving.** `cutsStore.ts`: on the device always, and in `song_sections` and `song_cuts` for a
   song in the account. If the tables aren't there it stays on the device and says so.
 
@@ -78,11 +79,55 @@ time of the bar that follows, not the one the song has before it.
 
 There is no accuracy per section, on purpose: see note detection above.
 
+## Without the bass
+
+`scripts/mac-audio/no-bass.sh` makes the file on the user's Mac, and **Files** on the cuts page loads
+it. It is kept in this browser only (`noBass.ts`, IndexedDB under `<song>:no-bass`), deleted with
+the song and moved when the song is saved to an account. **No code may upload it.**
+
+- On loading, `trackOffset.ts` finds how far it is off the recording by matching phases above
+  250 Hz at nine places, 3 s each. The file is then kept shifted and just as long as the
+  recording. So the player only swaps the `<audio>` source (`useNoBass.ts`), and sync, loops and
+  speed carry on. Another song, or a copy that runs at another speed, is turned down.
+- A cut plays both recordings at once and switches which one is heard (`selectSound`).
+- **Why Demucs 4.1.0** (`htdemucs_ft`): MIT, from its own author, runs on Apple's GPU, and needs
+  no build step. `audio-separator` (MIT) pulls in much more. `demucs-mlx` (MIT) is faster on a
+  Mac, but is one person's port: worth a try if Demucs is too slow.
+- The script takes the bass away from the song itself, not adds up the other parts, so
+  what isn't bass stays as it was.
+
+## Export
+
+**Files** also saves the cut: a WAV rendered by the same code that sets the levels in live playback, with or
+without the bass, the tab as `.gp` with every track, and the part shown through the print window,
+which can save a PDF. Nothing is exported at another speed.
+
+## Finding sections from the sound
+
+`scripts/mac-audio/find-sections.sh` writes a JSON file on the Mac; **Files** loads it.
+`detectedSections.ts` puts each end on the nearest bar line and adds the sections as drafts, only
+where no section stands already. Loading again replaces the drafts nobody kept, edited or used.
+A tab with marks covers the whole song, so there is nothing to add until some are deleted.
+
+Models compared, 2026-12-25. The scores are the SongFormer paper's, on the Harmonix songs; its
+authors ran both:
+
+| | [All-In-One](https://github.com/mir-aidj/all-in-one) (chosen) | [SongFormer](https://github.com/ASLP-lab/SongFormer) |
+| --- | --- | --- |
+| Section starts found within 0.5 s / 3 s | 0.596 / 0.730 | 0.703 / 0.784 |
+| Right name for the part | 0.740 | 0.795 |
+| License | MIT | Code CC BY 4.0, and it needs MuQ, whose weights are non-commercial |
+| On a Mac | `all-in-one-mlx`, one install, made for Apple silicon | Written for NVIDIA; no Mac instructions |
+
+SongFormer is the better model. All-In-One wins because it installs and its license fits. Expect
+about one start in four to be more than 3 s off, which is why they are drafts.
+
 ## Measured
 
 In Chromium, on made-up sounds: live playback is the same as the rendered cut to
 within 0.0004 of full scale, for every ending. At 50% and 75% notes land within 2 ms and the
 pitch within 1 Hz of 110. The cursor is within 20 ms of the sound. Not tried: Safari, a real phone.
+Exported cuts with and without the bass line up to one sample.
 
 **Why `signalsmith-stretch`**: MIT, 110 kB, no dependencies, takes a live input. SoundTouch's
 ports are LGPL or MPL, Rubber Band is GPL, and Tone.js is a whole framework. The page loads it only
@@ -97,5 +142,5 @@ the copy is out of date.
 | 1 (done) | Sections, cuts, playback with crossfades, the cut's own tab | |
 | 2 (done) | Suggested cuts, scored joins, auto-nudge, endings | |
 | 3 (done) | Loop a join, count-in, speed-up | No accuracy per section, for the reason above |
-| 4 | No-bass track from a local script, toggle, export | Stem separation has to run on the Mac |
-| 5 | Section detection from a local script, as drafts | The best models are research code; none is made for a Mac |
+| 4 (done) | No-bass track from a local script, toggle, export | The script has not run on a Mac yet |
+| 5 (done) | Section detection from a local script, as drafts | The script has not run on a Mac or a real song yet |

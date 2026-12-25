@@ -86,6 +86,18 @@ describe("saveSongToAccount", () => {
     );
   });
 
+  it("takes the no-bass track along inside this browser, and uploads nothing of it", async () => {
+    const { saveSongToAccount } = await load();
+    const noBass = new Blob(["no bass"], { type: "audio/wav" });
+    audio.set("monster:no-bass", noBass);
+    const id = await saveSongToAccount("monster");
+    expect([...audio.keys()].sort()).toEqual([id, `${id}:no-bass`]);
+    expect(audio.get(`${id}:no-bass`)).toBe(noBass);
+    for (const [input] of uploadSongToAccount.mock.calls) {
+      expect(Object.values(input as object)).not.toContain(noBass);
+    }
+  });
+
   it("keeps an existing map instead of aligning again", async () => {
     const { store, saveSongToAccount } = await load();
     const syncMap = {

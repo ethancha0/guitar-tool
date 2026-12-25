@@ -15,6 +15,7 @@ import {
   loadAlphaTab,
   MOBILE_NOTATION_SCALE,
   MOBILE_STRETCH_FORCE,
+  paperSettings,
 } from "@/features/player/data/alphaTabSetup";
 import { BackingMediaSync } from "@/features/player/data/backingSync";
 import { SyncMap, toAlphaTabBarSyncPoints, type BarTimeline } from "@/features/player/data/syncMap";
@@ -26,7 +27,12 @@ import { cutSyncPoints, type CutTimeline } from "../data/cutTimeline";
 import type { CutTransport } from "../data/cutTransport";
 import type { SongGrid } from "../data/songGrid";
 
-/** Where the tab gets drawn from: alphaTab itself, for printing. */
+/** Opens the tab on screen in a print window, which can also save it as a PDF. */
+export function printTab({ api, alphaTab }: ScoreHandle): void {
+  api.print(undefined, paperSettings(alphaTab, resolveScoreColors(getScoreAppearance(), false)));
+}
+
+/** alphaTab itself, for printing. */
 export interface ScoreHandle {
   api: AlphaTabApi;
   alphaTab: Awaited<ReturnType<typeof loadAlphaTab>>;

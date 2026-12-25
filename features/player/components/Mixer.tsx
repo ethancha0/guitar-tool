@@ -71,6 +71,8 @@ interface MixerProps {
   backingMuted: boolean;
   onBacking: (v: number) => void;
   onBackingMute: (muted: boolean) => void;
+  /** Set when this browser has the song's recording without its bass. */
+  noBass?: { on: boolean; toggle: () => void };
   /** Synthesized reference tone for the track currently shown in the tab. */
   hasSynth: boolean;
   synth: number;
@@ -216,6 +218,7 @@ export function Mixer({
   backingMuted,
   onBacking,
   onBackingMute,
+  noBass,
   hasSynth,
   synth,
   synthMuted,
@@ -273,6 +276,7 @@ export function Mixer({
               onMuteToggle={() => onBackingMute(!backingMuted)}
             />
           )}
+          {noBass && <SwitchRow label="Without the bass" checked={noBass.on} onChange={noBass.toggle} />}
           {hasSynth && (
             <LevelControl
               label={synthTrackName ? `Synth: ${synthTrackName}` : "Synth"}

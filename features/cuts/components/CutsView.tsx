@@ -1,18 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Pencil, Plus, Sparkles, Trash2, Undo2 } from "lucide-react";
+import { Copy, FolderDown, Pencil, Plus, Sparkles, Trash2, Undo2 } from "lucide-react";
 
 import { getAudioContext } from "@/features/player/data/audioEngine";
 import { scheduleClick } from "@/features/player/data/clickTrack";
+import { samplesToWav } from "@/features/player/data/playbackAudio";
 import { clampSpeed, speedToPercent } from "@/features/player/data/playbackSpeed";
+import { useNoBassFile } from "@/features/player/data/useNoBass";
+import { decodeAudio } from "@/features/player/data/waveform";
 import { SongBar } from "@/components/layout/SongBar";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Message } from "@/components/ui/Message";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/cn";
+import { download, fileName } from "@/lib/download";
 import { findCleanJoin } from "../data/autoNudge";
+import { renderCut } from "../data/cutMix";
 import type { CutTab } from "../data/cutTab";
 import { DEFAULT_ENDING, FADE_LIMIT_SEC, newCut, newId, type EndingType, type SongCut, type SongSection } from "../data/cutTypes";
 import {
@@ -33,6 +38,7 @@ import {
 } from "../data/cutsDoc";
 import { useSongCuts, type CutsSaveState, type SongCutsHandle } from "../data/cutsStore";
 import { buildCutTimeline, cutBarAt, cutToSong, EMPTY_TIMELINE, joinWindow, type CutTimeline } from "../data/cutTimeline";
+import { addDetected, fitsRecording, parseDetected, snapDetected } from "../data/detectedSections";
 import { scoreJoins } from "../data/joinScore";
 import { DEFAULT_PRACTICE, passCountIn, passPercent } from "../data/practiceLoop";
 import { sectionHues } from "../data/sectionKinds";
@@ -41,7 +47,8 @@ import { soundFor, useCutPlayer } from "../data/useCutPlayer";
 import { useCutSong, type CutSong } from "../data/useCutSong";
 import { CutBar } from "./CutBar";
 import { CutRow } from "./CutRow";
-import { CutScore } from "./CutScore";
+import { CutScore, printTab, type ScoreHandle } from "./CutScore";
+import { FilesDialog } from "./FilesDialog";
 import { JoinPanel } from "./JoinPanel";
 import { PracticePanel } from "./PracticePanel";
 import { blockClass, blockStyle, formatTime } from "./SectionBlock";
@@ -84,7 +91,7 @@ export function CutsView({
       ) : state.status === "loading" || !cuts ? (
         <Message title="Loading the recording…" />
       ) : (
-        <Editor key={songId} song={state.song} cuts={cuts} />
+        <Editor key={songId} song={state.song} cuts={cuts} title={heading.title} />
       )}
     </div>
   );
@@ -99,7 +106,7 @@ interface Drag {
   y: number;
 }
 
-function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
+function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; title: string }) {
   const { songId, grid, facts, tab, builder, buffer, trackIndex } = song;
   const { doc, update } = cuts;
   const { sections } = doc;
@@ -251,6 +258,61 @@ function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `preview` changes with `timeline`
   }, [transport, timeline, cut.ending, buffer]);
 
+  // --- without the bass -----------------------------------------------------
+
+  const noBassFile = useNoBassFile(songId);
+  const [noBassWanted, setNoBassWanted] = useState(false);
+  /** Decoded the first time it is asked for: it takes as much memory as the recording. */
+  const [noBass, setNoBass] = useState<{ file: Blob; buffer: AudioBuffer } | null>(null);
+  const noBassBuffer = noBass && noBass.file === noBassFile ? noBass.buffer : null;
+  const noBassOn = noBassWanted && noBassBuffer !== null;
+  useEffect(() => {
+    if (!noBassWanted || !noBassFile) return;
+    let cancelled = false;
+    decodeAudio(noBassFile, getAudioContext() ?? undefined).then(
+      (b) => !cancelled && setNoBass({ file: noBassFile, buffer: b }),
+      (err) => {
+        console.error("[cuts] could not read the no-bass track", err);
+        if (!cancelled) setNoBassWanted(false);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [noBassWanted, noBassFile]);
+  useEffect(() => {
+    transport?.setSound("noBass", noBassBuffer && soundFor(noBassBuffer, 0, timeline, cut.ending));
+  }, [transport, noBassBuffer, timeline, cut.ending]);
+  useEffect(() => {
+    transport?.selectSound(noBassOn ? "noBass" : "original");
+  }, [transport, noBassOn]);
+
+  // --- files ----------------------------------------------------------------
+
+  const [filesOpen, setFilesOpen] = useState(false);
+  const score = useRef<ScoreHandle | null>(null);
+  const exportName = `${fileName(title, "Song")} - ${fileName(cut.name, "cut")}`;
+
+  function saveAudio() {
+    const from = noBassOn ? noBassBuffer : buffer;
+    const channels = Array.from({ length: Math.min(2, from.numberOfChannels) }, (_, c) => from.getChannelData(c));
+    const pcm = renderCut({ channels, sampleRate: from.sampleRate }, timeline, cut.ending);
+    download(samplesToWav(pcm.channels, pcm.sampleRate), `${exportName}${noBassOn ? " (no bass)" : ""}.wav`);
+  }
+  async function saveTab() {
+    const { bytes } = await builder.build(JSON.parse(tabParts), cut.name);
+    download(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/octet-stream" }), `${exportName}.gp`);
+  }
+  function loadSections(text: string): string {
+    const segments = parseDetected(text);
+    if (!segments) return "That isn’t a sections file. find-sections.sh makes one that ends in .sections.json.";
+    if (!fitsRecording(segments, buffer.duration)) return "That file is for a recording of another length. Make it from the recording saved here.";
+    const { doc: next, added } = addDetected(doc, snapDetected(songId, segments, grid), barCount);
+    if (!added) return "Nothing was added: your sections already cover this song. Delete the ones you want replaced and load the file again.";
+    update(() => next);
+    return `${added} ${added === 1 ? "draft" : "drafts"} added. Check them against the song, then keep them.`;
+  }
+
   const toggle = useCallback(() => {
     if (!transport) return;
     listener?.pause();
@@ -398,6 +460,7 @@ function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
             trackIndex={trackIndex}
             transport={transport}
             onSeek={(t) => transport.seek(t)}
+            onHandle={(h) => (score.current = h)}
           />
         ) : (
           <Message
@@ -597,7 +660,34 @@ function Editor({ song, cuts }: { song: CutSong; cuts: SongCutsHandle }) {
         </section>
       </div>
 
-      <CutBar transport={transport} state={state} duration={timeline.duration} onToggle={toggle} />
+      <CutBar transport={transport} state={state} duration={timeline.duration} onToggle={toggle}>
+        {noBassFile && (
+          <Button
+            variant={noBassWanted ? "default" : "secondary"}
+            size="sm"
+            aria-pressed={noBassWanted}
+            onClick={() => setNoBassWanted(!noBassWanted)}
+          >
+            No bass
+          </Button>
+        )}
+        <Button variant="secondary" size="sm" onClick={() => setFilesOpen(true)}>
+          <FolderDown className="h-4 w-4" /> Files
+        </Button>
+      </CutBar>
+      <FilesDialog
+        open={filesOpen}
+        onOpenChange={setFilesOpen}
+        songId={songId}
+        songTitle={title}
+        hasNoBass={noBassFile !== null}
+        noBassOn={noBassOn}
+        hasCut={timeline.parts.length > 0}
+        onSaveAudio={saveAudio}
+        onSaveTab={saveTab}
+        onPrint={() => score.current && printTab(score.current)}
+        onSections={loadSections}
+      />
 
       {drag && (
         <div

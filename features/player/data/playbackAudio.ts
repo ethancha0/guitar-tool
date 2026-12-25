@@ -41,10 +41,18 @@ export function isMp3(head: Uint8Array): boolean {
 /** Decoded audio as a 16-bit WAV, mono or stereo. */
 export function wavBlob(pcm: AudioBuffer): Blob {
   const channels = Math.min(2, pcm.numberOfChannels);
-  const data = Array.from({ length: channels }, (_, c) => pcm.getChannelData(c));
-  const parts: BlobPart[] = [wavHeader(pcm.length, pcm.sampleRate, channels)];
-  for (let from = 0; from < pcm.length; from += CHUNK_FRAMES) {
-    const frames = Math.min(CHUNK_FRAMES, pcm.length - from);
+  return samplesToWav(
+    Array.from({ length: channels }, (_, c) => pcm.getChannelData(c)),
+    pcm.sampleRate,
+  );
+}
+
+export function samplesToWav(data: readonly Float32Array[], sampleRate: number): Blob {
+  const channels = data.length;
+  const { length } = data[0];
+  const parts: BlobPart[] = [wavHeader(length, sampleRate, channels)];
+  for (let from = 0; from < length; from += CHUNK_FRAMES) {
+    const frames = Math.min(CHUNK_FRAMES, length - from);
     // WAV is little-endian, and so is every machine a browser runs on.
     const chunk = new Int16Array(frames * channels);
     for (let c = 0; c < channels; c++) {

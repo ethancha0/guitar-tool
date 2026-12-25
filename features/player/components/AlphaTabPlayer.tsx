@@ -20,6 +20,7 @@ import { Select } from "@/components/ui/Select";
 import { SymbolSwap } from "@/components/ui/SymbolSwap";
 import { Slider } from "@/components/ui/Slider";
 import { cn } from "@/lib/cn";
+import { download } from "@/lib/download";
 import { useIsDark } from "@/lib/useIsDark";
 import { useIsMobile } from "@/lib/useMediaQuery";
 import { base64ToBytes } from "@/features/library/data/tabFile";
@@ -70,11 +71,13 @@ import {
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
 import { decodeAudio } from "@/features/player/data/waveform";
 import { toPlaybackAudio } from "@/features/player/data/playbackAudio";
+import { useNoBassSwitch } from "@/features/player/data/useNoBass";
 import {
   ALPHATAB_ASSETS,
   loadAlphaTab,
   MOBILE_NOTATION_SCALE,
   MOBILE_STRETCH_FORCE,
+  paperSettings,
 } from "@/features/player/data/alphaTabSetup";
 import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
 import { OffsetSyncGenerator } from "@/features/player/data/syncGenerator";
@@ -1563,6 +1566,13 @@ export function AlphaTabPlayer({
 
   // Reviewing a take: hearing back what was just played.
   const takePlayer = useTakePlayer(backingAudioRef, synthTone);
+  const noBass = useNoBassSwitch({
+    songId,
+    audioRef: backingAudioRef,
+    isPlaying: () => backingAudioRef.current?.paused === false,
+    pause: () => apiRef.current?.pause(),
+    resume: () => apiRef.current?.play(),
+  });
   const [reviewId, setReviewId] = useState<number | null>(null);
   const [reviewNote, setReviewNote] = useState<TakeNote | null>(null);
   const [listenMode, setListenMode] = useState<ListenMode>("bass");
@@ -1882,15 +1892,6 @@ export function AlphaTabPlayer({
     return name ? `${song} - ${name}` : `${song} - take ${rec.number}`;
   }
 
-  function download(blob: Blob, name: string) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }
-
   const [videoSaving, setVideoSaving] = useState<VideoSaving>(null);
   const [videoSaveError, setVideoSaveError] = useState<string | null>(null);
   const videoAbort = useRef<AbortController | null>(null);
@@ -2117,25 +2118,10 @@ export function AlphaTabPlayer({
   const seekProgress =
     durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
 
-  // alphaTab prints with the on-screen colours, so a dark sheet would come out
-  // as pale ink on white paper.
   function printScore() {
     const alphaTab = alphaTabRef.current;
     if (!alphaTab) return;
-    const onPaper = resolveScoreColors(scoreAppearance, false);
-    const color = (hex: string) => alphaTab.model.Color.fromJson(hex);
-    apiRef.current?.print(undefined, {
-      display: {
-        resources: {
-          mainGlyphColor: color(onPaper.inkColor),
-          secondaryGlyphColor: color(onPaper.inkColor),
-          scoreInfoColor: color(onPaper.inkColor),
-          staffLineColor: color(onPaper.staffLineColor),
-          barSeparatorColor: color(onPaper.staffLineColor),
-          barNumberColor: color(onPaper.barNumberColor),
-        },
-      },
-    });
+    apiRef.current?.print(undefined, paperSettings(alphaTab, resolveScoreColors(scoreAppearance, false)));
   }
 
   const seekTo = (input: HTMLInputElement) => {
@@ -2663,6 +2649,7 @@ export function AlphaTabPlayer({
             onAutoAlign={handleAutoAlign}
             autoAligning={autoAligning}
             hasBacking={hasBacking}
+            noBass={noBass.available && hasBacking ? noBass : undefined}
             backing={backingVol}
             backingMuted={backingMuted}
             onBacking={setBackingVol}

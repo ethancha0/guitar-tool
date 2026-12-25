@@ -49,3 +49,27 @@ export async function loadAlphaTab() {
   });
   return alphaTab;
 }
+
+/**
+ * What to hand `api.print`: the colours for white paper. alphaTab prints with the ones on
+ * screen, so a dark sheet would come out as pale ink.
+ */
+export function paperSettings(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  alphaTab: any,
+  onPaper: { inkColor: string; staffLineColor: string; barNumberColor: string },
+) {
+  const color = (hex: string) => alphaTab.model.Color.fromJson(hex);
+  return {
+    display: {
+      resources: {
+        mainGlyphColor: color(onPaper.inkColor),
+        secondaryGlyphColor: color(onPaper.inkColor),
+        scoreInfoColor: color(onPaper.inkColor),
+        staffLineColor: color(onPaper.staffLineColor),
+        barSeparatorColor: color(onPaper.staffLineColor),
+        barNumberColor: color(onPaper.barNumberColor),
+      },
+    },
+  };
+}
