@@ -7,6 +7,11 @@ const nextConfig = {
   turbopack: {
     root: fileURLToPath(new URL(".", import.meta.url)),
   },
+  experimental: {
+    // proxy.ts makes Next cut every request body to 10 MB. On your own computer
+    // /api/align gets the whole recording, and a WAV is bigger than that.
+    proxyClientMaxBodySize: "200mb",
+  },
   outputFileTracingIncludes: {
     // Note: no yt-dlp here on purpose. The npm `youtube-dl-exec` binary is a
     // `#!/usr/bin/env python3` zipapp and managed serverless images ship no
