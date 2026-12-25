@@ -1,378 +1,592 @@
 "use client";
 
 /**
- * Every recording on this device, by song. Picking one opens it with the same
- * card as the player's Recordings panel. See docs/practice-history.md.
+ * Every take in this browser and in the player's folder: search, by song, and one
+ * open beside the list. See docs/recording-studio-plan.md, step 8.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AudioLines, Pin } from "lucide-react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/Dialog";
+import { useSearchParams } from "next/navigation";
+import { Check, Folder, LayoutGrid, List, Pin, Search } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { useAllSongs } from "@/features/library/data/songStore";
-import { TakeCard } from "@/features/player/components/playAlong/RecordingsPanel";
-import { getBackingAudio } from "@/features/player/data/audioStore";
-import {
-  DEFAULT_PLAY_ALONG_SETTINGS,
-  loadPlayAlongSettings,
-  savePlayAlongSettings,
-  type PlayAlongSettings,
-} from "@/features/player/data/playAlong/playAlongSettings";
-import { formatBytes, groupBySong, type RecordingMeta } from "@/features/player/data/playAlong/recordingIndex";
-import { deviceRecordingStore } from "@/features/player/data/playAlong/recordingStore";
-import { formatSec, recordingName, type Recording } from "@/features/player/data/playAlong/recordings";
-import { useRecordingPlayer } from "@/features/player/data/playAlong/useRecordingPlayer";
-import { useTakePlayer } from "@/features/player/data/playAlong/useTakePlayer";
+import { folderLibrary, useFolder } from "@/features/player/data/playAlong/folder";
+import type { FolderState } from "@/features/player/data/playAlong/folderLibrary";
+import { formatBytes, type RecordingMeta } from "@/features/player/data/playAlong/recordingIndex";
+import { formatSec, recordingName } from "@/features/player/data/playAlong/recordings";
 import { cn } from "@/lib/cn";
-import { loadRecording, useRecordingList } from "../data/useRecordingList";
+import { thisDevice } from "@/lib/device";
+import { findTake, isKind, matchesSearch, sortTakes, type TakeKind, type TakeSort } from "../data/recordingSearch";
+import { canShareFiles } from "../data/shareTakes";
+import { useLooseLengths } from "../data/thumbs";
+import { useRecordingList } from "../data/useRecordingList";
+import { FolderCard } from "./FolderCard";
 import { sessionDate } from "./ProgressChart";
+import { SharePanel } from "./SharePanel";
+import { TakePicture } from "./TakePicture";
+import { TakePreview } from "./TakePreview";
+import { TakeViewer } from "./TakeViewer";
+import { barsText, speedText } from "./takeText";
 
-type Filter = "all" | "video" | "pinned";
-const FILTERS: Array<{ value: Filter; label: string }> = [
+const KINDS: Array<{ value: TakeKind; label: string }> = [
   { value: "all", label: "All" },
   { value: "video", label: "Videos" },
+  { value: "sound", label: "Sound only" },
   { value: "pinned", label: "Pinned" },
 ];
-
+const SORTS: Array<{ value: TakeSort; label: string }> = [
+  { value: "new", label: "Newest" },
+  { value: "song", label: "Song" },
+  { value: "long", label: "Longest" },
+  { value: "big", label: "Largest" },
+];
 const ALL_SONGS = "";
+/** The list and sort last chosen. */
+const VIEW = "learn-bass.recordings-view";
+/** Songs from the account take a moment; after it, one still unknown has been deleted. */
+const SONGS_KNOWN_MS = 8000;
+/** The page with room beside the list for the picked take. */
+const SIDE_BY_SIDE = "(min-width: 1100px)";
+
+const takesText = (n: number) => `${n} ${n === 1 ? "take" : "takes"}`;
 
 export function RecordingsBrowser() {
-  const { recordings, loading, failed } = useRecordingList();
+  const folder = useFolder();
+  const { recordings, loading, failed } = useRecordingList({ watch: true });
   const songs = useAllSongs();
-  const [filter, setFilter] = useState<Filter>("all");
-  const [openKey, setOpenKey] = useState<string | null>(null);
-  /** One song's takes, or every song's. */
-  const [songId, setSongId] = useState(ALL_SONGS);
-  // A link from the heatmap opens one take; one from the player picks its song.
+  const params = useSearchParams();
+  const songId = params.get("song") ?? ALL_SONGS;
+  const openKey = params.get("take");
+
+  const [query, setQuery] = useState("");
+  const [kind, setKind] = useState<TakeKind>("all");
+  const [view, setView] = useView();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<ReadonlySet<string> | null>(null);
+  const [canShare, setCanShare] = useState(false);
+  const wide = useMedia(SIDE_BY_SIDE);
+  useEffect(() => setCanShare(canShareFiles()), []);
+
+  useEffect(() => folderLibrary()?.knowTitles(songs), [songs]);
+  const songsNow = useRef(songs);
+  songsNow.current = songs;
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search);
-    setOpenKey(q.get("take"));
-    setSongId(q.get("song") ?? ALL_SONGS);
+    const t = setTimeout(() => folderLibrary()?.knowTitles(songsNow.current, true), SONGS_KNOWN_MS);
+    return () => clearTimeout(t);
   }, []);
-  const pickSong = (id: string) => {
-    setSongId(id);
-    // So a reload or a bookmark keeps it.
-    window.history.replaceState(null, "", id === ALL_SONGS ? window.location.pathname : `?song=${encodeURIComponent(id)}`);
+
+  const titles = useMemo(() => new Map(songs.map((s) => [s.id, s.title])), [songs]);
+  const titleOf = useCallback(
+    (id: string) => titles.get(id) ?? folderLibrary()?.titleOf(id) ?? "A song no longer here",
+    [titles],
+  );
+
+  const lengths = useLooseLengths(recordings);
+  const takes = useMemo(
+    () => (lengths.size ? recordings.map((r) => (r.loose ? { ...r, sec: lengths.get(r.key) ?? 0 } : r)) : recordings),
+    [recordings, lengths],
+  );
+
+  const go = (change: { song?: string; take?: string | null }, how: "push" | "replace") => {
+    const next = new URLSearchParams(window.location.search);
+    for (const [k, v] of Object.entries(change)) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
+    const q = next.toString();
+    window.history[how === "push" ? "pushState" : "replaceState"](null, "", q ? `?${q}` : window.location.pathname);
+  };
+  /** Back closes a take that was opened here; one opened by a link just closes. */
+  const pushed = useRef(false);
+  const open = (t: RecordingMeta) => {
+    setSelected(t.key);
+    pushed.current = true;
+    go({ take: t.key }, "push");
+  };
+  const close = () => {
+    if (pushed.current) window.history.back();
+    else go({ take: null }, "replace");
+    pushed.current = false;
   };
 
-  const groups = useMemo(
+  const found = useMemo(() => takes.filter((t) => matchesSearch(t, titleOf(t.songId), query)), [takes, titleOf, query]);
+  const shown = useMemo(
     () =>
-      groupBySong(
-        recordings.filter(
-          (r) =>
-            (songId === ALL_SONGS || r.songId === songId) &&
-            (filter === "all" ? true : filter === "video" ? r.video : r.pinned),
-        ),
+      sortTakes(
+        found.filter((t) => isKind(t, kind) && (songId === ALL_SONGS || t.songId === songId)),
+        view.sort,
+        titleOf,
       ),
-    [recordings, filter, songId],
+    [found, kind, songId, view.sort, titleOf],
   );
-  const open = recordings.find((r) => r.key === openKey) ?? null;
-  const titleOf = (songId: string) => songs.find((s) => s.id === songId)?.title ?? "A song no longer here";
+  const counts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of found) if (isKind(t, kind)) m.set(t.songId, (m.get(t.songId) ?? 0) + 1);
+    return m;
+  }, [found, kind]);
+  const songList = [...new Set([...takes.map((t) => t.songId), ...(songId === ALL_SONGS ? [] : [songId])])]
+    .map((id) => ({ value: id, label: titleOf(id) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 
-  const songOptions = [
-    { value: ALL_SONGS, label: "All songs" },
-    ...[...new Set([...recordings.map((r) => r.songId), ...(songId === ALL_SONGS ? [] : [songId])])]
-      .map((id) => ({ value: id, label: titleOf(id) }))
-      .sort((a, b) => a.label.localeCompare(b.label)),
-  ];
-  const shown = groups.flatMap((g) => g.takes);
+  const viewing = findTake(takes, openKey);
+  const picked = findTake(shown, selected) ?? shown[0] ?? null;
 
-  if (loading) return <p className="text-ink-muted">Loading…</p>;
-  if (failed) {
-    return <p role="alert" className="text-[15px] text-accent">Your recordings couldn’t be read. Reload to try again.</p>;
-  }
-  if (!recordings.length) {
-    return (
-      <div className="rounded-[28px] bg-paper px-6 py-16 text-center">
-        <p className="text-xl font-bold tracking-[-0.02em]">No recordings yet</p>
-        <p className="mx-auto mt-2 max-w-sm text-[15px] leading-[22px] text-ink-muted">
-          Open a song from your{" "}
-          <Link href="/library" className="font-semibold text-accent">
-            library
-          </Link>{" "}
-          and press Record. Recordings are kept in the browser you made them in.
-        </p>
-      </div>
-    );
-  }
+  if (loading) return <Frame>{<p className="text-ink-muted">Loading…</p>}</Frame>;
+
+  const tapped = (t: RecordingMeta) => {
+    if (sharing) {
+      const next = new Set(sharing);
+      if (!next.delete(t.key)) next.add(t.key);
+      setSharing(next);
+    } else if (wide) setSelected(t.key);
+    else open(t);
+  };
 
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div className="flex flex-wrap gap-x-1.5 gap-y-2">
-          <Select aria-label="Song" value={songId} options={songOptions} onChange={pickSong} />
-          <div role="group" aria-label="Show" className="flex gap-1.5">
-            {FILTERS.map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                aria-pressed={filter === f.value}
-                onClick={() => setFilter(f.value)}
-                className={cn(
-                  "press h-10 rounded-full bg-ink/[0.07] px-4 text-[15px] font-semibold focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent dark:bg-ink/[0.11]",
-                  filter === f.value && "bg-ink text-paper dark:bg-ink",
-                )}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        {shown.length > 0 && (
-          <p className="text-sm text-ink-muted">
-            {shown.length} {shown.length === 1 ? "take" : "takes"},{" "}
-            {formatBytes(shown.reduce((s, r) => s + r.bytes, 0))} on this device
-          </p>
-        )}
-      </div>
-
-      {!groups.length && (
-        <p className="text-[15px] text-ink-muted">
-          {songId !== ALL_SONGS
-            ? filter === "all"
-              ? "No takes of this song yet. Open it and press Record."
-              : `No ${filter === "video" ? "videos" : "pinned takes"} of this song yet.`
-            : filter === "video"
-              ? "No videos yet. Turn on Record video in the menu beside Record."
-              : "Nothing pinned yet. Pin a take to keep it for good."}
+    <Frame
+      place={<Place folder={folder} takes={takes} />}
+      search={
+        takes.length > 0 && (
+          <label className="relative block w-full md:w-[340px]">
+            <Search aria-hidden className="pointer-events-none absolute left-4 top-3 h-5 w-5 text-ink-muted" strokeWidth={2} />
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search recordings"
+              placeholder="Search song, name or date"
+              className="bg-paper pl-11 dark:bg-paper"
+            />
+          </label>
+        )
+      }
+    >
+      <FolderCard folder={folder} />
+      <Moving folder={folder} />
+      {failed && (
+        <p role="alert" className="text-[15px] text-accent">
+          The takes in this browser couldn’t be read. Reload to try again.
         </p>
       )}
 
-      {groups.map((g) => {
-        const song = songs.find((s) => s.id === g.songId);
-        return (
-          <section key={g.songId} aria-label={titleOf(g.songId)} className="flex flex-col gap-3">
-            <div className="flex items-baseline justify-between gap-4">
-              <h2 className="min-w-0 truncate text-xl font-bold tracking-[-0.02em]">
-                {song ? (
-                  <Link href={`/player/${g.songId}`} className="hover:underline">
-                    {song.title}
-                  </Link>
-                ) : (
-                  titleOf(g.songId)
+      {!takes.length ? (
+        !failed && <NothingYet />
+      ) : (
+        <div className="flex items-start gap-7">
+          <nav aria-label="Songs" className="hidden w-[210px] shrink-0 flex-col gap-0.5 lg:flex">
+            <h2 className="mb-1 px-3.5 text-sm font-semibold leading-[44px] text-ink-muted">Songs</h2>
+            {[{ value: ALL_SONGS, label: "All songs" }, ...songList].map((s) => (
+              <button
+                key={s.value}
+                type="button"
+                aria-pressed={songId === s.value}
+                onClick={() => go({ song: s.value }, "replace")}
+                className={cn(
+                  "flex min-h-11 items-center justify-between gap-2.5 rounded-md px-3.5 py-2 text-left text-[15px] hover:bg-ink/[0.045] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent",
+                  songId === s.value && "bg-ink/[0.07] font-semibold dark:bg-ink/[0.11]",
                 )}
-                {song?.artist && <span className="ml-2 text-[15px] font-normal text-ink-muted">{song.artist}</span>}
-              </h2>
-              <span className="shrink-0 text-sm text-ink-muted">
-                {g.takes.length} {g.takes.length === 1 ? "take" : "takes"}
-              </span>
-            </div>
-            <ul className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              {g.takes.map((t) => (
-                <li key={t.key} className="min-w-0">
-                  <TakeTile take={t} onOpen={() => setOpenKey(t.key)} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+              >
+                <span className="min-w-0 [overflow-wrap:anywhere]">{s.label}</span>
+                <span className="text-sm font-normal text-ink-muted">
+                  {s.value === ALL_SONGS ? [...counts.values()].reduce((a, b) => a + b, 0) : (counts.get(s.value) ?? 0)}
+                </span>
+              </button>
+            ))}
+          </nav>
 
-      <Dialog open={open !== null} onOpenChange={(on) => !on && setOpenKey(null)}>
-        {open && <TakeDialog key={open.key} meta={open} songTitle={titleOf(open.songId)} onClose={() => setOpenKey(null)} />}
-      </Dialog>
+          <div className="min-w-0 flex-1">
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <Select
+                aria-label="Song"
+                value={songId}
+                options={[{ value: ALL_SONGS, label: "All songs" }, ...songList]}
+                onChange={(id) => go({ song: id }, "replace")}
+                className="max-w-full lg:hidden"
+              />
+              <div role="group" aria-label="Show" className="-mx-4 flex max-w-[100vw] gap-1.5 overflow-x-auto px-4 py-1 md:mx-0 md:px-0">
+                {KINDS.map((k) => (
+                  <button
+                    key={k.value}
+                    type="button"
+                    aria-pressed={kind === k.value}
+                    onClick={() => setKind(k.value)}
+                    className={cn(
+                      "press h-11 shrink-0 rounded-full bg-ink/[0.07] px-4 text-[15px] font-semibold focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent dark:bg-ink/[0.11]",
+                      kind === k.value && "bg-ink text-paper dark:bg-ink",
+                    )}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 md:ml-auto">
+                <Select aria-label="Sort by" value={view.sort} options={SORTS} onChange={(sort) => setView({ ...view, sort })} />
+                <div role="group" aria-label="View" className="flex rounded-full bg-ink/[0.07] p-0.5 dark:bg-ink/[0.11]">
+                  {(
+                    [
+                      ["grid", "Pictures", LayoutGrid],
+                      ["list", "List", List],
+                    ] as const
+                  ).map(([value, label, Icon]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-label={label}
+                      aria-pressed={view.layout === value}
+                      onClick={() => setView({ ...view, layout: value })}
+                      className={cn(
+                        "press grid h-10 w-11 place-items-center rounded-full focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent",
+                        view.layout === value && "bg-segment shadow-sm",
+                      )}
+                    >
+                      <Icon className="h-5 w-5" strokeWidth={1.75} />
+                    </button>
+                  ))}
+                </div>
+                {canShare && !wide && !sharing && (
+                  <Button variant="secondary" onClick={() => setSharing(new Set())} className="px-4">
+                    Select
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {!shown.length ? (
+              <div className="rounded-lg bg-paper px-6 py-14 text-center">
+                <p className="mb-3.5 text-[17px] font-semibold">No takes match</p>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setQuery("");
+                    setKind("all");
+                    go({ song: ALL_SONGS }, "replace");
+                  }}
+                >
+                  Show everything
+                </Button>
+              </div>
+            ) : view.layout === "list" ? (
+              <TakeTable takes={shown} titleOf={titleOf} picked={sharing ?? (wide && picked ? new Set([picked.key]) : null)} onTap={tapped} />
+            ) : view.sort === "song" && songId === ALL_SONGS ? (
+              <div className="flex flex-col gap-7">
+                {bySong(shown).map((g) => (
+                  <section key={g[0].songId} aria-label={titleOf(g[0].songId)}>
+                    <h2 className="mb-2.5 truncate px-1 text-xl font-bold tracking-[-0.02em]">
+                      {titles.has(g[0].songId) ? (
+                        <Link href={`/player/${g[0].songId}`} className="hover:underline">
+                          {titleOf(g[0].songId)}
+                        </Link>
+                      ) : (
+                        titleOf(g[0].songId)
+                      )}
+                    </h2>
+                    <TakeGrid takes={g} sharing={sharing} picked={wide ? picked : null} onTap={tapped} />
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <TakeGrid
+                takes={shown}
+                titleOf={songId === ALL_SONGS ? titleOf : undefined}
+                sharing={sharing}
+                picked={wide ? picked : null}
+                onTap={tapped}
+              />
+            )}
+            {shown.length > 0 && shown.length < takes.length && (
+              <p role="status" className="mt-4 px-1 text-sm text-ink-muted">
+                {shown.length} of {takesText(takes.length)}
+              </p>
+            )}
+            {/* Room for the panel over the end of the list. */}
+            {sharing && <div className="h-44" />}
+          </div>
+
+          {/* Two players at once would sound together. */}
+          {wide && picked && !viewing && (
+            <div className="sticky top-0 w-[330px] shrink-0">
+              <TakePreview
+                meta={picked}
+                songTitle={titleOf(picked.songId)}
+                folderName={folder.name}
+                onOpen={() => open(picked)}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {sharing && (
+        <SharePanel
+          picked={takes.filter((t) => sharing.has(t.key))}
+          titleOf={titleOf}
+          onDone={() => setSharing(null)}
+        />
+      )}
+      {viewing && (
+        <TakeViewer
+          meta={viewing}
+          songTitle={titleOf(viewing.songId)}
+          folderName={folder.name}
+          others={takes.filter((t) => t.video && t.songId === viewing.songId)}
+          onPick={(t) => {
+            setSelected(t.key);
+            go({ take: t.key }, "replace");
+          }}
+          onClose={close}
+        />
+      )}
+    </Frame>
+  );
+}
+
+function Frame({ place, search, children }: { place?: React.ReactNode; search?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-6">
+      {(place || search) && (
+        <div className="-mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          {place}
+          {search}
+        </div>
+      )}
+      {children}
     </div>
   );
 }
 
-function TakeTile({ take, onOpen }: { take: RecordingMeta; onOpen: () => void }) {
-  const bars = take.barRange
-    ? take.barRange.from === take.barRange.to
-      ? `Bar ${take.barRange.from}`
-      : `Bars ${take.barRange.from}–${take.barRange.to}`
-    : null;
-  const speed = take.rate !== null && take.rate !== 1 ? `${Math.round(take.rate * 100)}%` : null;
+/** Where takes are kept, and the way to its settings. */
+function Place({ folder, takes }: { folder: FolderState; takes: readonly RecordingMeta[] }) {
+  const inFolder = takes.filter((t) => t.folder);
+  const here = thisDevice();
+  const total = (list: readonly RecordingMeta[]) =>
+    `${takesText(list.length)}, ${formatBytes(list.reduce((s, t) => s + t.bytes, 0))}`;
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="press block w-full rounded-lg bg-paper p-2 text-left [--press-scale:1.02] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent"
+    <Link
+      href="/progress/recordings/folder"
+      className="inline-flex min-h-11 items-center gap-2.5 rounded-md text-[15px] hover:underline focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent"
     >
-      <span className="relative block aspect-video overflow-hidden rounded-md bg-ink/[0.07] dark:bg-ink/[0.11]">
-        {take.video ? (
-          <Thumbnail takeKey={take.key} />
-        ) : (
-          <span className="grid h-full place-items-center text-ink-muted">
-            <AudioLines aria-label="Sound only" className="h-7 w-7" strokeWidth={1.5} />
-          </span>
-        )}
-        <span className="absolute bottom-1.5 right-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[12px] font-semibold text-white">
-          {formatSec(take.sec)}
+      <Folder aria-hidden className="h-5 w-5 shrink-0" strokeWidth={1.75} />
+      {folder.status === "ready" ? (
+        <span>
+          <strong className="font-semibold">{folder.name}</strong> folder on {here}{" "}
+          <span className="ml-1 text-ink-muted">{total(inFolder)}</span>
         </span>
-      </span>
-      <span className="block px-1.5 pb-1 pt-2">
-        <span className="flex items-center gap-1.5 text-[15px] font-semibold">
-          <span className="truncate">{recordingName(take)}</span>
-          {take.pinned && <Pin aria-label="Pinned" className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={2.25} />}
-        </span>
-        <span className="block truncate text-[13px] leading-[18px] text-ink-muted">
-          {[sessionDate(take.recordedAt), bars, speed].filter(Boolean).join(" · ")}
-        </span>
-      </span>
-    </button>
-  );
-}
-
-/** Takes are read one after another: each holds its whole sound for a moment. */
-let queue: Promise<unknown> = Promise.resolve();
-
-/** A frame of the take's video, read only once it scrolls into view. */
-function Thumbnail({ takeKey }: { takeKey: string }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    let gone = false;
-    let made: string | null = null;
-    const seen = new IntersectionObserver(([e]) => {
-      if (!e.isIntersecting) return;
-      seen.disconnect();
-      queue = queue
-        .then(async () => {
-          if (gone) return;
-          const blob = (await loadRecording(takeKey))?.video?.blob;
-          if (!blob || gone) return;
-          made = URL.createObjectURL(blob);
-          setUrl(made);
-        })
-        .catch(() => undefined);
-    });
-    seen.observe(el);
-    return () => {
-      gone = true;
-      seen.disconnect();
-      if (made) URL.revokeObjectURL(made);
-    };
-  }, [takeKey]);
-  return (
-    <video
-      ref={ref}
-      src={url ?? undefined}
-      muted
-      playsInline
-      preload="metadata"
-      tabIndex={-1}
-      aria-hidden
-      // A moment in: cameras often open on a dark frame.
-      onLoadedMetadata={(e) => {
-        const el = e.currentTarget;
-        el.currentTime = Number.isFinite(el.duration) ? Math.min(1, el.duration / 2) : 1;
-      }}
-      className="h-full w-full object-cover"
-    />
-  );
-}
-
-function TakeDialog({ meta, songTitle, onClose }: { meta: RecordingMeta; songTitle: string; onClose: () => void }) {
-  const [take, setTake] = useState<Recording | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [settings, setSettings] = useState<PlayAlongSettings>(DEFAULT_PLAY_ALONG_SETTINGS);
-  const updateSettings = useCallback((patch: Partial<PlayAlongSettings>) => {
-    // Read again: the player may have changed other settings in another tab.
-    const next = { ...loadPlayAlongSettings(), ...patch };
-    savePlayAlongSettings(next);
-    setSettings(next);
-  }, []);
-  /** Only its source is used; see `useTakePlayer`. */
-  const songRef = useRef<HTMLAudioElement | null>(null);
-  const [hasSong, setHasSong] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    let url: string | null = null;
-    setSettings(loadPlayAlongSettings());
-    Promise.all([loadRecording(meta.key), getBackingAudio(meta.songId)])
-      .then(([rec, song]) => {
-        if (cancelled) return;
-        if (!rec) return setError("This take is no longer on this device.");
-        if (song) {
-          url = URL.createObjectURL(song);
-          songRef.current = new Audio();
-          songRef.current.preload = "none";
-          songRef.current.src = url;
-          setHasSong(true);
-        }
-        setTake(rec);
-      })
-      .catch((err) => {
-        console.warn("[recordings] could not open a take", err);
-        if (!cancelled) setError("This take couldn’t be opened.");
-      });
-    return () => {
-      cancelled = true;
-      songRef.current = null;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [meta.key, meta.songId]);
-
-  const takePlayer = useTakePlayer(songRef);
-  const player = useRecordingPlayer({
-    recordings: useMemo(() => (take ? [take] : []), [take]),
-    selected: take,
-    visible: true,
-    takePlayer,
-    settings,
-    updateSettings,
-    songTitle,
-    hasSong,
-  });
-
-  const change = (patch: Partial<Pick<Recording, "name" | "pinned">>) => {
-    if (!take) return;
-    const next = { ...take, ...patch };
-    setTake(next);
-    deviceRecordingStore()
-      ?.save(meta.songId, meta.track, next)
-      .catch((err) => {
-        console.warn("[recordings] could not save a change", err);
-        setTake(take);
-        setError("That change couldn’t be saved on this device.");
-      });
-  };
-  const remove = () => {
-    takePlayer.stop();
-    deviceRecordingStore()
-      ?.remove(meta.songId, meta.track, meta.number)
-      .then(onClose)
-      .catch((err) => {
-        console.warn("[recordings] could not delete a take", err);
-        setError("This take couldn’t be deleted.");
-      });
-  };
-
-  return (
-    <DialogContent
-      aria-describedby={undefined}
-      // Escape while renaming only leaves the name box.
-      onEscapeKeyDown={(e) => {
-        if (document.activeElement?.matches("input:not([type=range])")) e.preventDefault();
-      }}
-      className="max-h-[calc(100dvh-32px)] overflow-y-auto"
-    >
-      <DialogHeader className="pr-12">
-        <DialogTitle className="truncate">{songTitle}</DialogTitle>
-        <p className="text-sm text-ink-muted">
-          {sessionDate(meta.recordedAt, true)} · {formatBytes(meta.bytes)}
-        </p>
-      </DialogHeader>
-      {(error || player.videoSaveError) && (
-        <p role="alert" className="rounded-md bg-accent-wash px-4 py-2.5 text-[13px] leading-[18px] text-accent">
-          {error ?? player.videoSaveError}
-        </p>
-      )}
-      {take ? (
-        <TakeCard
-          take={take}
-          card={player.card}
-          onDelete={remove}
-          onRename={(_, name) => change({ name })}
-          onPin={(r) => change({ pinned: !r.pinned })}
-        />
       ) : (
-        !error && <p className="text-ink-muted">Loading…</p>
+        <span>
+          Kept in this browser <span className="ml-1 text-ink-muted">{total(takes)}</span>
+        </span>
       )}
-    </DialogContent>
+    </Link>
   );
+}
+
+function Moving({ folder }: { folder: FolderState }) {
+  if (folder.status !== "ready") return null;
+  if (folder.error && !folder.moving) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-paper py-2.5 pl-5 pr-2.5">
+        <p className="text-[15px] leading-[21px]">
+          {folder.waiting > 0 && (
+            <strong className="font-semibold">
+              {folder.waiting === 1 ? "1 take is" : `${folder.waiting} takes are`} only in this browser.{" "}
+            </strong>
+          )}
+          <span className="text-ink-muted">{folder.error}</span>
+        </p>
+        <Button onClick={() => void folderLibrary()?.retry()}>Move to folder</Button>
+      </div>
+    );
+  }
+  if (!folder.moving || !folder.waiting) return null;
+  return (
+    <p role="status" className="rounded-lg bg-paper px-5 py-3.5 text-[15px] leading-[21px]">
+      Moving {takesText(folder.waiting)} to your {folder.name} folder…
+    </p>
+  );
+}
+
+function NothingYet() {
+  return (
+    <div className="rounded-[28px] bg-paper px-6 py-16 text-center">
+      <p className="text-xl font-bold tracking-[-0.02em]">No recordings yet</p>
+      <p className="mx-auto mb-5 mt-2 max-w-sm text-[15px] leading-[22px] text-ink-muted">
+        Open a song and press Record. Each take shows up here.
+      </p>
+      <Link href="/library" className={buttonVariants()}>
+        Open library
+      </Link>
+    </div>
+  );
+}
+
+function bySong(sorted: readonly RecordingMeta[]): RecordingMeta[][] {
+  const groups = new Map<string, RecordingMeta[]>();
+  for (const t of sorted) groups.set(t.songId, [...(groups.get(t.songId) ?? []), t]);
+  return [...groups.values()];
+}
+
+function TakeGrid({
+  takes,
+  titleOf,
+  sharing,
+  picked,
+  onTap,
+}: {
+  takes: readonly RecordingMeta[];
+  /** Left out where the song is already said. */
+  titleOf?: (songId: string) => string;
+  sharing: ReadonlySet<string> | null;
+  picked: RecordingMeta | null;
+  onTap: (t: RecordingMeta) => void;
+}) {
+  return (
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-3 md:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">
+      {takes.map((t) => {
+        const on = sharing ? sharing.has(t.key) : t.key === picked?.key;
+        return (
+          <li key={t.key} className="min-w-0">
+            <button
+              type="button"
+              aria-pressed={sharing || picked ? on : undefined}
+              onClick={() => onTap(t)}
+              className={cn(
+                "press block w-full rounded-lg bg-paper p-2 pb-3 text-left [--press-scale:1.02] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent",
+                on && "ring-[3px] ring-ink",
+              )}
+            >
+              <span className="relative block">
+                <TakePicture take={t} className="aspect-video rounded-md" />
+                {t.sec > 0 && (
+                  <span className="absolute bottom-1.5 right-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[12px] font-semibold text-white">
+                    {formatSec(t.sec)}
+                  </span>
+                )}
+                {sharing && (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "absolute left-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-black/40 text-white",
+                      on && "border-transparent bg-ink text-paper",
+                    )}
+                  >
+                    {on && <Check className="h-4 w-4" strokeWidth={3} />}
+                  </span>
+                )}
+              </span>
+              <span className="mt-2 flex items-center gap-1.5 px-1.5 text-[15px] font-semibold leading-5">
+                <span className="truncate">{recordingName(t)}</span>
+                {t.pinned && <Pin aria-label="Pinned" className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={2.25} />}
+              </span>
+              <span className="block truncate px-1.5 text-[13px] leading-[18px] text-ink-muted">
+                {[titleOf?.(t.songId), sessionDate(t.recordedAt), titleOf ? null : barsText(t), speedText(t)]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function TakeTable({
+  takes,
+  titleOf,
+  picked,
+  onTap,
+}: {
+  takes: readonly RecordingMeta[];
+  titleOf: (songId: string) => string;
+  picked: ReadonlySet<string> | null;
+  onTap: (t: RecordingMeta) => void;
+}) {
+  const head = "border-b border-rule px-2 py-3 font-semibold text-ink-muted";
+  const cell = "border-b border-rule px-2 py-0.5";
+  return (
+    <div className="overflow-x-auto rounded-lg bg-paper">
+      <table className="w-full border-separate border-spacing-0 text-sm leading-5 [&_tbody_tr:last-child>*]:border-b-0">
+        <thead>
+          <tr>
+            <th scope="col" className={cn(head, "pl-[18px] text-left")}>Name</th>
+            <th scope="col" className={cn(head, "text-left max-md:hidden")}>Song</th>
+            <th scope="col" className={cn(head, "text-left")}>Date</th>
+            <th scope="col" className={cn(head, "text-right")}>Length</th>
+            <th scope="col" className={cn(head, "pr-[18px] text-right max-md:hidden")}>Size</th>
+          </tr>
+        </thead>
+        <tbody>
+          {takes.map((t) => (
+            <tr key={t.key} className={cn(picked?.has(t.key) && "bg-ink/[0.07] dark:bg-ink/[0.11]")}>
+              <th scope="row" className={cn(cell, "text-left font-normal")}>
+                <button
+                  type="button"
+                  aria-pressed={picked ? picked.has(t.key) : undefined}
+                  onClick={() => onTap(t)}
+                  className="min-h-11 w-full rounded-md px-2.5 text-left focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-2 focus-visible:outline-accent"
+                >
+                  <span className="flex items-center gap-1.5 font-semibold">
+                    <span className="[overflow-wrap:anywhere]">{recordingName(t)}</span>
+                    {t.pinned && <Pin aria-label="Pinned" className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={2.25} />}
+                  </span>
+                  <span className="block text-[13px] text-ink-muted md:hidden">{titleOf(t.songId)}</span>
+                </button>
+              </th>
+              <td className={cn(cell, "max-md:hidden")}>{titleOf(t.songId)}</td>
+              <td className={cn(cell, "whitespace-nowrap")}>{sessionDate(t.recordedAt)}</td>
+              <td className={cn(cell, "text-right max-md:pr-4")}>{t.sec > 0 ? formatSec(t.sec) : "–"}</td>
+              <td className={cn(cell, "whitespace-nowrap pr-[18px] text-right max-md:hidden")}>{formatBytes(t.bytes)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+interface View {
+  layout: "grid" | "list";
+  sort: TakeSort;
+}
+
+function useView(): [View, (v: View) => void] {
+  const [view, setView] = useState<View>({ layout: "grid", sort: "new" });
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(VIEW) ?? "null");
+      if (!v) return;
+      setView({
+        layout: v.layout === "list" ? "list" : "grid",
+        sort: SORTS.some((s) => s.value === v.sort) ? v.sort : "new",
+      });
+    } catch {
+      /* the usual view */
+    }
+  }, []);
+  return [
+    view,
+    (v) => {
+      setView(v);
+      try {
+        localStorage.setItem(VIEW, JSON.stringify(v));
+      } catch {
+        /* only until a reload */
+      }
+    },
+  ];
+}
+
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const read = () => setOn(m.matches);
+    read();
+    m.addEventListener("change", read);
+    return () => m.removeEventListener("change", read);
+  }, [query]);
+  return on;
 }

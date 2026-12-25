@@ -52,7 +52,7 @@ import { TakeRecorder, type TakeAudio } from "./takeRecorder";
 import { makeTake, MAX_TAKES, type Take } from "./takes";
 import { addRecording, makeRecording, type Recording } from "./recordings";
 import { inputName, isKnownInput, rememberInput } from "./recordSetup";
-import { folderLibrary } from "./folder";
+import { folderLibrary, useFolder } from "./folder";
 import { askToPersist } from "./recordingStore";
 import { takeStore } from "./takeStore";
 import { VideoTakeRecorder, videoStartSec, type VideoClip } from "./videoTake";
@@ -361,6 +361,13 @@ export function usePlayAlong(a: Args) {
     const store = takeStore();
     // Known at once, so a take made while the saved ones load gets its own number.
     recordingCountRef.current = (a.songId && store?.lastNumber(a.songId, a.selectedTrack)) || 0;
+  }, [a.songId, a.tabData, a.selectedTrack]);
+
+  const { status: folderStatus } = useFolder();
+  /** Opening the folder part way through brings its takes. */
+  const folderShut = folderStatus === "ask" || folderStatus === "missing";
+  useEffect(() => {
+    const store = takeStore();
     if (!store || !a.songId) return;
     let cancelled = false;
     store
@@ -373,7 +380,7 @@ export function usePlayAlong(a: Args) {
         const list = [
           ...recordingsRef.current,
           ...saved.filter((r) => !made.has(r.recordedAt)).map((r) => ({ ...r, id: --recordingIdRef.current })),
-        ];
+        ].sort((x, y) => (y.recordedAt ?? 0) - (x.recordedAt ?? 0));
         recordingsRef.current = list;
         setRecordings(list);
       })
@@ -381,7 +388,7 @@ export function usePlayAlong(a: Args) {
     return () => {
       cancelled = true;
     };
-  }, [a.songId, a.tabData, a.selectedTrack]);
+  }, [a.songId, a.tabData, a.selectedTrack, folderShut]);
 
   /** `over` are past the limit; `removed` are ones the player deleted. */
   const storeRecordingChange = useCallback((

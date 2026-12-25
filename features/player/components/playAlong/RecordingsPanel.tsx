@@ -356,10 +356,13 @@ export function TakeCard({
 }
 
 /** The take's name, with a button that turns it into a text box. */
-function TakeTitle({
+export function TakeTitle({
   take,
   onRename,
+  detail = true,
 }: {
+  /** Its bars and speed at the end of the row. */
+  detail?: boolean;
   take: Recording;
   onRename: (r: Recording, name: string | undefined) => void;
 }) {
@@ -421,18 +424,23 @@ function TakeTitle({
           <Pencil className="h-4 w-4" strokeWidth={1.75} />
         </Button>
       </div>
-      <span className="shrink-0 text-[13px] text-ink-muted">{recordingDetail(take)}</span>
+      {detail && <span className="shrink-0 text-[13px] text-ink-muted">{recordingDetail(take)}</span>}
     </div>
   );
 }
 
 /** A take's camera clip, kept at the take's playhead. */
-function TakeVideo({
+export function TakeVideo({
   video,
   positionSec,
   playing,
   label,
+  speed = 1,
+  className,
 }: {
+  speed?: number;
+  /** Its size, in place of the card's. */
+  className?: string;
   video: RecordingVideo;
   positionSec: number;
   playing: boolean;
@@ -448,8 +456,8 @@ function TakeVideo({
   }, [video.blob]);
   useEffect(() => {
     const el = ref.current;
-    if (el && url) followTake(el, video, positionSec, playing);
-  }, [video, positionSec, playing, url]);
+    if (el && url) followTake(el, video, positionSec, playing, speed);
+  }, [video, positionSec, playing, speed, url]);
   return (
     <video
       ref={ref}
@@ -460,8 +468,8 @@ function TakeVideo({
       aria-label={`Video of ${label}`}
       onLoadedMetadata={(e) => setUpright(isUpright(e.currentTarget))}
       className={cn(
-        "mt-3 rounded-md bg-black object-contain",
-        upright ? "mx-auto aspect-[9/16] h-[44dvh]" : "aspect-video w-full",
+        "rounded-md bg-black object-contain",
+        className ?? cn("mt-3", upright ? "mx-auto aspect-[9/16] h-[44dvh]" : "aspect-video w-full"),
       )}
     />
   );

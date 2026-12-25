@@ -54,6 +54,7 @@ export function useRecordingPlayer(o: {
   const hasSong = o.hasSong !== false;
   const [wanted, setListen] = useState<RecordingListen>("song");
   const listen: RecordingListen = hasSong ? wanted : "bass";
+  const [speed, setSpeed] = useState(1);
   const cleanBass = useCleanBass(o.recordings, o.visible ? selected : null);
   const cleanOn = settings.cleanBass;
   const playing =
@@ -75,10 +76,10 @@ export function useRecordingPlayer(o: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing]);
 
-  const play = (rec: Recording, fromSec: number, how = listen) => {
+  const play = (rec: Recording, fromSec: number, how = listen, at = speed) => {
     const from = fromSec < recordingSec(rec) - 0.2 ? fromSec : 0;
     setCursor(from);
-    void takePlayer.play(rec, "all", how, { fromSec: from, clean: cleanBass.clean, cleanOn });
+    void takePlayer.play(rec, "all", how, { fromSec: from, clean: cleanBass.clean, cleanOn, speed: at });
   };
 
   const fileBase = (rec: Recording) => {
@@ -154,6 +155,7 @@ export function useRecordingPlayer(o: {
       positionSec,
       listen,
       hasSong,
+      speed,
       songLevel: settings.recordingSongLevel,
       cleanOn,
       clean: { ready: cleanBass.clean !== null, failed: cleanBass.failed },
@@ -172,6 +174,10 @@ export function useRecordingPlayer(o: {
       onListen: (m: RecordingListen) => {
         setListen(m);
         if (playing && selected) play(selected, positionSec, m);
+      },
+      onSpeed: (v: number) => {
+        setSpeed(v);
+        if (playing && selected) play(selected, positionSec, listen, v);
       },
       onSongLevel: (v: number) => updateSettings({ recordingSongLevel: v }),
       onClean: () => {

@@ -100,6 +100,7 @@ describe("play along settings", () => {
       cleanBass: true,
       recordingSongLevel: 0.55,
       recordVideo: false,
+      videoQuality: "1080p",
       recordInputs: [],
     });
   });

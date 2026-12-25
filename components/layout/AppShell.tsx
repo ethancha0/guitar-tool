@@ -9,6 +9,9 @@ import { TopBar } from "./TopBar";
 /** Routes that take the whole window and draw their own `SongBar`. */
 const IMMERSIVE = ["/player/", "/practice/"];
 
+/** Pages with columns of their own, which use more of a large screen. */
+const WIDE = ["/progress/recordings"];
+
 /**
  * The chrome around every route. The content column is a flex column so
  * full-height routes can size their own scroll areas instead of scrolling the
@@ -35,7 +38,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="relative h-dvh w-full overflow-hidden bg-ground">
           <TopBar />
           <main className="h-full overflow-y-auto px-4 pb-16 pt-[calc(env(safe-area-inset-top)+88px)] md:px-12 md:pb-[72px] md:pt-28">
-            <div className="mx-auto w-full max-w-5xl">{children}</div>
+            <div className={cn("mx-auto w-full max-w-5xl", WIDE.includes(pathname) && "max-w-[1360px]")}>{children}</div>
           </main>
         </div>
       )}

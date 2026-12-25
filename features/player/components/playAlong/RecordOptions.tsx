@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import type { CameraState } from "@/features/player/data/playAlong/useCamera";
+import { folderLibrary, useFolder } from "@/features/player/data/playAlong/folder";
 import { useInputMeter, type usePlayAlong } from "@/features/player/data/playAlong/usePlayAlong";
 import { CameraSection } from "./CameraSection";
 import { HeadphonesTip } from "./HeadphonesTip";
@@ -105,8 +106,36 @@ export function RecordOptions({
       <div className="mt-3 border-t border-rule pt-1">
         <CameraSection on={videoOn} camera={camera} onToggle={onVideo} />
       </div>
+      <FolderLine />
     </section>
   );
+}
+
+/** Where the next take will be kept, for someone who chose a folder. */
+function FolderLine() {
+  const folder = useFolder();
+  if (folder.status === "ask") {
+    return (
+      <div className="mt-1 flex items-center justify-between gap-4 border-t border-rule pt-3">
+        <p className="min-w-0 text-[13px] leading-[18px] text-ink-muted">
+          <span className="block text-sm text-ink">Your {folder.name} folder is closed</span>
+          Takes stay in this browser until you open it.
+        </p>
+        <Button variant="secondary" size="sm" onClick={() => void folderLibrary()?.open()}>
+          Open
+        </Button>
+      </div>
+    );
+  }
+  const text =
+    folder.status === "missing"
+      ? `Your ${folder.name} folder can’t be found, so takes stay in this browser.`
+      : folder.status !== "ready"
+        ? null
+        : folder.save === "all"
+          ? `Takes save to your ${folder.name} folder.`
+          : `Pinned takes save to your ${folder.name} folder.`;
+  return text && <p className="mt-1 border-t border-rule pt-3 text-[13px] leading-[18px] text-ink-muted">{text}</p>;
 }
 
 /** While recording: said once it happens, since the take can't be repaired after. */

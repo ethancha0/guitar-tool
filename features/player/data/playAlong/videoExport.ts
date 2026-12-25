@@ -41,7 +41,7 @@ export class VideoExportCancelled extends Error {
 }
 
 /** Keeps a `<video>` at the take position `takeSec`. */
-export function followTake(el: HTMLVideoElement, video: Pick<RecordingVideo, "startSec">, takeSec: number, playing: boolean): void {
+export function followTake(el: HTMLVideoElement, video: Pick<RecordingVideo, "startSec">, takeSec: number, playing: boolean, speed = 1): void {
   const t = videoTimeAt(video, takeSec);
   if (t === null || !playing) {
     if (!el.paused) el.pause();
@@ -53,6 +53,7 @@ export function followTake(el: HTMLVideoElement, video: Pick<RecordingVideo, "st
     if (!el.paused) el.pause();
     return;
   }
+  if (el.playbackRate !== speed) el.playbackRate = speed;
   if (Math.abs(el.currentTime - t) > VIDEO_DRIFT_SEC) el.currentTime = t;
   if (el.paused) void el.play().catch(() => undefined);
 }
