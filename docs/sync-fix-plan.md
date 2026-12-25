@@ -1,8 +1,8 @@
 # Sync and imports: the fix plan
 
-_Status: written and approved 2026-12-25, being built. It covers everything
-[sync audit 4](sync-audit-4.md) found, proven or only suspected. Each numbered item is
-its own commit with its own tests._
+_Status: written and approved 2026-12-25, being built: see [Progress](#progress). It
+covers everything [sync audit 4](sync-audit-4.md) found, proven or only suspected. Each
+numbered item is its own commit with its own tests._
 
 ## The short version
 
@@ -15,6 +15,15 @@ Phases 1 and 2 can start now, in either order. Phase 3 needs one song first (BRB
 | 3. Aligner version 4 | Songs with an intro, a missing end or another key line up instead of being refused | BRB, and a few more songs |
 | 4. Messages and waiting | No more false "may be a beat off". A failure says what to do next | Nothing, but 4.1 builds on 3.1 |
 | 5. Suspected, not proven | Depends on what the checks find | A phone, headphones, a few minutes |
+
+## Progress
+
+Built and tested on the branch. Nothing here is live until the branch is merged.
+
+| Item | Result |
+| --- | --- |
+| 2.1 Jumps in mp3s | 40 jumps and 12 loop passes while playing, in two variable-bitrate songs: all within 1 ms. It was up to 1.1 s |
+| 2.2 Practice view clock | Within 2 ms after each of 20 starts. Without the fix it ran 67-91 ms ahead in the same test |
 
 ## What only you can do
 

@@ -44,6 +44,7 @@ import {
   TrackSynth,
 } from "@/features/player/data/trackSynth";
 import { decodeAudio } from "@/features/player/data/waveform";
+import { toPlaybackAudio } from "@/features/player/data/playbackAudio";
 import {
   buildChart,
   pickBassTrackIndex,
@@ -173,6 +174,8 @@ export function PracticeStage({
   const audioClockRef = useRef<AudioClock | null>(null);
   const syncMapRef = useRef<SyncMap | null>(null);
   const [hasBacking, setHasBacking] = useState(false);
+  /** Until the store has answered, "no recording" is only "not loaded yet". */
+  const [backingLoading, setBackingLoading] = useState(true);
 
   // Three candidate recording lengths, least trustworthy last — same priority
   // the player uses. `<audio>.duration` is a bitrate-header estimate for a VBR
@@ -189,28 +192,32 @@ export function PracticeStage({
     let url: string | undefined;
     let cleanup: (() => void) | undefined;
     setHasBacking(false);
+    setBackingLoading(true);
     setDecodedDurationSec(0);
     setElementDurationSec(0);
-    getBackingAudio(songId).then((blob) => {
-      if (cancelled || !blob || !audioRef.current) return;
-      const typed =
-        blob.type && blob.type.startsWith("audio/")
-          ? blob
-          : new Blob([blob], { type: "audio/mpeg" });
-      url = URL.createObjectURL(typed);
+    getBackingAudio(songId).then(async (stored) => {
+      const playback = stored && !cancelled ? await toPlaybackAudio(stored) : null;
+      if (cancelled) return;
+      setBackingLoading(false);
       const audio = audioRef.current;
+      if (!playback || !audio) return;
+      url = URL.createObjectURL(playback.blob);
       audio.src = url;
       audio.load();
       setHasBacking(true);
 
-      decodeAudio(typed)
-        .then((decoded) => {
-          if (!cancelled && decoded.duration > 0)
-            setDecodedDurationSec(decoded.duration);
-        })
-        .catch((err) =>
-          console.error("[PracticeStage] could not decode the recording", err),
-        );
+      if (playback.durationSec) {
+        setDecodedDurationSec(playback.durationSec);
+      } else {
+        decodeAudio(playback.blob)
+          .then((decoded) => {
+            if (!cancelled && decoded.duration > 0)
+              setDecodedDurationSec(decoded.duration);
+          })
+          .catch((err) =>
+            console.error("[PracticeStage] could not decode the recording", err),
+          );
+      }
 
       const onMeta = () => {
         if (Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -1147,6 +1154,8 @@ export function PracticeStage({
             detail={chartError}
             backToLibrary
           />
+        ) : backingLoading && chart ? (
+          <Message title="Loading the recording…" />
         ) : !hasBacking && chart ? (
           <Message
             title="No recording yet"

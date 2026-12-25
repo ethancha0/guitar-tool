@@ -28,6 +28,7 @@ align alignmentQueue.ts -> /api/align (dev), or GitHub Actions align-song.yml (l
         refine.py        re-decides every beat near that path (second pass)
 map   points (tab time, recording time) -> songs.sync_map -> buildPlaybackSyncMap
 play  <audio> is the clock. alphaTab's cursor follows it through the map.
+      playbackAudio.ts swaps an mp3 for a WAV copy first, so jumps land exactly.
       AudioClock gives scoring, metronome and synth the same position to the millisecond.
 ```
 
@@ -49,7 +50,6 @@ and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 
 
 | Fault | Plan |
 | --- | --- |
-| A jump or loop in a variable-bitrate mp3 plays up to 1.1 s from where it says | 2.1 |
 | Good recordings refused: an intro, a missing start or end | 3.1 |
 | Songsterr tabs lose repeats and endings, and notes after a grace note come late | 1.1 |
 | Songsterr very likely refuses the live site's server | 1.2 |
@@ -69,6 +69,8 @@ Not checked: Safari, Firefox, Bluetooth, live recordings, tabs with repeats.
   (gitignored). Only numbers are committed.
 - **Raise `ALIGNER_VERSION`** (`align.py` and `alignerVersion.ts`) with any change to what
   the aligner puts out, once per release. Every song is lined up again when it goes up.
+- **Load recordings for playback through `toPlaybackAudio`.** An mp3 played as it is lands
+  up to 1.1 s from where the browser says after a jump. Its WAV copy lands within 1 ms.
 - **Take the position from an `AudioClock`, and leave `settle` on.** `currentTime` read as
   playback starts runs 25-88 ms ahead of the sound, and stays there.
 - **Sync points go through `compensateFlatSyncPoints`.** alphaTab cuts each gap to whole

@@ -17,6 +17,7 @@ import { getAudioSync } from "@/features/library/data/songStore";
 import { getBackingAudio } from "@/features/player/data/audioStore";
 import { setPreservesPitch } from "@/features/player/data/backingSync";
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
+import { toPlaybackAudio } from "@/features/player/data/playbackAudio";
 import type { SyncMap } from "@/features/player/data/syncMap";
 
 /** Under this it's steered by speed, over it by jumping. A jump is heard, so later it takes more. */
@@ -78,7 +79,7 @@ export class SongBacking {
     const stored = getAudioSync(songId)?.syncMap ?? (await fetchSyncMapFromAccount(songId).catch(() => null));
     const { syncMap, syncSource } = buildPlaybackSyncMap({ stored: stored ?? null, offsetMs: 0, scoreEndSec: stored?.scoreEndSec ?? 0, audioDurationSec: stored?.audioDurationSec ?? 0 });
     if (!syncMap || syncSource !== "dtw") return NOT_LINED_UP;
-    const url = URL.createObjectURL(blob.type.startsWith("audio/") ? blob : new Blob([blob], { type: "audio/mpeg" }));
+    const url = URL.createObjectURL((await toPlaybackAudio(blob)).blob);
     const el = new Audio(url);
     el.preload = "auto";
     setPreservesPitch(el);

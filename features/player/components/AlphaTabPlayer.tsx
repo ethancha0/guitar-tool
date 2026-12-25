@@ -69,6 +69,7 @@ import {
 } from "@/features/player/data/syncMap";
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
 import { decodeAudio } from "@/features/player/data/waveform";
+import { toPlaybackAudio } from "@/features/player/data/playbackAudio";
 import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
 import { OffsetSyncGenerator } from "@/features/player/data/syncGenerator";
 import {
@@ -904,6 +905,7 @@ export function AlphaTabPlayer({
     let cleanupAudio: (() => void) | undefined;
 
     setSyncSettingsLoaded(false);
+    setDecodedDurationSec(0);
     const sync = getAudioSync(songId);
     const storedDurationKnown = (sync?.syncMap?.audioDurationSec ?? 0) > 0;
     if (sync) {
@@ -924,31 +926,30 @@ export function AlphaTabPlayer({
     }
     setSyncSettingsLoaded(true);
 
-    getBackingAudio(songId).then((blob) => {
+    getBackingAudio(songId).then(async (stored) => {
       if (cancelled) return;
-      if (!blob || !backingAudioRef.current) {
+      if (!stored || !backingAudioRef.current) {
         // No recording stored (e.g. a legacy import) — nothing to wait for.
         setAudioMetaReady(true);
         return;
       }
-      // Re-wrap so the object URL always carries a decodable MIME type.
-      const typed =
-        blob.type && blob.type.startsWith("audio/")
-          ? blob
-          : new Blob([blob], { type: "audio/mpeg" });
-      url = URL.createObjectURL(typed);
+      const playback = await toPlaybackAudio(stored);
       const audio = backingAudioRef.current;
+      if (cancelled || !audio) return;
+      url = URL.createObjectURL(playback.blob);
       audio.src = url;
       setPreservesPitch(audio);
       audio.load();
       setHasBacking(true);
 
       // Ground truth for the recording length is the decoded PCM. A stored
-      // length was itself measured that way (by the aligner), so decoding is
-      // only worth the memory when there isn't one. Runs in the background
-      // either way, so the controls are never gated on it.
-      if (!storedDurationKnown) {
-        decodeAudio(typed)
+      // length was itself measured that way (by the aligner), so decoding just
+      // for that is only worth the memory when there isn't one. It runs in the
+      // background, so the controls are never gated on it.
+      if (playback.durationSec) {
+        setDecodedDurationSec(playback.durationSec);
+      } else if (!storedDurationKnown) {
+        decodeAudio(playback.blob)
           .then((decoded) => {
             if (!cancelled && decoded.duration > 0) {
               setDecodedDurationSec(decoded.duration);
