@@ -33,8 +33,15 @@ import { queueAlignment } from "@/features/player/data/alignmentQueue";
 import { Select } from "@/components/ui/Select";
 import type { YouTubeSearchResult } from "@/lib/youtube/types";
 import { pickBassTrack, songsterrPageFor } from "@/lib/songsterr/api";
-import { downloadTab, findSongs, isUnreachable, lookUpSong } from "@/lib/songsterr/client";
+import {
+  downloadTab,
+  findSongs,
+  isUnreachable,
+  lookUpSong,
+  type SongsterrTab,
+} from "@/lib/songsterr/client";
 import { readHandoff } from "@/lib/songsterr/handoff";
+import { tabProblems } from "@/lib/songsterr/problems";
 import type { SongsterrSong, SongsterrTrack } from "@/lib/songsterr/types";
 import { songNameFromLink, type SongsterrRef } from "@/lib/songsterr/url";
 import { tuningLabel } from "@/lib/songsterr/tuning";
@@ -524,8 +531,7 @@ export function ImportSongDialog() {
   const [songsterrPage, setSongsterrPage] = useState<string | null>(null);
   const [tabDownloading, setTabDownloading] = useState(false);
   const [tabError, setTabError] = useState<string | null>(null);
-  /** Songsterr track index of each track in the downloaded Guitar Pro file. */
-  const [tabPartIds, setTabPartIds] = useState<number[]>([]);
+  const [songsterrTab, setSongsterrTab] = useState<SongsterrTab | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Goes up with each question, so a late answer to an earlier one is ignored. */
@@ -538,6 +544,11 @@ export function ImportSongDialog() {
     songsterrSong?.tracks.find(
       (track) => track.index === songsterrTrackIndex,
     ) ?? null;
+  const problems =
+    songsterrSong && songsterrTab
+      ? tabProblems(songsterrTab.warnings, songsterrSong.tracks, songsterrTrackIndex)
+      : null;
+  const tabComplaint = tabError ?? problems?.missing;
 
   function reset() {
     setTabFiles([]);
@@ -557,7 +568,7 @@ export function ImportSongDialog() {
     setSongsterrPage(null);
     setTabDownloading(false);
     setTabError(null);
-    setTabPartIds([]);
+    setSongsterrTab(null);
     songsterrQuestionRef.current += 1;
     songsterrDownloadIdRef.current = null;
     setBusy(false);
@@ -659,8 +670,8 @@ export function ImportSongDialog() {
       const savedSong = uploaded ?? song;
       addImportedSong(savedSong);
 
-      if (tabPartIds.length && songsterrTrackIndex !== null) {
-        const gpIndex = tabPartIds.indexOf(songsterrTrackIndex);
+      if (songsterrTab && songsterrTrackIndex !== null) {
+        const gpIndex = songsterrTab.partIds.indexOf(songsterrTrackIndex);
         if (gpIndex >= 0) setPreferredTrackIndex(savedSong.id, gpIndex);
       }
 
@@ -708,7 +719,7 @@ export function ImportSongDialog() {
     setTabDownloading(true);
     setTabError(null);
     setTabFiles([]);
-    setTabPartIds([]);
+    setSongsterrTab(null);
 
     try {
       const tab = await downloadTab(song);
@@ -717,7 +728,7 @@ export function ImportSongDialog() {
         // Copied: as typed, the bytes could be shared memory, which a File can't take.
         new File([new Uint8Array(tab.data)], tab.fileName, { type: "application/gp" }),
       ]);
-      setTabPartIds(tab.partIds);
+      setSongsterrTab(tab);
     } catch (err) {
       if (songsterrDownloadIdRef.current !== song.songId) return;
       setTabError(errorText(err, "Songsterr tab download failed."));
@@ -978,7 +989,7 @@ export function ImportSongDialog() {
                         <motion.div
                           key="compose"
                           layout
-                          className="grid gap-4 p-6 sm:p-7"
+                          className="grid grid-cols-1 gap-4 p-6 sm:p-7"
                           initial={{ opacity: 0, y: 8 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -8 }}
@@ -998,7 +1009,7 @@ export function ImportSongDialog() {
                               songsterrDownloadIdRef.current = null;
                               setTabDownloading(false);
                               setTabError(null);
-                              setTabPartIds([]);
+                              setSongsterrTab(null);
                               setTabFiles(files);
                             }}
                             busy={tabDownloading}
@@ -1103,13 +1114,19 @@ export function ImportSongDialog() {
                                   </p>
                                 )}
 
-                                {tabError && (
+                                {problems?.bars && (
+                                  <p className="border-t border-rule px-3.5 py-2.5 text-[13px] leading-5">
+                                    {problems.bars}
+                                  </p>
+                                )}
+
+                                {tabComplaint && (
                                   <div className="flex items-center justify-between gap-3 border-t border-rule px-3.5 py-2">
                                     <p
                                       className="text-sm text-accent"
                                       role="alert"
                                     >
-                                      {tabError}
+                                      {tabComplaint}
                                     </p>
                                     <Button
                                       type="button"
