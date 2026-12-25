@@ -309,7 +309,9 @@ export function cutSyncPoints(
       const scoreTime = barStarts[i] + (t - bar.scoreStart);
       const audioTime = b.start + (grid.toAudio(t) - grid.toAudio(bar.scoreStart));
       // The next bar can have been moved early, over this one's last beat.
-      if (scoreTime >= until - EPS || audioTime >= (tl.bars[i + 1]?.start ?? tl.musicEnd) - 0.01) continue;
+      // The bar line itself always stays: a bar that the recording leaves out is over at once.
+      const over = audioTime >= (tl.bars[i + 1]?.start ?? tl.musicEnd) - 0.01;
+      if (scoreTime >= until - EPS || (over && t !== bar.scoreStart)) continue;
       points.push({ scoreTime, audioTime });
     }
   });

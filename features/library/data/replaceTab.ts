@@ -15,7 +15,7 @@ import {
   patchAudioSync,
   setPreferredTrackIndex,
 } from "./songStore";
-import { replaceTabInAccount } from "./supabaseSongStore";
+import { downloadAccountTab, replaceTabInAccount } from "./supabaseSongStore";
 import { base64ToBytes, bytesToBase64 } from "./tabFile";
 
 /**
@@ -37,6 +37,8 @@ export async function replaceSongTab(
   if (!bpm) throw new Error("The file could not be read.");
 
   const here = getImportedSong(songId);
+  // The Songsterr bookmark lands in a browser tab that hasn't loaded the song.
+  const oldTab = here?.tabData ? base64ToBytes(here.tabData) : await downloadAccountTab(songId);
   const song =
     here && isBrowserOnly(here)
       ? { ...here, bpm, tabFileName: tab.file.name }
@@ -64,8 +66,8 @@ export async function replaceSongTab(
       restart: true,
     });
   }
-  if (here?.tabData) {
-    await moveSections(songId, base64ToBytes(here.tabData), bytes).catch((err) =>
+  if (oldTab) {
+    await moveSections(songId, oldTab, bytes).catch((err) =>
       console.error("[replaceTab] could not move the song's sections", err),
     );
   }

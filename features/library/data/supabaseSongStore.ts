@@ -491,6 +491,17 @@ async function downloadAccountSongBlob(
   return data;
 }
 
+/** The tab an account song has now, or null if it can't be had. */
+export async function downloadAccountTab(songId: string): Promise<Uint8Array | null> {
+  try {
+    const { data } = await selectSongRow(songId);
+    return data && new Uint8Array(await (await downloadAccountSongBlob(data, "tab")).arrayBuffer());
+  } catch (err) {
+    console.warn("[supabaseSongStore] could not download the song's tab", err);
+    return null;
+  }
+}
+
 export async function hydrateSupabaseSong(songId: string): Promise<ImportedSong | null> {
   requireConfigured();
   const { data, error } = await selectSongRow(songId);

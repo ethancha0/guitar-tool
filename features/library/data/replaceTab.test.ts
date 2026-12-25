@@ -1,3 +1,4 @@
+import * as alphaTab from "@coderline/alphatab";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImportedSong } from "./songStore";
 
@@ -18,6 +19,7 @@ vi.mock("@/features/player/data/trackSynth", () => ({
 /** One account row and the files behind it. */
 let row: Record<string, unknown>;
 let files: string[];
+const tabs = new Map<string, Uint8Array<ArrayBuffer>>();
 const upload = vi.fn();
 const update = vi.fn();
 const single = vi.fn();
@@ -29,6 +31,10 @@ vi.mock("@/lib/supabase/client", () => ({
     storage: {
       from: () => ({
         upload,
+        download: async (path: string) =>
+          files.includes(path)
+            ? { data: new Blob([tabs.get(path) ?? "old"]), error: null }
+            : { data: null, error: { message: "not found" } },
         remove: async (paths: string[]) => {
           files = files.filter((path) => !paths.includes(path));
           return { error: null };
@@ -92,6 +98,7 @@ async function load() {
 
 beforeEach(() => {
   configured = true;
+  tabs.clear();
   audio.clear();
   audio.set("song", new Blob(["audio"]));
   files = [OLD_TAB];
@@ -127,26 +134,42 @@ afterEach(() => {
 });
 
 describe("replaceSongTab", () => {
-  it("moves the song's sections to the new tab's bars", async () => {
-    configured = false;
-    const alphaTab = await import("@coderline/alphatab");
-    const gp = (tex: string) => {
+  describe("with sections for song cuts", () => {
+    const gp = async (tex: string) => {
       const settings = new alphaTab.Settings();
       const score = alphaTab.importer.ScoreLoader.loadAlphaTex(tex, settings);
       return new alphaTab.exporter.Gp7Exporter().export(score, settings) as Uint8Array<ArrayBuffer>;
     };
-    const { store, replaceSongTab } = await load();
-    const flat = gp(":1 C4 | D4 | E4 | F4");
-    store.addImportedSong({ ...song, tabData: btoa(String.fromCharCode(...flat)) });
     const section = { id: "x", songId: "song", name: "Chorus", startBar: 2, endBar: 4, source: "manual" };
-    window.localStorage.setItem(
-      "learn-bass.song-cuts",
-      JSON.stringify({ song: { sections: [section], cuts: [], updatedAt: 5 } }),
-    );
-    // The same bars, with the repeat of the first two put back.
-    await replaceSongTab("song", { file: new File([gp("\\ro :1 C4 | \\rc 2 D4 | E4 | F4")], "new.gp") });
-    const kept = JSON.parse(window.localStorage.getItem("learn-bass.song-cuts")!);
-    expect(kept.song.sections).toEqual([{ ...section, startBar: 4, endBar: 6 }]);
+    const keepSection = () =>
+      window.localStorage.setItem(
+        "learn-bass.song-cuts",
+        JSON.stringify({ song: { sections: [section], cuts: [], updatedAt: 5 } }),
+      );
+    const kept = () => JSON.parse(window.localStorage.getItem("learn-bass.song-cuts")!).song.sections;
+    /** The same bars, with the repeat of the first two put back. */
+    const repeated = async () => ({
+      file: new File([await gp("\\ro :1 C4 | \\rc 2 D4 | E4 | F4")], "new.gp"),
+    });
+
+    it("moves them to the new tab's bars", async () => {
+      configured = false;
+      const { store, replaceSongTab } = await load();
+      const flat = await gp(":1 C4 | D4 | E4 | F4");
+      store.addImportedSong({ ...song, tabData: btoa(String.fromCharCode(...flat)) });
+      keepSection();
+      await replaceSongTab("song", await repeated());
+      expect(kept()).toEqual([{ ...section, startBar: 4, endBar: 6 }]);
+    });
+
+    it("moves them for an account song that isn't open here", async () => {
+      tabs.set(OLD_TAB, await gp(":1 C4 | D4 | E4 | F4"));
+      const { replaceSongTab } = await load();
+      keepSection();
+      await replaceSongTab("song", await repeated());
+      expect(files).not.toContain(OLD_TAB);
+      expect(kept()).toEqual([{ ...section, startBar: 4, endBar: 6 }]);
+    });
   });
 
   it("swaps the tab, forgets the old map and lines the song up again", async () => {

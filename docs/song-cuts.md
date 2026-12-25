@@ -62,6 +62,8 @@ recording) → **sections** (bar ranges on the grid) → **cut** (sections in or
   whatever the account has.
 - **A new tab moves the sections** (`moveBars.ts`, from `replaceTab.ts`): each one follows its
   written bars. The ones that had to be guessed come back as drafts.
+- **A recording can leave out bars in the middle** (`SyncMap.holds`). They stay in the cut's tab
+  and pass at once, as in the player. A section with nothing recorded is left out of the cut.
 
 ## Suggestions and join scores
 

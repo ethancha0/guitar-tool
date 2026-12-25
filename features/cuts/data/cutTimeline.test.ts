@@ -233,4 +233,31 @@ describe("cutSyncPoints", () => {
     expect(map.scoreTimeToAudioTime(0.5)).toBeCloseTo(0.56);
     expect(map.scoreTimeToAudioTime(2.5)).toBeCloseTo(2.5);
   });
+
+  it("stays in time around bars the recording leaves out in the middle", () => {
+    // Bars 4-7 of 12 aren't there: all eight seconds are folded into 4 ms.
+    const bars = Array.from({ length: 12 }, (_, i) => ({
+      barIndex: i, occurence: 0, playbackIndex: i, scoreTimeSec: i * 2, beats: 4, denominator: 4,
+    }));
+    const beatSec = Array.from({ length: 48 }, (_, i) => i / 2);
+    const map = SyncMap.fromPoints(
+      beatSec.map((t) => ({ scoreTime: t, audioTime: t <= 8 ? t : t < 16 ? 8 + (t - 8) / 2000 : t - 7.996 })),
+    );
+    const g = buildSongGrid({ bars, endSec: 24, beatSec }, map, 16.1, true);
+    expect(g.bars.flatMap((b) => (b.recorded ? [] : [b.index]))).toEqual([4, 5, 6, 7]);
+
+    const across = section("across", 2, 10);
+    const [before, after, gone] = [section("before", 2, 6), section("after", 6, 10), section("gone", 4, 8)];
+    const whole = buildCutTimeline(cutOf(["across"]), [across], g);
+    const halves = buildCutTimeline(cutOf(["before", "gone", "after"]), [before, after, gone], g);
+    expect(halves.skipped).toHaveLength(1);
+    for (const tl of [whole, halves]) {
+      expect(tl.musicEnd).toBeCloseTo(8, 1);
+      const tabStarts = tl.bars.map((_, i) => i * 2);
+      const cursor = toMap(cutSyncPoints(tl, g, tabStarts, tl.bars.length * 2));
+      tl.bars.forEach((b, i) =>
+        expect(Math.abs(cursor.scoreTimeToAudioTime(tabStarts[i]) - b.start)).toBeLessThan(0.01),
+      );
+    }
+  });
 });
