@@ -22,6 +22,7 @@ alone does not show.
 | Voice coach plan: what "best" means, what to build, research | [ai-coach-plan.md](ai-coach-plan.md) | Any new coach feature, voice, model or camera work |
 | Score-to-recording sync | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md) | `SyncMap`, anchors, alphaTab sync points |
 | UX refresh (only practice time and its heatmap are built): prompts for profile and practice history, home, player, logo | [ux-refresh-prompts.md](ux-refresh-prompts.md) | Redesigning the navigation, library, progress page, playback bar or logo |
+| Phones: looping by touch, sliders, volume on iOS | [touch-controls.md](touch-controls.md) | `Slider.tsx`, `useTouchBarSelect.ts`, `LoopControl.tsx`, `useMediaLevel` in `audioEngine.ts` |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
 
 ## Keeping them useful

@@ -35,6 +35,7 @@ import { AudioClock } from "@/features/player/data/audioClock";
 import {
   getAudioContext,
   unlockAudio,
+  useMediaLevel,
 } from "@/features/player/data/audioEngine";
 import { OffsetSyncGenerator } from "@/features/player/data/syncGenerator";
 import { useSyncDiagnosticsEnabled } from "@/features/player/data/syncDiagnosticsFlag";
@@ -361,11 +362,10 @@ export function PracticeStage({
     };
   }, [hasBacking]);
 
-  // Recording level -> the <audio> element, persisted (debounced) to the
-  // same store the player's mixer uses.
+  useMediaLevel(audioRef, backingMuted ? 0 : Math.min(1, backingVol), hasBacking);
+
+  // Levels are persisted (debounced) to the same store the player's mixer uses.
   useEffect(() => {
-    const audio = audioRef.current;
-    if (audio) audio.volume = backingMuted ? 0 : Math.min(1, backingVol);
     if (mixerPersistTimer.current) clearTimeout(mixerPersistTimer.current);
     mixerPersistTimer.current = setTimeout(() => {
       persistSync({
@@ -387,7 +387,6 @@ export function PracticeStage({
     synthMuted,
     strikeVol,
     strikeMuted,
-    hasBacking,
     persistSync,
   ]);
 
