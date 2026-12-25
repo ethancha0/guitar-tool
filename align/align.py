@@ -103,11 +103,15 @@ SR = 22050
 ALIGNER_VERSION = 4
 #: The finished map is judged on `refineMatch`, how well the tab and the recording match
 #: along it. Under this they aren't the same music, or the map is in the wrong place, and
-#: there is no map. Of 234 pairings the 106 right ones scored 0.176 or more, and the 128
-#: wrong ones 0.109 or less. The closest were two songs with the same tempo.
-MATCH_LIMIT = 0.13
+#: there is no map. Of 234 pairings the 106 right ones scored 0.189 or more, and the 128
+#: wrong ones 0.111 or less. Right tabs with half of their notes at a wrong pitch still
+#: scored 0.14.
+MATCH_LIMIT = 0.14
 #: Under this the map comes with a warning. None of those pairings fell in between.
-SURE_MATCH = 0.16
+SURE_MATCH = 0.17
+#: The recording is only taken to be in another key when the tab matches this much better
+#: there. In the wrong one the drums still match, half a beat off as well as in place.
+KEY_GAIN = 0.03
 #: Share of beats that would match better some beats earlier or later
 #: (`refineElsewhereShare`). Up to 5% in a right map.
 ELSEWHERE_LIMIT = 0.1
@@ -399,23 +403,6 @@ def extract_features(audio, config: AlignConfig, tuning_offset: float | None = N
     return Features(chroma=chroma, dlnco=dlnco, tuning=tuning, peaks=peaks)
 
 
-# --- key ---------------------------------------------------------------------
-
-
-def key_shift(ref: Features, rec: Features, feature_rate: int) -> int:
-    """How many semitones the recording is above the tab, -6 to 5."""
-    from synctoolbox.dtw.utils import compute_optimal_chroma_shift
-    from synctoolbox.feature.chroma import quantized_chroma_to_CENS
-
-    # One smoothed frame per second is plenty: a key is a matter of minutes.
-    coarse = [
-        quantized_chroma_to_CENS(f.chroma, 4 * feature_rate + 1, feature_rate, feature_rate)[0]
-        for f in (ref, rec)
-    ]
-    down = int(compute_optimal_chroma_shift(*coarse))
-    return (-down + 6) % 12 - 6
-
-
 def transpose(feats: Features, semitones: int) -> Features:
     """The DTW features of the same music, `semitones` higher."""
     import numpy as np
@@ -452,8 +439,14 @@ def run_dtw(ref: Features, rec: Features, config: AlignConfig, anchor_pairs=None
     if anchor_pairs:
         # Region-wise refinement: each interval between consecutive trusted
         # anchors is solved independently, so a bad chorus or a transcription
-        # error cannot drag the rest of the song with it.
-        return sync_via_mrmsdtw_with_anchors(**common, anchor_pairs=anchor_pairs), "dtw:mrmsdtw+anchors"
+        # error cannot drag the rest of the song with it. The library fails on an
+        # interval with nothing in it. The second pass keeps to every anchor.
+        apart: list[tuple[float, float]] = []
+        for pair in anchor_pairs:
+            gaps = [t - before for t, before in zip(pair, apart[-1] if apart else (0, 0))]
+            if min(gaps) >= 2 / config.feature_rate:
+                apart.append(pair)
+        return sync_via_mrmsdtw_with_anchors(**common, anchor_pairs=apart), "dtw:mrmsdtw+anchors"
     return sync_via_mrmsdtw(**common), "dtw:mrmsdtw"
 
 
@@ -933,8 +926,10 @@ def main() -> None:
             # A recording in another key matches the tab moved by that many
             # semitones. Both are tried, because this is only a guess.
             keys = [0]
-            if args.refine == "on":
-                keys.append(key_shift(ref_feats, rec_feats, config.feature_rate))
+            if refine_feats:
+                from refine import key_shift
+
+                keys.append(key_shift(*refine_feats))
         except Exception as exc:  # noqa: BLE001
             die(args.out, f"feature extraction failed: {exc}\n{traceback.format_exc()}", "features")
 
@@ -985,7 +980,7 @@ def main() -> None:
         if not solved:
             die(args.out, error, "dtw")
         semitones, points, method, usable, refine_report = max(
-            solved, key=lambda s: s[-1].get("refineMatch", -1)
+            solved, key=lambda s: s[-1].get("refineMatch", -1) - (KEY_GAIN if s[0] else 0)
         )
 
         points, snap_stats = apply_snap(points, rec_audio, bars_doc, args.midi, config, tempo)

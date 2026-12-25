@@ -57,13 +57,13 @@ what is left there is the player's own timing, which the tab shouldn't follow. T
 is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60 loose.
 
 With a fifth of the tab's notes at a wrong pitch, a fifth moved and a fifth missing, all
-seven still lined up, two of them with 4-5% of the beats out.
+seven still lined up, two of them with about 4% of the beats out.
 
 ## Known faults
 
 | Fault | Plan |
 | --- | --- |
-| A recording that leaves out part of the song (a TV size, a radio edit) lines up when the tab has the whole band. With a bass-only tab of a song made of loops, 6 of 16 were refused, and 8 partly show another time round of the loop, 5 of them with a warning | not planned |
+| A recording that leaves out part of the song (a TV size, a radio edit) lines up when the tab has the whole band. With a bass-only tab of a song made of loops, 6 of 16 were refused, and 8 partly show another time round of the loop, 4 of them with a warning. Two places set by hand in each part of the recording got 9 of those 14 right | not planned |
 | A recording that plays a part once more than the tab does: up to a fifth of the beats show the wrong time round | not planned |
 | Songs imported from Songsterr before 2026-12-26 lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
 | Swing is one delay for the whole song. A song that swings in parts, or in triplets, isn't followed | 5.5 |
@@ -94,16 +94,15 @@ another site's pages search it. If not, the import dialog offers a bookmark.
   either end or in the middle, is folded into a few milliseconds, all at once.
 - **The second pass looks near the first, then up to 32 beats from its own result.** It
   searches the whole recording only when that isn't clearly right (`CLEAR_MATCH`): doing
-  so from the start jumped one song 8 s to the wrong place.
+  so from the start jumped one song 8 s to the wrong place. Places set by hand hold in all.
 - **A run that was cut off is not a refusal** (`dtwReason`: `interrupted` or `mismatch`).
   The first is tried again on the next open. The second would only end the same way.
-- **Only a song's first map holds the player,** for ten minutes at most. Any later run goes
-  on while it plays.
+- **Only a song's first map holds the player,** and that for ten minutes at most.
 - **Seconds in one tab mean nothing in another.** A song can get a new tab on any device,
   also while a run is out. So sync settings and saves name the tab they are for.
 - **A wrong map is worse than none.** Under `MATCH_LIMIT` (`align.py`) there is none. Right
-  songs match 0.18 or more, wrong ones 0.11 or less. Before changing any of that, run
-  `stress.py`, which also tries wrong songs.
+  songs match 0.19 or more, wrong ones 0.11 or less. Only beats with something of the tab
+  to hear count: a bass can rest for half a song. Before changing that, run `stress.py`.
 
 ## Dead ends
 
@@ -120,10 +119,11 @@ another site's pages search it. If not, the import dialog offers a bookmark.
 
 ```bash
 npx vitest run features/player features/library lib/songsterr lib/youtube services
+python -m unittest discover -s align      # the second pass on made-up music, a minute
 python align/bench.py align/fixtures/*    # how far each beat is from where it sounds
 python align/stress.py align/fixtures/*   # damaged and wrong recordings: refused? misplaced?
 ```
 
-The Python ones need songs with a `truth.json`, which only exist where someone put them
+The last two need songs with a `truth.json`, which only exist where someone put them
 (values in [sync-audit-4.md](sync-audit-4.md#how-it-was-measured)). For playback, measure
 the sound that comes out of a real browser. Say so if you didn't.
