@@ -100,7 +100,8 @@ that shows them.
 | Takes | IndexedDB `learn-bass-recordings`. `exactSong` marks those recorded to the WAV copy |
 
 In a map, `points` is what the aligner made and `anchors` are the places set by hand. They
-are kept apart, so a new run never loses them. `createdAt` is when it was solved, `updatedAt`
+are kept apart, so a new run doesn't lose them. A second device with the song open can
+([review](sync-review.md)). `createdAt` is when it was solved, `updatedAt`
 when it was last edited. The newer of the two decides between two copies (`syncMapStamp`).
 
 ## The life of an alignment
