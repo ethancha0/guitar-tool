@@ -32,7 +32,8 @@ concurrency:
 jobs:
   align:
     runs-on: ubuntu-latest
-    # gp-to-midi + a full DTW solve; the cap is a backstop, not a target.
+    # gp-to-midi + a full DTW solve; the cap is a backstop, not a target. The app waits
+    # this long for the map (DISPATCH_TIMEOUT_MS in alignmentQueue.ts).
     timeout-minutes: 20
 
     steps:
@@ -63,11 +64,51 @@ jobs:
       # fluid-soundfont-gm ships the FluidR3_GM soundfont it renders with.
       # ffmpeg is a fallback only: the align script prefers the ffmpeg-static
       # binary npm installs, which is the one the app uses locally.
-      - name: Install fluidsynth, a GM soundfont and ffmpeg
+      #
+      # The packages come from the cache when a run in the last week left them there.
+      # Ubuntu's mirrors are sometimes very slow: one install took over nine minutes.
+      # Change the number at the end of the key along with the list of packages.
+      - name: Name the package cache after the Ubuntu release
+        id: ubuntu
         run: |
+          . /etc/os-release
+          echo "key=align-debs-$VERSION_ID-$(dpkg --print-architecture)-1" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the packages
+        id: debs
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/align-debs
+          key: ${{ steps.ubuntu.outputs.key }}
+
+      - name: Download fluidsynth, a GM soundfont and ffmpeg
+        if: steps.debs.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/align-debs
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends --download-only \
+            -o Dir::Cache::archives="$HOME/align-debs" \
             fluidsynth fluid-soundfont-gm ffmpeg
+          sudo rm -rf ~/align-debs/lock ~/align-debs/partial
+          sudo chown -R "$(id -u)" ~/align-debs
+
+      # Saved here and not at the end, so a song that can't be aligned doesn't lose it.
+      - name: Save the packages
+        if: steps.debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/align-debs
+          key: ${{ steps.ubuntu.outputs.key }}
+
+      - name: Install the packages
+        run: |
+          sudo dpkg -i ~/align-debs/*.deb || {
+            # The runner's own packages have moved on from the saved ones.
+            sudo apt-get update
+            sudo apt-get install -y --fix-broken --no-install-recommends
+            sudo apt-get install -y --no-install-recommends \
+              fluidsynth fluid-soundfont-gm ffmpeg
+          }
 
       - name: Install Python dependencies
         run: pip install -r align/requirements.txt
@@ -82,7 +123,7 @@ jobs:
         run: node scripts/align-song.mjs "$SONG_ID"
 
       # Whatever broke, tell the app, which is waiting on the song's row. Without
-      # this it waits ten minutes and can only guess. Needs nothing installed.
+      # this it waits 20 minutes and can only guess. Needs nothing installed.
       - name: Report the failure to the app
         if: failure()
         env:
