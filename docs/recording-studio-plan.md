@@ -2,10 +2,14 @@
 
 Written 2026-12-23. Design: the "Recording studio redesign" canvas
 (https://claude.ai/artifact/5BJHY9wNdc5vbjR61JJvZr), boards Main (player), Clip
-and Editor. Builds on [recorder-plan.md](recorder-plan.md); read that first.
+and Editor. The library, viewer, editor with tone, Mac folder and phone screens are on
+"Fretly recordings and studio" (https://claude.ai/artifact/KUN1ZChca2GgxS8pWR21KV),
+2026-12-25; where the two differ on the editor, the newer one wins. Builds on
+[recorder-plan.md](recorder-plan.md); read that first.
 
 **Status:** step 1 built on 2026-12-23, step 2 on 2026-12-24. **Next: the real bass
-check below.** Steps 3 to 7 not started. The goal, from the owner on 2026-12-24:
+check below.** Steps 3 to 8 not started; step 8
+can go first, since it needs nothing else. The goal, from the owner on 2026-12-24:
 stop needing GarageBand, for bass and guitar, picture and sound.
 
 ## What you get
@@ -17,6 +21,8 @@ stop needing GarageBand, for bass and guitar, picture and sound.
 5. Always listening: clip any length from the last 5 seconds to 5 minutes.
 6. Clips with video.
 7. Tone settings for bass and guitar, like the ones used in GarageBand now.
+8. Recordings kept as normal files in a folder on the Mac, with a library to find
+   and watch them in.
 
 ## Order
 
@@ -25,6 +31,7 @@ stop needing GarageBand, for bass and guitar, picture and sound.
 | 1. One-press Record | Small | Medium | |
 | 2. Sound quality (built) | Medium | Medium | |
 | *Real bass check* | *About 10 minutes of playing* | | 2 |
+| 8. Mac folder and library | Large | High | |
 | 3. Editor | Large | Medium | 2 |
 | 7. Tone for bass and guitar | Large | High | 2, the bass check; best right after 3 |
 | 4. Saving the mix and 1080p video | Large | High | 3 |
@@ -51,7 +58,8 @@ one's pull request will show its changes too.
 - **A normal take still never spans a jump.** Only clips can, and they carry the
   list of jumps with them.
 - **Clips are not scored.** They're for keeping a good moment; Play Along scores.
-- **Recordings stay on the device,** as now.
+- **Recordings stay on the device,** as now. None has ever gone to Supabase, whose
+  storage holds only songs' audio and tabs.
 
 ## 1. One-press Record (built)
 
@@ -295,6 +303,76 @@ for each instrument (a screenshot of each is enough), and one raw take of each.
 **Done when:** the same raw take through GarageBand and through this, at matched
 loudness, sounds close enough that the owner would use either.
 
+## 8. Mac folder and library
+
+Asked for on 2026-12-25: videos kept in a folder on the Mac, found and watched in the
+app. Today they are in the browser's own storage (`learn-bass-recordings`), which is
+tied to one browser, can be cleared, and can't be opened from Finder.
+
+**How it reaches the folder.** The browser's File System Access API:
+`showDirectoryPicker` once, with the folder's handle kept in IndexedDB. No helper app
+and no upload. What comes with that:
+
+- **Desktop Chrome and Edge only.** Safari, Firefox and phones keep using the
+  browser's storage, as now.
+- **Permission can lapse** when the browser restarts, unless "Allow on every visit"
+  was chosen. Asking again needs a press, so the library shows an Open folder button.
+- **The choice belongs to one address.** The live site and localhost each ask once.
+- **Chrome refuses some folders,** such as the home folder, or Documents itself. A
+  folder inside Movies is the suggestion.
+- **A web page can't open Finder or see the full path,** so the app shows
+  "Fretly › Focus Riff" and the file's name.
+
+**What is in it**
+
+```
+Fretly/
+  Focus Riff/
+    2026-12-24 Take 5.mp4    the camera's picture, with the bass as its sound
+    2026-12-24 Take 5.wav    the original bass, 24-bit
+    2026-12-24 Take 5.json   everything else in `Recording`, plus song id and part
+```
+
+Rules:
+
+- **The `.json` says which take it is,** never the file's name, so files can be
+  renamed or moved between folders in Finder.
+- **A video or WAV with no `.json` still shows,** under the folder's song: phone
+  videos and old GarageBand bounces. It plays, but has no bars or scores.
+- **Only a press of Delete deletes a file.** The limits on unpinned takes
+  (`MAX_RECORDINGS`, `MAX_RECORDING_MIN`) don't apply in the folder, and deleting a
+  song (`removeSong`) leaves its files.
+- **A take is saved in the browser first,** and dropped from there only once all its
+  files are written and read back. An unplugged drive or lapsed permission leaves it
+  in the browser, with "Move to folder" in the library.
+
+**Built as**
+
+- **New `folderBackend.ts`:** a `RecordingBackend` (list, put, remove), so
+  `RecordingStore` and the player don't change. `recordingKeys` and `readRecording`
+  go straight to IndexedDB today and need the same treatment.
+- **New `folderAccess.ts`:** picking, remembering, asking again, and the states "none",
+  "ask", "missing", "ready" and "unsupported".
+- **New `folderFiles.ts` (pure):** safe file names, names already taken, and the
+  `.json` to and from `Recording`.
+- **`recordingIndex.ts`** keeps what the library shows, plus the file's name, size and
+  date, so opening the page reads only files that changed. Thumbnails are cached too.
+- **`RecordingsBrowser.tsx`** becomes the library: search, sort, songs at the side,
+  pictures or list, preview, and the viewer. The page's own address stays the same.
+
+**Prove first:** the camera's clip has no sound today (`CAMERA_TYPES`), so copied as it
+is, it would be silent in Finder. Add the bass with `mediabunny`, the library step 4
+needs too, copying the picture without compressing it again.
+
+**Tests:** names with slashes, accents and repeats; a take written and read back the
+same; a loose video; a file renamed or deleted in Finder; a write that fails halfway
+leaves the take in the browser. Chrome's private file system can stand in for a real
+folder in automated checks.
+
+**Done when:** on the owner's Mac, a take with video lands in the folder, plays with
+sound in QuickTime, and still opens in the library after Chrome restarts and after the
+file is renamed in Finder.
+
 ## Risks
 
 | Risk | What we do |
@@ -302,6 +380,7 @@ loudness, sounds close enough that the owner would use either.
 | Timing code in `usePlayAlong.ts` breaks | New features listen from outside it. All its tests must pass unchanged |
 | Recordings made with the new version are missing in older ones | The old code skips float takes, then can reuse their take numbers and **overwrite them**. After step 2, don't record on an older branch at the same localhost address |
 | Memory | Up to 20 minutes of takes load at once: about 230 MB after step 2, up from 115. If it's a problem, load only the selected take's sound |
+| A synced folder (iCloud Drive) | macOS may move old files off the Mac, so opening one waits for a download. Suggest Movies, not Documents or Desktop |
 | Disk | 1080p is about 75 MB a minute, on the device. Show each take's size and keep Delete one press away |
 | Safari and phones | Not tested so far. Chrome on the Mac first, and nothing may break elsewhere |
 

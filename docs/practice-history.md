@@ -63,6 +63,9 @@ so the longest day stands out from the background in both.
 
 ## Recordings page
 
+Planned next: takes as files in a folder on the Mac, and a fuller library. See step 8
+of [recording-studio-plan.md](recording-studio-plan.md).
+
 - **The list never loads the takes.** Sound is several MB a minute, plus video.
   `recordingIndex` keeps names, lengths and sizes, and is rebuilt from the
   recordings whenever it doesn't match them, so losing it loses nothing.
