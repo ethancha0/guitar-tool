@@ -4,7 +4,12 @@ import { useSyncExternalStore } from "react";
 import type { SynthSound } from "@/features/player/data/synthTone";
 import type { Song } from "../types/song";
 import { songs as seedSongs, getSongById as getSeedSongById } from "./songs";
-import { useSupabaseSongs, saveSyncMapToAccount } from "./supabaseSongStore";
+import {
+  fetchAlignmentFromAccount,
+  isReplacementTab,
+  saveSyncMapToAccount,
+  useSupabaseSongs,
+} from "./supabaseSongStore";
 import type { YouTubeSearchResult } from "@/lib/youtube/types";
 import type { SongsterrSource } from "@/lib/songsterr/types";
 
@@ -54,6 +59,7 @@ function writeLocal(next: ImportedSong[]): void {
 }
 
 export function addImportedSong(song: ImportedSong): void {
+  if (song.tabStoragePath) keepSyncOf(song.id, song.tabStoragePath);
   sessionSongs = [song, ...sessionSongs.filter((s) => s.id !== song.id)];
   sessionVersion += 1;
   if (song.persisted) {
@@ -121,12 +127,31 @@ function getImportedSnapshot(): ImportedSong[] {
 }
 
 function subscribe(onChange: () => void): () => void {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== PREFERRED_TRACK_KEY) dropReplacedTabs();
+    onChange();
+  };
   window.addEventListener(EVENT, onChange);
-  window.addEventListener("storage", onChange);
+  window.addEventListener("storage", onStorage);
   return () => {
     window.removeEventListener(EVENT, onChange);
-    window.removeEventListener("storage", onChange);
+    window.removeEventListener("storage", onStorage);
   };
+}
+
+/**
+ * The Songsterr bookmark gives a song its new tab in a browser tab of its own. The copy
+ * in this one then no longer goes with the sync settings. Without it an account song is
+ * downloaded again, and one that is only in this browser is read from its storage.
+ */
+function dropReplacedTabs(): void {
+  const sync = readAudioSyncMap();
+  const current = sessionSongs.filter(({ id, persisted, tabStoragePath }) =>
+    persisted ? (sync[id]?.tab ?? tabStoragePath) === tabStoragePath : false,
+  );
+  if (current.length === sessionSongs.length) return;
+  sessionSongs = current;
+  sessionVersion += 1;
 }
 
 const EMPTY: ImportedSong[] = [];
@@ -489,15 +514,18 @@ export interface SyncAnchor {
 }
 
 export interface StoredSyncMap {
-  /** The automatic (DTW or offset) mapping, seconds, strictly monotone. */
-  points: Array<{ scoreTime: number; audioTime: number; confidence?: number }>;
+  /**
+   * The automatic (DTW or offset) mapping, seconds, strictly monotone. `swing` marks the
+   * points inside a beat that the band plays late (align/swing.py).
+   */
+  points: Array<{ scoreTime: number; audioTime: number; confidence?: number; swing?: boolean }>;
   /**
    * Manual anchors layered on top of `points`. Kept separate so re-running the
    * automatic pass never discards the user's corrections, and so the offline
    * refiner can be told which regions are already trusted.
    */
   anchors?: SyncAnchor[];
-  /** e.g. "offset", "dtw:mrmsdtw", "dtw:mrmsdtw+anchors". */
+  /** e.g. "offset", "dtw:mrmsdtw", "dtw:mrmsdtw+anchors", or "anchor-only" with no `points`. */
   method: string;
   status: "ok" | "low-confidence";
   /** Score length the map was generated against, for staleness detection. */
@@ -523,11 +551,43 @@ export function syncMapStamp(map: StoredSyncMap): number {
   return map.updatedAt ?? map.createdAt;
 }
 
+/** The aligner solved this map. */
+export function isSolvedMap(map: StoredSyncMap | null | undefined): boolean {
+  return (map?.points?.length ?? 0) >= 2;
+}
+
+/**
+ * Good enough to play on: solved, or lined up by hand in at least two places. One
+ * place says where the song starts, but not how fast the recording goes.
+ */
+export function isPlayableMap(map: StoredSyncMap | null | undefined): boolean {
+  return isSolvedMap(map) || (map?.anchors?.length ?? 0) >= 2;
+}
+
+/**
+ * Why a song has no map. It decides whether trying again can help.
+ *
+ * - `mismatch`: the aligner compared the tab with the recording and they don't fit.
+ *   It would say the same again.
+ * - `interrupted`: the run was cut off, which says nothing about the song.
+ */
+export type AlignFailure = "mismatch" | "interrupted";
+
 export interface AudioSyncSettings {
+  /**
+   * Storage path of the account's tab that all this is about. A song can be given
+   * another tab, on any device, and seconds in the old one mean nothing there.
+   */
+  tab?: string;
   /** mp3 lead-in offset in ms — the fallback/manual mapping (offset + global fit). */
   offsetMs: number;
   /** Nonlinear score↔audio mapping (from DTW or manual anchors); preferred. */
   syncMap?: StoredSyncMap;
+  /**
+   * The places the account had when this device last read or wrote it. What differs from
+   * them in `syncMap` was done here since, and is all this device may change there.
+   */
+  accountPlaces?: SyncAnchor[];
   /**
    * Import-time DTW readiness. New imports hold the player until this leaves
    * `pending`; manual retries do not need to block an already usable song.
@@ -543,9 +603,17 @@ export interface AudioSyncSettings {
    * so the player can still say so after a reload.
    */
   dtwMessage?: string;
-  /** Server time the current CI run was requested; maps older than it are stale. */
+  /** What `dtwMessage` comes down to, when it is known. */
+  dtwReason?: AlignFailure;
+  /**
+   * Server time at which the CI run that is out was asked for; a map or a failure older
+   * than that isn't its answer.
+   */
   dtwQueuedAt?: number;
-  /** Aligner version this device last re-aligned the song for, so it asks once. */
+  /**
+   * Aligner version this device last asked for the song and will get an answer from,
+   * so it asks once. A run that was cut off doesn't count.
+   */
   realignedFor?: number;
   /** Persisted "original recording" channel state. */
   backingVol?: number;
@@ -580,6 +648,35 @@ export function getAudioSync(songId: string): AudioSyncSettings | undefined {
   return readAudioSyncMap()[songId];
 }
 
+/**
+ * Forgets what is stored about the sync of an earlier tab, now that the song has `tab`.
+ * Settings that don't say which tab they are about are from before a tab could be
+ * replaced, so they are about the song's first.
+ */
+function keepSyncOf(songId: string, tab: string): void {
+  const sync = getAudioSync(songId);
+  if (sync?.tab === tab) return;
+  const another = sync?.tab ? true : isReplacementTab(tab);
+  try {
+    writeAudioSync(songId, { ...(another ? NO_ALIGNMENT : {}), tab });
+  } catch (err) {
+    // No room, or no storage at all. The song can still be played.
+    console.error("[songStore] could not note which tab the song has", err);
+  }
+}
+
+/** What the settings of a song say before anything was lined up. */
+export const NO_ALIGNMENT = {
+  syncMap: undefined,
+  accountPlaces: undefined,
+  offsetMs: 0,
+  dtwStatus: undefined,
+  dtwMessage: undefined,
+  dtwReason: undefined,
+  dtwQueuedAt: undefined,
+  realignedFor: undefined,
+} satisfies Partial<AudioSyncSettings>;
+
 /** Shallow-merges `patch` into this device's stored sync settings for a song. */
 function writeAudioSync(
   songId: string,
@@ -611,31 +708,114 @@ export function patchAudioSync(
   // copy anywhere.
   if (patch.syncMap) {
     patch = { ...patch, syncMap: { ...patch.syncMap, updatedAt: Date.now() } };
+    // From before `accountPlaces`: with a solved map, the places here were saved too.
+    const before = getAudioSync(songId);
+    if (before?.syncMap && !before.accountPlaces && isSolvedMap(before.syncMap)) {
+      patch.accountPlaces = before.syncMap.anchors ?? [];
+    }
+  } else if ("syncMap" in patch) {
+    patch = { ...patch, accountPlaces: undefined };
   }
   writeAudioSync(songId, patch);
   // `in` rather than a truthiness test: clearing the map is a change to push
   // too, and it arrives as an explicit `syncMap: undefined`.
   if ("syncMap" in patch) {
-    const map =
-      patch.syncMap && patch.syncMap.points.length >= 2 ? patch.syncMap : null;
-    void saveSyncMapToAccount(songId, map).catch((err) => {
+    void pushSyncMap(songId).catch((err) => {
       console.error("[songStore] could not save sync map to account", err);
     });
   }
+}
+
+const samePlace = (a: SyncAnchor, b: SyncAnchor) => Math.abs(a.scoreTime - b.scoreTime) < 0.005;
+const has = (places: readonly SyncAnchor[], a: SyncAnchor) =>
+  places.some((b) => samePlace(a, b) && a.audioTime === b.audioTime);
+
+/**
+ * The places the account has, with what was set, moved or removed here since it had
+ * `before`. Another device may have changed others meanwhile, and those stay as they are.
+ */
+export function mergePlaces(
+  before: readonly SyncAnchor[] = [],
+  mine: readonly SyncAnchor[] = [],
+  theirs: readonly SyncAnchor[] = [],
+): SyncAnchor[] | undefined {
+  const set = mine.filter((a) => !has(before, a));
+  const removed = before.filter((a) => !mine.some((b) => samePlace(a, b)));
+  const changed = [...set, ...removed];
+  const merged = [...theirs.filter((a) => !changed.some((b) => samePlace(a, b))), ...set];
+  return merged.length ? merged.sort((a, b) => a.scoreTime - b.scoreTime) : undefined;
+}
+
+/** Places were changed on this device that the account doesn't have yet. */
+export function hasUnsavedPlaces(songId: string): boolean {
+  const { syncMap, accountPlaces } = getAudioSync(songId) ?? {};
+  if (!accountPlaces) return false;
+  const mine = syncMap?.anchors ?? [];
+  return mine.length !== accountPlaces.length || !mine.every((a) => has(accountPlaces, a));
+}
+
+const pushes = new Map<string, Promise<void>>();
+
+/** Saves this device's map and places to the account. One at a time, in order. */
+export function pushSyncMap(songId: string): Promise<void> {
+  const next = (pushes.get(songId) ?? Promise.resolve()).catch(() => {}).then(() => push(songId));
+  pushes.set(songId, next);
+  return next;
+}
+
+async function push(songId: string): Promise<void> {
+  const { tab, syncMap } = getAudioSync(songId) ?? {};
+  // Discarded on purpose, or the song has a new tab.
+  if (!syncMap) return saveSyncMapToAccount(songId, null, tab);
+
+  // Another device or a run may have changed the account since, unseen here. Without
+  // knowing, nothing is saved: the next push or the next open does it.
+  const { known, map: theirs, lastRun } = await fetchAlignmentFromAccount(songId, tab);
+  const now = getAudioSync(songId);
+  const mine = now?.syncMap;
+  if (!known || !mine || now.tab !== tab) return;
+
+  const newer =
+    theirs && isSolvedMap(theirs) && (!isSolvedMap(mine) || theirs.createdAt > mine.createdAt);
+  // An account with nothing at all doesn't say that each place was removed.
+  const anchors = theirs ? mergePlaces(now.accountPlaces, mine.anchors, theirs.anchors) : mine.anchors;
+  const map: StoredSyncMap = { ...(newer ? theirs : mine), anchors, updatedAt: mine.updatedAt };
+  const accountPlaces = theirs?.anchors ?? [];
+  if (newer) applyRemoteSyncMap(songId, map, accountPlaces);
+  else writeAudioSync(songId, { syncMap: map, accountPlaces });
+
+  // Places lined up by hand are saved without a solved map too: a run on CI reads them
+  // from there. A map solved since a run failed is the better answer.
+  const keep = isSolvedMap(map) || !!anchors?.length;
+  const failure = lastRun && !(isSolvedMap(map) && map.createdAt > lastRun.at) ? lastRun : null;
+  await saveSyncMapToAccount(songId, keep ? map : null, tab, failure);
+  const after = getAudioSync(songId);
+  if (after?.syncMap && after.tab === tab) writeAudioSync(songId, { accountPlaces: anchors ?? [] });
 }
 
 /**
  * Installs a mapping fetched from the account onto this device. Unlike
  * `patchAudioSync` this does not push back to the account — the map came from
  * there, and echoing it would be a pointless round-trip on every open.
+ * `accountPlaces` is for a map that also holds places the account doesn't have yet.
  */
-export function applyRemoteSyncMap(songId: string, map: StoredSyncMap): void {
+export function applyRemoteSyncMap(
+  songId: string,
+  map: StoredSyncMap,
+  accountPlaces: SyncAnchor[] = map.anchors ?? [],
+): void {
+  const askedAt = getAudioSync(songId)?.dtwQueuedAt ?? 0;
   writeAudioSync(songId, {
     syncMap: map,
+    accountPlaces,
     offsetMs: 0,
-    dtwStatus: "ready",
-    dtwMessage: undefined,
-    dtwQueuedAt: undefined,
+    // One place lined up by hand is no map yet, so what was said about the song holds.
+    ...(isPlayableMap(map) && {
+      dtwStatus: "ready" as const,
+      dtwMessage: undefined,
+      dtwReason: undefined,
+    }),
+    ...(isSolvedMap(map) && map.createdAt > askedAt && { dtwQueuedAt: undefined }),
   });
 }
 

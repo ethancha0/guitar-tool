@@ -32,7 +32,9 @@ concurrency:
 jobs:
   align:
     runs-on: ubuntu-latest
-    # gp-to-midi + a full DTW solve; the cap is a backstop, not a target.
+    # gp-to-midi + a full DTW solve; the cap is a backstop, not a target. The app waits
+    # this long for the map (DISPATCH_TIMEOUT_MS in alignmentQueue.ts). A job that hits it
+    # reports nothing, so each step that can get stuck has a limit of its own.
     timeout-minutes: 20
 
     steps:
@@ -49,6 +51,7 @@ jobs:
       # no token, which shared runners hit the rate limit on. Alignment never
       # uses yt-dlp.
       - name: Install Node dependencies
+        timeout-minutes: 5
         env:
           YOUTUBE_DL_SKIP_DOWNLOAD: "true"
         run: npm ci
@@ -63,16 +66,63 @@ jobs:
       # fluid-soundfont-gm ships the FluidR3_GM soundfont it renders with.
       # ffmpeg is a fallback only: the align script prefers the ffmpeg-static
       # binary npm installs, which is the one the app uses locally.
-      - name: Install fluidsynth, a GM soundfont and ffmpeg
+      #
+      # The packages come from the cache when a run in the last week left them there.
+      # Ubuntu's mirrors are sometimes very slow: one install took over nine minutes.
+      # Change the number in the name along with the list of packages.
+      - name: Name the package cache after the runner's image
+        id: image
         run: |
+          . /etc/os-release
+          echo "family=align-debs-$VERSION_ID-$(dpkg --print-architecture)-1-" >> "$GITHUB_OUTPUT"
+          echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      # Those saved on another version of the image mostly fit as well.
+      - name: Restore the packages
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/align-debs
+          key: ${{ steps.image.outputs.family }}${{ steps.image.outputs.version }}
+          restore-keys: ${{ steps.image.outputs.family }}
+
+      # From those files alone. It changes nothing when one is missing, or is older than
+      # what the runner already has.
+      - name: Install the saved packages
+        id: saved
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts=/dev/null \
+            ~/align-debs/*.deb
+
+      - name: Download and install fluidsynth, a GM soundfont and ffmpeg
+        if: steps.saved.outcome == 'failure'
+        timeout-minutes: 12
+        run: |
+          [ ! -d ~/align-debs ] || mv ~/align-debs ~/align-debs-old
+          mkdir -p ~/apt ~/align-debs
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            -o Dir::Cache::archives="$HOME/apt" -o APT::Keep-Downloaded-Packages=true \
             fluidsynth fluid-soundfont-gm ffmpeg
+          cp ~/apt/*.deb ~/align-debs/
+
+      # Saved here and not at the end, so a song that can't be aligned doesn't lose it.
+      - name: Save the packages
+        if: steps.saved.outcome == 'failure'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/align-debs
+          key: ${{ steps.image.outputs.family }}${{ steps.image.outputs.version }}
 
       - name: Install Python dependencies
+        timeout-minutes: 5
         run: pip install -r align/requirements.txt
 
       - name: Align
+        id: align
+        timeout-minutes: 12
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -82,13 +132,14 @@ jobs:
         run: node scripts/align-song.mjs "$SONG_ID"
 
       # Whatever broke, tell the app, which is waiting on the song's row. Without
-      # this it waits ten minutes and can only guess. Needs nothing installed.
+      # this it waits 20 minutes and can only guess. Needs nothing installed.
       - name: Report the failure to the app
         if: failure()
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           ALIGN_ERROR_FILE: ${{ runner.temp }}/align-error.txt
+          ALIGN_STARTED: ${{ steps.align.outcome == 'failure' }}
           SONG_ID: ${{ github.event.client_payload.songId || inputs.songId }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node scripts/align-report.mjs "$SONG_ID"

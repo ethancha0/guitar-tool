@@ -11,6 +11,12 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["features/**/*.test.ts", "lib/**/*.test.ts", "app/**/*.test.ts"],
+    include: [
+      "features/**/*.test.ts",
+      "lib/**/*.test.ts",
+      "app/**/*.test.ts",
+      "services/**/*.test.mjs",
+      "align/*.test.mjs",
+    ],
   },
 });

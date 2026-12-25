@@ -1,11 +1,7 @@
-import {
-  safeFileName,
-  validateYouTubeVideoIdOrUrl,
-  youtubeWatchUrl,
-  runTool,
-} from "./metadata";
+import { safeFileName, validateYouTubeVideoIdOrUrl, youtubeWatchUrl } from "./metadata";
 import { resolveYouTubeProvider } from "./provider";
 import { workerSearch } from "./workerClient";
+import { runYtDlp, ytDlpError } from "./ytDlp";
 import {
   type YouTubeSearchResult,
   YouTubeToolError,
@@ -24,13 +20,12 @@ interface YtDlpSearchEntry {
   uploader?: string;
   channel?: string;
   duration?: number;
-  upload_date?: string;
   thumbnail?: string;
   thumbnails?: YtDlpThumbnail[];
 }
 
 interface YtDlpSearchResponse {
-  entries?: YtDlpSearchEntry[];
+  entries?: (YtDlpSearchEntry | null)[];
 }
 
 function bestThumbnail(entry: YtDlpSearchEntry): string | undefined {
@@ -44,12 +39,6 @@ function bestThumbnail(entry: YtDlpSearchEntry): string | undefined {
     )[0]?.url;
 }
 
-function publishedAtFromUploadDate(value?: string): string | undefined {
-  if (!value) return undefined;
-  const match = value.match(/^(\d{4})(\d{2})(\d{2})$/);
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : value;
-}
-
 function toResult(entry: YtDlpSearchEntry): YouTubeSearchResult | null {
   if (!entry.id || !entry.title) return null;
   let videoId: string;
@@ -60,7 +49,6 @@ function toResult(entry: YtDlpSearchEntry): YouTubeSearchResult | null {
   }
 
   const durationSec = Math.round(Number(entry.duration) || 0);
-  if (durationSec > YOUTUBE_MAX_DURATION_SEC) return null;
 
   return {
     videoId,
@@ -68,7 +56,6 @@ function toResult(entry: YtDlpSearchEntry): YouTubeSearchResult | null {
     channelTitle: entry.uploader ?? entry.channel ?? "YouTube",
     thumbnailUrl: bestThumbnail(entry),
     durationSec,
-    publishedAt: publishedAtFromUploadDate(entry.upload_date),
     url: youtubeWatchUrl(videoId),
   };
 }
@@ -115,44 +102,37 @@ async function searchYouTubeLocal(
   maxResults: number,
   maxDurationSec: number,
 ): Promise<YouTubeSearchResult[]> {
-  const result = await runTool(
-    "yt-dlp",
-    [
-      "--dump-single-json",
-      "--skip-download",
-      "--no-warnings",
-      "--ignore-no-formats-error",
-      `ytsearch${maxResults}:${q}`,
-    ],
-    { timeoutMs: 90_000 },
+  // `--flat-playlist` takes the results as listed. Without it yt-dlp opens every video,
+  // and one that it can't open fails the search.
+  const result = await runYtDlp(
+    ["--dump-single-json", "--flat-playlist", `ytsearch${maxResults}:${q}`],
+    90_000,
   );
-
-  if (result.code !== 0) {
-    throw new YouTubeToolError(
-      "DOWNLOAD_FAILED",
-      "yt-dlp could not search YouTube.",
-      result.stderr,
-    );
+  const entries = searchEntries(result.stdout);
+  if (!entries || (result.code !== 0 && !entries.length)) {
+    throw await ytDlpError("YouTube could not be searched", result.stderr);
   }
 
-  let data: YtDlpSearchResponse;
-  try {
-    data = JSON.parse(result.stdout) as YtDlpSearchResponse;
-  } catch {
-    throw new YouTubeToolError(
-      "DOWNLOAD_FAILED",
-      "yt-dlp returned invalid search JSON.",
-      result.stdout,
-    );
-  }
-
-  return (data.entries ?? [])
+  return entries
     .map(toResult)
     .filter((entry): entry is YouTubeSearchResult => Boolean(entry))
-    .filter((entry) => entry.durationSec <= maxDurationSec)
+    .filter((entry) => entry.durationSec > 0 && entry.durationSec <= maxDurationSec)
     .slice(0, maxResults)
     .map((entry) => ({
       ...entry,
       title: entry.title || safeFileName(entry.videoId),
     }));
+}
+
+/**
+ * What a search found. yt-dlp prints this also when it ends with an error, and then has
+ * null in place of what it couldn't get.
+ */
+function searchEntries(stdout: string): YtDlpSearchEntry[] | null {
+  try {
+    const { entries } = JSON.parse(stdout) as YtDlpSearchResponse;
+    return (entries ?? []).filter((entry) => entry !== null);
+  } catch {
+    return null;
+  }
 }

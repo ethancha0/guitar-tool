@@ -168,7 +168,8 @@ export class BassVoices {
     set(this.driven.gain, g.driven);
   }
 
-  play(v: VoiceRequest, velocity: number, when: number): void {
+  /** Returns a way to take the note back before it has started. */
+  play(v: VoiceRequest, velocity: number, when: number, onEnded?: () => void): () => void {
     const ctx = this.ctx;
     const dur = Math.min(v.durationSec, NOTE_MAX_SEC);
     const note = rendered(ctx, v);
@@ -208,6 +209,18 @@ export class BassVoices {
     source.onended = () => {
       this.ringing.delete(voice);
       for (const node of voice.gains) node.disconnect();
+      onEnded?.();
+    };
+    return () => {
+      this.ringing.delete(voice);
+      for (const node of voice.gains) node.disconnect();
+      for (const s of voice.sources) {
+        try {
+          s.stop();
+        } catch {
+          /* already stopped */
+        }
+      }
     };
   }
 

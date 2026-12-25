@@ -9,9 +9,9 @@
  * synth do. Clicks are scheduled ahead on the Web Audio clock, not fired from
  * a timer, so they never drift; the timer only tops up the queue.
  *
- * Position comes from a settled `AudioClock`, the one scoring uses. A position
- * read the moment playback starts runs about 50 ms ahead (see
- * `take-recording-plan.md`), which is the synth's open bug 2.1b.
+ * Position comes from a settled `AudioClock`, the one scoring and the synth use.
+ * A position read the moment playback starts runs about 50 ms ahead (see
+ * `take-recording-plan.md`).
  */
 
 import { AudioClock, type Anchor } from "./audioClock";
@@ -146,17 +146,27 @@ export function firstAtOrAfter(times: readonly number[], t: number): number {
  */
 const LOOKAHEAD_SEC = 1;
 const TICK_MS = 50;
+/**
+ * A click due again this soon is the one that just sounded: the position was measured
+ * again, and came out a hair before it.
+ */
+const REPEAT_SEC = 0.1;
+/** A click this late still sounds. A better reading of the position can put one still to come up to 90 ms behind it. */
+const LATE_SEC = 0.09;
 
 export class SongMetronome {
   private readonly out: GainNode;
   private clicks: MetronomeClick[] = [];
+  /** The clicks that the recording has music for, and when each falls in it. */
+  private mapped: MetronomeClick[] = [];
   private audioTimes: number[] = [];
   private map: SyncMap | null = null;
   private anchor: Anchor | null = null;
   private next = 0;
   private stopAt: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
-  private queued: Array<{ node: OscillatorNode; when: number }> = [];
+  private queued: Array<{ node: OscillatorNode; click: MetronomeClick; when: number }> = [];
+  private sounded: { click: MetronomeClick; when: number } | null = null;
   private clock: AudioClock | null = null;
   private enabled = false;
 
@@ -203,12 +213,12 @@ export class SongMetronome {
       context: this.ctx,
       settle: true,
       onAnchor: (a) => {
-        this.anchor = { ...a };
+        this.anchor = clock.forSounds(a);
         this.reschedule();
       },
     });
     this.clock = clock;
-    this.anchor = { ...clock.position };
+    this.anchor = clock.forSounds();
     this.reschedule();
     return () => {
       if (this.clock === clock) this.detach();
@@ -233,16 +243,21 @@ export class SongMetronome {
 
   private remap(): void {
     const map = this.map;
-    this.audioTimes = map
-      ? this.clicks.map((c) => map.scoreTimeToAudioTime(c.scoreTime))
-      : this.clicks.map((c) => c.scoreTime);
+    // Clicks the recording has no music for would all sound at once at its end.
+    this.mapped = map ? this.clicks.filter((c) => map.holds(c.scoreTime)) : this.clicks;
+    this.audioTimes = this.mapped.map((c) =>
+      map ? map.scoreTimeToAudioTime(c.scoreTime) : c.scoreTime,
+    );
     this.reschedule();
   }
 
   private cancelQueued(): void {
     const now = this.ctx.currentTime;
     for (const q of this.queued) {
-      if (q.when <= now + 0.002) continue; // already sounding
+      if (q.when <= now + 0.002) {
+        this.sounded = q;
+        continue;
+      }
       try {
         q.node.stop();
       } catch {
@@ -261,7 +276,8 @@ export class SongMetronome {
       return;
     }
     const now = a.mediaTime + Math.max(0, this.ctx.currentTime - a.ctxTime) * a.rate;
-    this.next = firstAtOrAfter(this.audioTimes, now - 0.005);
+    const from = Math.max(now - LATE_SEC * a.rate, this.clock?.startedAt ?? 0);
+    this.next = firstAtOrAfter(this.audioTimes, from - 0.005);
     if (this.timer === null) this.timer = setInterval(() => this.pump(), TICK_MS);
     this.pump();
   }
@@ -275,18 +291,20 @@ export class SongMetronome {
     while (this.next < this.audioTimes.length) {
       const t = this.audioTimes[this.next];
       if (t > horizon) break;
-      const click = this.clicks[this.next];
+      const click = this.mapped[this.next];
       this.next++;
       if (this.stopAt !== null && t > this.stopAt - 0.01) continue;
       const when = a.ctxTime + (t - a.mediaTime) / a.rate;
-      if (when < ctxNow - 0.01) continue; // missed it
+      if (when < ctxNow - LATE_SEC) continue; // missed it
+      const last = this.sounded;
+      if (last?.click === click && when - last.when < REPEAT_SEC) continue;
       const node = scheduleClick(
         this.ctx,
         Math.max(when, ctxNow),
         click.offbeat ? "offbeat" : click.accent,
         this.out,
       );
-      this.queued.push({ node, when });
+      this.queued.push({ node, click, when });
     }
   }
 }

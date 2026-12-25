@@ -4,14 +4,16 @@ export interface SongsterrRef {
   songId: number;
   /** Track index from a `…s14t5` style URL, when the link points at one track. */
   trackIndex?: number;
-  /** Pinned revision from `?revision=`; otherwise the caller resolves the current one. */
+  /** The revision the link names; otherwise the caller resolves the current one. */
   revisionId?: number;
 }
 
 /** `…-tab-s14`, `…-tab-s14t5` — the slug carries the ids in its final segment. */
 const SLUG_IDS_RE = /-s(\d+)(?:t(\d+))?$/;
+/** `…-tab-s14t5/r8611143` */
+const REVISION_RE = /^r(\d+)$/;
 
-function positiveInt(value: string | null): number | undefined {
+function positiveInt(value: string | null | undefined): number | undefined {
   if (!value) return undefined;
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
@@ -20,8 +22,8 @@ function positiveInt(value: string | null): number | undefined {
 /**
  * Parse a Songsterr song link (or a bare song id) into its ids.
  *
- * Handles the slug form (`/a/wsa/<artist>-<title>-tab-s14t5`) and the legacy
- * query form (`/a/wa/song?id=14`).
+ * Handles the slug form (`/a/wsa/<artist>-<title>-tab-s14t5`, with `/r<revision>` or
+ * `?revision=` behind it) and the legacy query form (`/a/wa/song?id=14`).
  */
 export function parseSongsterrUrl(input: string): SongsterrRef {
   const raw = input.trim();
@@ -48,7 +50,10 @@ export function parseSongsterrUrl(input: string): SongsterrRef {
     throw new SongsterrError("VALIDATION", "Only songsterr.com links are supported.");
   }
 
-  const revisionId = positiveInt(url.searchParams.get("revision"));
+  const segments = url.pathname.split("/").filter(Boolean);
+  const pathRevision = segments.at(-1)?.match(REVISION_RE)?.[1];
+  if (pathRevision) segments.pop();
+  const revisionId = positiveInt(pathRevision ?? url.searchParams.get("revision"));
 
   // Legacy `/a/wa/song?id=14`.
   const queryId = positiveInt(url.searchParams.get("id"));
@@ -60,8 +65,7 @@ export function parseSongsterrUrl(input: string): SongsterrRef {
     };
   }
 
-  const lastSegment = url.pathname.split("/").filter(Boolean).pop() ?? "";
-  const match = lastSegment.match(SLUG_IDS_RE);
+  const match = segments.at(-1)?.match(SLUG_IDS_RE);
   if (!match) {
     throw new SongsterrError(
       "VALIDATION",
@@ -79,4 +83,17 @@ export function parseSongsterrUrl(input: string): SongsterrRef {
     trackIndex: match[2] === undefined ? undefined : Number(match[2]),
     revisionId,
   };
+}
+
+/**
+ * The artist and title as far as a link spells them out, to search with when Songsterr
+ * can't be asked: `…/nirvana-come-as-you-are-bass-tab-s14` -> "nirvana come as you are".
+ */
+export function songNameFromLink(input: string): string {
+  const path = input.trim().replace(/[?#].*$/, "").replace(/(\/r\d+)?\/*$/, "");
+  const slug = path.split("/").pop() ?? "";
+  const name = slug.match(
+    /^(.+?)(?:-(?:bass|guitar|drums?|vocals?))?-(?:tabs?|chords|sheet|backing-track)-s\d+/,
+  )?.[1];
+  return name?.replace(/-/g, " ") ?? "";
 }

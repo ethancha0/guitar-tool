@@ -16,7 +16,7 @@ import {
   mediaVolumeIsSettable,
   unlockAudio,
 } from "@/features/player/data/audioEngine";
-import { AudioClock, mediaTimeAtCtx, type Anchor } from "@/features/player/data/audioClock";
+import { AudioClock, heardAheadSec, mediaTimeAtCtx, type Anchor } from "@/features/player/data/audioClock";
 import { DEFAULT_SYNTH_TONE, type SettledSound, type SynthTone } from "@/features/player/data/synthTone";
 import { TrackSynth } from "@/features/player/data/trackSynth";
 import { noteClip, wholeClip, type Take, type TakeNote } from "./takes";
@@ -90,6 +90,8 @@ export function useTakePlayer(
   recordingRef: RefObject<HTMLAudioElement | null>,
   /** How "as written" sounds; the plain defaults without one. */
   written?: { settled: SettledSound; tone: SynthTone },
+  /** The song's file itself, for takes that aren't `exactSong`. */
+  songFile?: RefObject<string | null>,
 ) {
   const writtenRef = useRef(written);
   writtenRef.current = written;
@@ -186,14 +188,11 @@ export function useTakePlayer(
     [],
   );
 
-  /**
-   * Starts the song at `mediaTime` and tells where it really is once that is
-   * certain; null if it won't play. Call it straight from the click.
-   */
   /** The song's own element, made on first use; null without a recording. */
   const songElement = useCallback(
-    (ctx: AudioContext): HTMLAudioElement | null => {
-      const src = recordingRef.current?.currentSrc || recordingRef.current?.src;
+    (ctx: AudioContext, take: Take): HTMLAudioElement | null => {
+      const played = recordingRef.current?.currentSrc || recordingRef.current?.src;
+      const src = (!take.exactSong && songFile?.current) || played;
       if (!src) return null;
       let el = song.current;
       if (!el) {
@@ -201,21 +200,26 @@ export function useTakePlayer(
         el.preload = "auto";
         setPreservesPitch(el);
         song.current = el;
-        songClock.current = new AudioClock(el, {
+        const clock = new AudioClock(el, {
           context: ctx,
           settle: true,
-          onAnchor: (at, refined) => refined && onSongMeasured.current?.(at),
+          onAnchor: (at, refined) => refined && onSongMeasured.current?.(clock.forSounds(at)),
         });
+        songClock.current = clock;
       }
       if (el.src !== src) el.src = src;
       return el;
     },
-    [recordingRef],
+    [recordingRef, songFile],
   );
 
+  /**
+   * Starts the song at `mediaTime` and tells where it really is once that is
+   * certain; null if it won't play. Call it straight from the click.
+   */
   const startSong = useCallback(
-    (ctx: AudioContext, mediaTime: number, rate: number): Promise<Readonly<Anchor> | null> => {
-      const el = songElement(ctx);
+    (ctx: AudioContext, take: Take, mediaTime: number, rate: number): Promise<Readonly<Anchor> | null> => {
+      const el = songElement(ctx, take);
       if (!el) return Promise.resolve(null);
       applySongLevel(el);
       const a = el;
@@ -302,7 +306,7 @@ export function useTakePlayer(
       let from = clip.from;
       if (mode === "song" && tap) {
         // Bring the song into the graph so it can be recorded.
-        const el = songElement(ctx);
+        const el = songElement(ctx, take);
         // A song from another site without CORS would go silent in the graph,
         // here and for good after; it stays out of the file instead.
         if (el && !songGain.current && canCapture(el)) {
@@ -313,13 +317,15 @@ export function useTakePlayer(
       }
       if (mode === "song") {
         const rate = clip.rate * speed;
-        const at = await startSong(ctx, clip.mediaFrom - SONG_LEAD_SEC * rate, rate);
+        const at = await startSong(ctx, take, clip.mediaFrom - SONG_LEAD_SEC * rate, rate);
         if (request.current !== mine) return;
         if (at) {
           // Join the song where it really is, not where it was asked to be:
           // normally still short of the clip, so the bass waits for it.
           when = ctx.currentTime + JOIN_SEC;
-          const late = (mediaTimeAtCtx(at, when) - clip.mediaFrom) / rate;
+          // An older take was marked with where a slowed song said it was, not with what was heard.
+          const mediaFrom = clip.mediaFrom + (take.exactSong || !song.current ? 0 : heardAheadSec(song.current, clip.rate));
+          const late = (mediaTimeAtCtx(at, when) - mediaFrom) / rate;
           if (late < 0) when -= late;
           else from += late * speed;
         } else {

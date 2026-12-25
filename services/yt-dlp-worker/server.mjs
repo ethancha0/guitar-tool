@@ -16,7 +16,7 @@ import { timingSafeEqual } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import { WorkerError, download, run, search, workerConfig } from "./ytdlp.mjs";
+import { WorkerError, download, run, search, workerConfig, ytDlpVersion } from "./ytdlp.mjs";
 
 const PORT = Number(process.env.PORT) || 8080;
 const TOKEN = process.env.YT_WORKER_TOKEN || "";
@@ -36,6 +36,7 @@ const STATUS_BY_CODE = {
   DURATION_TOO_LONG: 422,
   MISSING_DEPENDENCY: 503,
   BOT_CHECK: 502,
+  OUTDATED: 502,
   DOWNLOAD_FAILED: 502,
   INSPECTION_FAILED: 502,
 };
@@ -129,13 +130,13 @@ async function readJsonBody(req) {
 async function handleHealth(res) {
   const config = workerConfig();
   const [ytDlp, ffmpeg] = await Promise.all([
-    run(config.ytDlp, ["--version"], { timeoutMs: 15_000 }).catch(() => null),
+    ytDlpVersion(),
     run(config.ffmpeg, ["-version"], { timeoutMs: 15_000 }).catch(() => null),
   ]);
 
   sendJson(res, ytDlp && ffmpeg ? 200 : 503, {
     ok: Boolean(ytDlp && ffmpeg),
-    ytDlp: ytDlp?.stdout.trim() || null,
+    ytDlp,
     ffmpeg: ffmpeg?.stdout.split("\n")[0]?.trim() || null,
     cookies: Boolean(config.cookiesFile),
     proxy: Boolean(config.proxy),

@@ -23,7 +23,7 @@ Without the file, the script estimates the line by correlating the whole
 rendered score against the whole recording, a two-number fit that no single
 section can sway, and writes it to `<work>/<name>/truth.estimated.json`. Look at
 it once (the offset should match where the first note sounds), then copy it
-into the fixture as `truth.json`.
+into the fixture as `truth.json`, and check that with `check_truth.py`.
 
 A fixture is the same as for `sweep.py`: one Guitar Pro file and one recording.
 """
@@ -43,22 +43,15 @@ _ALIGN_DIR = Path(__file__).resolve().parent
 if str(_ALIGN_DIR) not in sys.path:
     sys.path.insert(0, str(_ALIGN_DIR))
 
-from sweep import find_fixture  # noqa: E402
+from sweep import convert, find_fixture  # noqa: E402
 
 
 def prepare(fixture: Path, work: Path) -> tuple[Path, Path, dict]:
-    """GP -> score.mid + bars.json, cached in `work`."""
+    """A fixture's recording, and its tab as score.mid and bars.json in `work`."""
     gp, audio = find_fixture(fixture)
     work.mkdir(parents=True, exist_ok=True)
-    if not ((work / "score.mid").exists() and (work / "bars.json").exists()):
-        proc = subprocess.run(
-            ["node", str(_ALIGN_DIR / "gp-to-midi.mjs"), str(gp), str(work)],
-            capture_output=True, text=True,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"gp-to-midi failed: {proc.stderr.strip() or proc.stdout.strip()}")
-    with open(work / "bars.json") as fh:
-        return audio, work / "score.mid", json.load(fh)
+    midi, bars = convert(gp, work)
+    return audio, midi, bars
 
 
 def estimate_truth(ref_wav: Path, recording: Path) -> dict:
@@ -90,8 +83,14 @@ def score(points: list[dict], bars: dict, truth: dict, rec_len: float) -> dict:
     s = np.array([p["scoreTime"] for p in points])
     a = np.array([p["audioTime"] for p in points])
     beats = np.array(bars.get("beats") or [])
-    true = beats * (1 + truth["tempoPpm"] * 1e-6) + truth["offsetSec"]
-    inside = (true > 0.02) & (true < rec_len - 0.5) & (beats >= s[0]) & (beats <= s[-1])
+    ratio = 1 + truth["tempoPpm"] * 1e-6
+    true = beats * ratio + truth["offsetSec"]
+    inside = (beats >= s[0]) & (beats <= s[-1])
+    if "leftOut" in truth:  # a stretch of the tab that the recording doesn't have
+        start, end = truth["leftOut"]
+        inside &= (beats < start - 1e-3) | (beats >= end - 1e-3)
+        true[beats >= end - 1e-3] -= (end - start) * ratio
+    inside &= (true > 0.02) & (true < rec_len - 0.5)
     if not inside.any():
         return {}
     err = np.interp(beats[inside], s, a) - true[inside]
@@ -122,7 +121,7 @@ def main() -> None:
 
     rows = []
     print(f"{'fixture':14s} {'status':15s} {'median':>7s} {'p90':>6s} {'worst':>6s} "
-          f"{'>1/2 16th':>9s} {'>1/2 beat':>9s} {'ambiguous':>9s} {'time':>5s}")
+          f"{'>1/2 16th':>9s} {'>1/2 beat':>9s} {'match':>6s} {'time':>5s}")
     for name in args.fixtures:
         fixture = Path(name).resolve()
         if not fixture.is_dir():
@@ -145,6 +144,7 @@ def main() -> None:
         if args.soundfont:
             cmd += ["--soundfont", args.soundfont]
         cmd += shlex.split(args.align_args)
+        out.unlink(missing_ok=True)
         started = time.time()
         proc = subprocess.run(cmd, capture_output=True, text=True)
         took = time.time() - started
@@ -159,25 +159,24 @@ def main() -> None:
             source = "truth.json"
         else:
             ref_wav = work / "ref.wav"
-            if not ref_wav.exists():
-                render_midi_to_wav(str(midi), args.soundfont, str(ref_wav))
+            render_midi_to_wav(str(midi), args.soundfont, str(ref_wav))
             truth = estimate_truth(ref_wav, recording)
             (work / "truth.estimated.json").write_text(json.dumps(truth))
             source = "estimated"
 
         rec_len = load_audio(str(recording)).size / SR
         result = score(doc.get("points") or [], bars, truth, rec_len) if doc.get("points") else {}
-        amb = doc.get("diagnostics", {}).get("refineAmbiguousShare")
+        match = doc.get("diagnostics", {}).get("refineMatch")
         rows.append({"fixture": fixture.name, "status": doc.get("status"), "truth": truth,
                      "truthSource": source, "seconds": round(took, 1),
-                     "ambiguousShare": amb, **result})
+                     "match": match, **result})
         if not result:
             print(f"{fixture.name:14s} {doc.get('status', '?'):15s} no points to score")
             continue
         print(f"{fixture.name:14s} {doc['status']:15s} {result['medianMs']:5.1f}ms "
               f"{result['p90Ms']:4.0f}ms {result['worstMs']:4.0f}ms "
               f"{result['offSubdivisionPct']:8.1f}% {result['offBeatPct']:8.1f}% "
-              f"{'-' if amb is None else f'{amb * 100:.0f}%':>9s} {took:4.0f}s"
+              f"{'-' if match is None else f'{match:.3f}':>6s} {took:4.0f}s"
               f"{'' if source == 'truth.json' else '  (truth estimated)'}")
 
     if args.json:

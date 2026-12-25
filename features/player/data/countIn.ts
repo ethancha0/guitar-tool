@@ -41,6 +41,8 @@ export interface CountInPlanInput {
   beats: number;
   /** Score time → recording time. Identity when there is no recording. */
   toAudioTime?: (scoreSec: number) => number;
+  /** Whether the recording has this moment of the tab (`SyncMap.holds`). */
+  holds?: (scoreSec: number) => boolean;
   /** `<audio>.playbackRate`; a half-speed count-in must count at half speed. */
   playbackRate?: number;
 }
@@ -65,6 +67,7 @@ export function buildCountInPlan({
   startScoreSec,
   beats,
   toAudioTime = (t) => t,
+  holds = () => true,
   playbackRate = 1,
 }: CountInPlanInput): CountInPlan | null {
   const count = Math.max(1, Math.min(16, Math.round(beats)));
@@ -96,16 +99,17 @@ export function buildCountInPlan({
   const downbeats = new Set((barStartSec ?? []).map((t) => t.toFixed(3)));
 
   const startAudio = toAudioTime(startScoreSec);
+  const slope = slopeFrom(startScoreSec, beatSec, toAudioTime, holds);
+  // The recording doesn't lead up to the start from before a part it leaves out.
+  const gap = scoreTimes.findLastIndex((t) => t >= beatSec[0] - EPS && !holds(t));
   const clicks: CountInClick[] = [];
-  for (const t of scoreTimes) {
-    // Extrapolated beats sit before the score, where the sync map is only
-    // defined by its first segment; measuring the gap in score time and
-    // converting it with the local slope keeps them evenly spaced.
-    const audio =
-      t >= beatSec[0] - EPS
-        ? toAudioTime(t)
-        : startAudio - (startScoreSec - t) * localSlope(toAudioTime, beatSec);
-    const leadSec = (startAudio - audio) / rate;
+  for (const [i, t] of scoreTimes.entries()) {
+    // For beats from before the score or before such a gap, measuring in score
+    // time and converting with the slope at the start keeps them evenly spaced.
+    const leadSec =
+      (t >= beatSec[0] - EPS && i > gap
+        ? startAudio - toAudioTime(t)
+        : (startScoreSec - t) * slope) / rate;
     if (!Number.isFinite(leadSec) || leadSec <= 0) continue;
     clicks.push({
       leadSec,
@@ -122,14 +126,16 @@ export function buildCountInPlan({
   return { clicks, durationSec };
 }
 
-/** Recording-seconds per score-second at the top of the song. */
-function localSlope(
-  toAudioTime: (t: number) => number,
+/** Recording-seconds per score-second over the first beat that is heard from `startSec` on. */
+function slopeFrom(
+  startSec: number,
   beatSec: readonly number[],
+  toAudioTime: (t: number) => number,
+  holds: (t: number) => boolean,
 ): number {
   if (beatSec.length < 2) return 1;
-  const span = beatSec[1] - beatSec[0];
-  if (span <= 0) return 1;
-  const slope = (toAudioTime(beatSec[1]) - toAudioTime(beatSec[0])) / span;
+  const next = beatSec.findIndex((t) => t >= startSec - EPS && holds(t));
+  const i = next < 0 ? beatSec.length - 2 : Math.min(next, beatSec.length - 2);
+  const slope = (toAudioTime(beatSec[i + 1]) - toAudioTime(beatSec[i])) / (beatSec[i + 1] - beatSec[i]);
   return Number.isFinite(slope) && slope > 0 ? slope : 1;
 }

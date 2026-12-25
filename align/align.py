@@ -86,7 +86,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 SR = 22050
@@ -97,11 +97,29 @@ SR = 22050
 #:   1  original release (threshold_rec 10000)
 #:   2  threshold_rec 1e6
 #:   3  beat-level refinement (refine.py) and ambiguity-based confidence
-ALIGNER_VERSION = 3
-#: Share of beats the audio cannot tell from an offset a beat away, above which
-#: the map is marked low-confidence (refine.py). On nine reference songs the
-#: correct ones measured 0-14% and the one with a wrong section 34%.
-AMBIGUOUS_SHARE_LIMIT = 0.2
+#:   4  judged on the finished map's match, not the first pass. The bass register by
+#:      itself, recordings in another key, swing, endings that keep their pace, and
+#:      recordings with a part cut out
+ALIGNER_VERSION = 4
+#: The finished map is judged on `refineMatch`, how well the tab and the recording match
+#: along it. Under this they aren't the same music, or the map is in the wrong place, and
+#: there is no map. Right pairings score 0.189 or more (0.214 or more in a later check),
+#: wrong ones 0.111 or less (0.133 or less, of 49 in that check). Right tabs with half of
+#: their notes at a wrong pitch score 0.14, and are refused.
+MATCH_LIMIT = 0.16
+#: Under this the map comes with a warning. None of those pairings fell in between.
+SURE_MATCH = 0.17
+#: The recording is only taken to be in another key when the tab matches this much better
+#: there. In the wrong one the drums still match, half a beat off as well as in place.
+KEY_GAIN = 0.03
+#: Share of beats that would match better some beats earlier or later
+#: (`refineElsewhereShare`). Up to 5% in a right map.
+ELSEWHERE_LIMIT = 0.1
+#: Over this there is no map either: it lost its way.
+LOST_LIMIT = 0.25
+#: Where the recording leaves out part of the tab, that part gets this much of the
+#: recording, seconds. The player jumps over it (`SyncMap.holds`).
+CUT_SEC = 0.005
 DEFAULT_FEATURE_RATE = 50  # Hz, SyncToolbox's working rate
 #: Feature rate used above FAST_BPM — 10 ms frames instead of 20.
 FAST_FEATURE_RATE = 100
@@ -205,6 +223,12 @@ def stdout_to_stderr():
         yield
     finally:
         sys.stdout = saved
+
+
+def clock(sec: float) -> str:
+    """Seconds as the player shows them: 205 -> 3:25."""
+    whole = int(round(sec))
+    return f"{whole // 60}:{whole % 60:02d}"
 
 
 def die(out_path: str, message: str, stage: str = "align") -> None:
@@ -379,6 +403,17 @@ def extract_features(audio, config: AlignConfig, tuning_offset: float | None = N
     return Features(chroma=chroma, dlnco=dlnco, tuning=tuning, peaks=peaks)
 
 
+def transpose(feats: Features, semitones: int) -> Features:
+    """The DTW features of the same music, `semitones` higher."""
+    import numpy as np
+
+    return replace(
+        feats,
+        chroma=np.roll(feats.chroma, semitones, axis=0),
+        dlnco=np.roll(feats.dlnco, semitones, axis=0),
+    )
+
+
 # --- DTW ---------------------------------------------------------------------
 
 
@@ -404,8 +439,14 @@ def run_dtw(ref: Features, rec: Features, config: AlignConfig, anchor_pairs=None
     if anchor_pairs:
         # Region-wise refinement: each interval between consecutive trusted
         # anchors is solved independently, so a bad chorus or a transcription
-        # error cannot drag the rest of the song with it.
-        return sync_via_mrmsdtw_with_anchors(**common, anchor_pairs=anchor_pairs), "dtw:mrmsdtw+anchors"
+        # error cannot drag the rest of the song with it. The library fails on an
+        # interval with nothing in it. The second pass keeps to every anchor.
+        apart: list[tuple[float, float]] = []
+        for pair in anchor_pairs:
+            gaps = [t - before for t, before in zip(pair, apart[-1] if apart else (0, 0))]
+            if min(gaps) >= 2 / config.feature_rate:
+                apart.append(pair)
+        return sync_via_mrmsdtw_with_anchors(**common, anchor_pairs=apart), "dtw:mrmsdtw+anchors"
     return sync_via_mrmsdtw(**common), "dtw:mrmsdtw"
 
 
@@ -499,7 +540,9 @@ def clip_to_score_end(points, score_end: float, rec_len: float, max_slope_factor
       of the recording, and the audio then finishes before the cursor does.
 
     So: drop the degenerate tail, extrapolate on the *median* slope, and never
-    emit a point at or beyond the recording duration.
+    emit a point at or beyond the recording duration. A recording that stops before
+    the tab does ends the map there, at the song's own pace: squeezing the rest of the
+    tab into what is left made the last beats rush.
     """
     kept = [p for p in points if p["scoreTime"] <= score_end + 1e-6]
     if len(kept) < 2:
@@ -517,21 +560,17 @@ def clip_to_score_end(points, score_end: float, rec_len: float, max_slope_factor
             break
         kept.pop()
 
-    audio_max = rec_len - 0.005
+    # The player folds what is left of the tab into the last few milliseconds.
+    audio_max = rec_len - 0.010
     kept = [p for p in kept if p["audioTime"] <= audio_max]
     if len(kept) < 2:
         return kept
 
     last = kept[-1]
-    if last["scoreTime"] < score_end - 1e-3:
-        terminal = last["audioTime"] + (score_end - last["scoreTime"]) * median
-        if terminal > last["audioTime"] + 1e-3:
-            kept.append(
-                {
-                    "scoreTime": round(score_end, 4),
-                    "audioTime": round(min(terminal, audio_max), 4),
-                }
-            )
+    end = min(score_end, last["scoreTime"] + (audio_max - last["audioTime"]) / median)
+    if end > last["scoreTime"] + 1e-3:
+        terminal = last["audioTime"] + (end - last["scoreTime"]) * median
+        kept.append({"scoreTime": round(end, 4), "audioTime": round(terminal, 4)})
     return kept
 
 
@@ -573,26 +612,6 @@ def diagnose(points, method: str = "dtw:mrmsdtw") -> dict:
     med = float(np.median(local)) if local.size else 1.0
     stability = float(np.mean(np.abs(local - med) < 0.15)) if local.size else 0.0
 
-    # Suspect regions: |residual| > 120 ms.
-    suspect = []
-    over = np.abs(residual) > 0.120
-    i = 0
-    while i < len(over):
-        if over[i]:
-            j = i
-            while j + 1 < len(over) and over[j + 1]:
-                j += 1
-            suspect.append(
-                {
-                    "scoreStart": round(float(s[i]), 2),
-                    "scoreEnd": round(float(s[min(j + 1, len(s) - 1)]), 2),
-                    "reason": f"{int(np.max(np.abs(residual[i:j + 1])) * 1000)} ms from global linear fit",
-                }
-            )
-            i = j + 1
-        else:
-            i += 1
-
     return {
         "method": method,
         "globalTempoRatio": round(float(slope), 5),
@@ -601,7 +620,6 @@ def diagnose(points, method: str = "dtw:mrmsdtw") -> dict:
         "residualMaxMs": round(float(np.max(np.abs(residual)) * 1000), 1),
         "pathStability": round(stability, 3),
         "pathCoverageScoreSec": round(float(dense_s[-1] - dense_s[0]), 2),
-        "suspectRegions": suspect[:20],
     }
 
 
@@ -646,30 +664,52 @@ def parse_anchors(raw: str | None, ref_len: float, rec_len: float):
 
 
 def apply_refine(points, method, ref_audio, rec_audio, bars_doc, tempo, anchor_pairs,
-                 score_end, rec_len, feats=None):
+                 score_end, rec_len, feats=None, semitones=0):
     """Re-decide every beat against the audio (refine.py). Returns
     ``(points, method, report)``; the DTW points unchanged when there is
     nothing to refine."""
-    from refine import refine
+    from refine import features, refine, transposed
 
     beats = bars_doc.get("beats") or []
     anchors = [{"scoreTime": float(s), "audioTime": float(a)} for s, a in (anchor_pairs or [])]
-    ref_feats, rec_feats = feats if feats else (None, None)
-    result = refine(ref_audio, rec_audio, beats, tempo or 120.0, points, anchors,
-                    ref_feats=ref_feats, rec_feats=rec_feats)
+    ref_feats, rec_feats = feats if feats else (features(ref_audio), features(rec_audio))
+    result = refine(transposed(ref_feats, semitones), rec_feats, beats, tempo or 120.0,
+                    points, anchors)
     if result is None:
         return points, method, {"refineSkipped": "too few beats inside the recording"}
     beat_s, beat_a, _evidence, report = result
-    refined = with_anchors(
-        [{"scoreTime": round(float(s), 4), "audioTime": round(float(a), 4)}
-         for s, a in zip(beat_s, beat_a)],
-        anchors,
-    )
+    refined = [{"scoreTime": round(float(s), 4), "audioTime": round(float(a), 4)}
+               for s, a in zip(beat_s, beat_a)]
+    refined = with_cuts(refined, 60 / (tempo or 120.0), report["refineTempoRatio"])
+    refined = with_anchors(refined, anchors)
     if score_end:
         refined = clip_to_score_end(refined, score_end, rec_len)
     if len(refined) < 2:
         return points, method, {"refineSkipped": "refinement left < 2 points"}
     return refined, method + "+refine", report
+
+
+def with_cuts(points: list[dict], beat_sec: float, ratio: float) -> list[dict]:
+    """`points`, one per beat, with one more right before each place where the recording
+    leaves out part of the tab, so that the tab keeps its pace up to there. Without it,
+    all that the recording leaves out would rush by between two beats."""
+    out = points[:1]
+    for p in points[1:]:
+        tab = p["scoreTime"] - out[-1]["scoreTime"]
+        played = (p["audioTime"] - out[-1]["audioTime"]) / ratio
+        if tab > 1.5 * beat_sec and tab - played > beat_sec / 2:
+            # The first beat left out can land on the one that takes its place.
+            if played < beat_sec / 2 and len(out) > 1:
+                out.pop()
+            last = out[-1]
+            cut = p["audioTime"] - CUT_SEC
+            if cut > last["audioTime"] + CUT_SEC:
+                out.append({
+                    "scoreTime": round(last["scoreTime"] + (cut - last["audioTime"]) / ratio, 4),
+                    "audioTime": round(cut, 4),
+                })
+        out.append(p)
+    return out
 
 
 def with_anchors(points: list[dict], anchors: list[dict]) -> list[dict]:
@@ -732,6 +772,26 @@ def apply_snap(points, rec_audio, bars_doc, midi_path: str, config: AlignConfig,
     return snapped, stats
 
 
+def apply_swing(points, ref_audio, rec_audio, bars_doc, midi_path: str):
+    """Move the sixteenths that the band plays late (swing.py). Returns
+    ``(points, report)``."""
+    import numpy as np
+
+    from swing import bend, measure
+
+    s = np.array([p["scoreTime"] for p in points])
+    a = np.array([p["audioTime"] for p in points])
+    beats = np.array(bars_doc.get("beats") or [], float)
+    beats = beats[(beats >= s[0]) & (beats <= s[-1])]
+    # Without the ones that the recording leaves out (`with_cuts`).
+    to = np.clip(np.searchsorted(s, beats), 1, s.size - 1)
+    cut = (np.diff(a)[to - 1] < 2 * CUT_SEC) & (beats < s[to] - 1e-3)
+    beats = beats[~cut]
+    onsets = midi_onset_times(midi_path)
+    late, report = measure(ref_audio, rec_audio, SR, beats, np.interp(beats, s, a), onsets)
+    return bend(points, beats, onsets, late), report
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--recording", required=True)
@@ -766,6 +826,8 @@ def main() -> None:
                     help="Onset de-jittering of notated bar/beat positions. Off by default until measured.")
     ap.add_argument("--refine", choices=("on", "off"), default="on",
                     help="Re-decide each beat against the audio after DTW (refine.py).")
+    ap.add_argument("--swing", choices=("on", "off"), default="on",
+                    help="Move sixteenths that the band plays late (swing.py).")
     ap.add_argument("--fast-profile", choices=("auto", "off"), default="auto",
                     help="Derive fast-song defaults from the score tempo.")
     ap.add_argument(
@@ -861,6 +923,13 @@ def main() -> None:
                         refine_feats = tuple(job.result() for job in refine_jobs)
                     except Exception:  # noqa: BLE001
                         refine_feats = None  # refinement retries, or reports why
+            # A recording in another key matches the tab moved by that many
+            # semitones. Both are tried, because this is only a guess.
+            keys = [0]
+            if refine_feats:
+                from refine import key_shift
+
+                keys.append(key_shift(*refine_feats))
         except Exception as exc:  # noqa: BLE001
             die(args.out, f"feature extraction failed: {exc}\n{traceback.format_exc()}", "features")
 
@@ -868,94 +937,128 @@ def main() -> None:
         rec_len = rec_audio.size / SR
         anchor_pairs = parse_anchors(args.anchors, ref_len, rec_len)
 
-        try:
-            wp, method = run_dtw(ref_feats, rec_feats, config, anchor_pairs)
-        except Exception as exc:  # noqa: BLE001
-            die(args.out, f"MrMsDTW failed: {exc}", "dtw")
-
-        points, _t_score, _t_audio = build_points(
-            wp, config.feature_rate, bars_doc, config.grid_sec
-        )
-        if len(points) < 2:
-            die(args.out, "warping path collapsed to < 2 points", "dtw")
-
-        # The DTW path lives in *rendered reference* time, which runs past the
-        # score end by the synth's release tail, and its final frames are often a
-        # degenerate near-vertical run. Repair both, and keep every point inside
-        # the recording.
         score_end = args.score_duration_sec or bars_doc.get("endSec")
-        if score_end:
-            points = clip_to_score_end(points, float(score_end), rec_len)
+
+        def solve(semitones: int):
+            """Both passes, with the tab moved by `semitones`. Returns ``(points,
+            method, first pass usable?, second pass's report)``."""
+            wp, method = run_dtw(
+                transpose(ref_feats, semitones), rec_feats, config, anchor_pairs
+            )
+            points, _t_score, _t_audio = build_points(
+                wp, config.feature_rate, bars_doc, config.grid_sec
+            )
+            # The DTW path lives in *rendered reference* time, which runs past the
+            # score end by the synth's release tail, and its final frames are often a
+            # degenerate near-vertical run. Repair both, and keep every point inside
+            # the recording.
+            if score_end:
+                points = clip_to_score_end(points, float(score_end), rec_len)
             if len(points) < 2:
-                die(args.out, "no alignment points inside the score range", "dtw")
+                raise ValueError("no alignment points inside the score range")
+            usable = not unreliable(diagnose(points, method))
 
-        # Judge DTW on its own before refining. Refinement only searches near
-        # the DTW path, so it can fix beats but not a path that is wrong as a
-        # whole; on one such song (BRB, a recording 1.4% faster than the tab)
-        # it smoothed an unusable path into a plausible-looking wrong one.
-        dtw_diag = diagnose(points, method)
-        dtw_unreliable = unreliable(dtw_diag)
+            report: dict = {}
+            if args.refine == "on":
+                try:
+                    points, method, report = apply_refine(
+                        points, method, ref_audio, rec_audio, bars_doc, tempo, anchor_pairs,
+                        float(score_end) if score_end else None, rec_len, refine_feats,
+                        semitones,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    # The DTW map may still be good; keep it rather than fail the run.
+                    report = {"refineSkipped": f"refinement failed: {exc}"}
+            return points, method, usable, report
 
-        refine_report: dict = {}
-        if args.refine == "on" and not dtw_unreliable:
+        solved = []
+        for semitones in dict.fromkeys(keys):
             try:
-                points, method, refine_report = apply_refine(
-                    points, method, ref_audio, rec_audio, bars_doc, tempo, anchor_pairs,
-                    float(score_end) if score_end else None, rec_len, refine_feats,
-                )
+                solved.append((semitones, *solve(semitones)))
             except Exception as exc:  # noqa: BLE001
-                # The DTW map is still good; keep it rather than fail the run.
-                refine_report = {"refineSkipped": f"refinement failed: {exc}"}
+                error = f"MrMsDTW failed: {exc}"
+        if not solved:
+            die(args.out, error, "dtw")
+        semitones, points, method, usable, refine_report = max(
+            solved, key=lambda s: s[-1].get("refineMatch", -1) - (KEY_GAIN if s[0] else 0)
+        )
 
         points, snap_stats = apply_snap(points, rec_audio, bars_doc, args.midi, config, tempo)
 
         diag = diagnose(points, method)
-        regions = refine_report.pop("refineAmbiguousRegions", [])
+        misplaced = refine_report.pop("refineElsewhereRegions", [])
+        # A good match overall can hide a stretch between two jumps that is in the wrong
+        # place, so each has to be sure by itself.
+        stretches = refine_report.pop("refineStretches", [])
+        weak = [s for s in stretches if s["match"] < SURE_MATCH] if len(stretches) > 1 else []
         diag.update(refine_report)
-        if regions:
-            diag["suspectRegions"] = (
-                [dict(r, reason="the audio fits a beat or more away about as well") for r in regions]
-                + diag.get("suspectRegions", [])
-            )[:20]
+        diag["recordingSemitones"] = semitones
         diag["referenceRender"] = reference_render
         diag.update(config.as_diagnostics())
         diag.update(snap_stats)
 
+        # Judge the finished map, not the first pass: the second one repairs most of
+        # what goes wrong there, and its match tells a wrong song from a bad start.
+        match = diag.get("refineMatch")
+        elsewhere = diag.get("refineElsewhereShare", 0)
+        if match is None:
+            refused = not usable or unreliable(diag)
+        else:
+            refused = match < MATCH_LIMIT or elsewhere > LOST_LIMIT
+
+        # Swing is measured around the beats, so only a map that puts them in the right
+        # place can show it.
+        if args.swing == "on" and match is not None and not refused:
+            try:
+                points, swing_report = apply_swing(
+                    points, ref_audio, rec_audio, bars_doc, args.midi
+                )
+            except Exception as exc:  # noqa: BLE001
+                swing_report = {"swingSkipped": str(exc)}
+            diag.update(swing_report)
+
         status = "ok"
         message = f"{len(points)} points; RMS {diag['residualRmsMs']} ms from linear fit."
-        if reference_render == "sine-fallback":
+        # Obvious-failure guards: refuse to emit a misleading map.
+        if refused:
+            status = "failed"
+            # Shown in the player as it is.
+            message = (
+                f"The tab ({clock(score_end or ref_len)}) and the recording "
+                f"({clock(rec_len)}) don't match. They may be different versions."
+            )
+        elif elsewhere > ELSEWHERE_LIMIT:
+            status = "low-confidence"
+            diag["suspectRegions"] = [
+                dict(r, reason="matches better some beats away") for r in misplaced
+            ]
+            message = f"Aligned, but {elsewhere:.0%} of beats would match better some beats away."
+        elif weak:
+            status = "low-confidence"
+            diag["suspectRegions"] = [
+                {"scoreStart": s["scoreStart"], "scoreEnd": s["scoreEnd"],
+                 "reason": f"matches weakly ({s['match']})"}
+                for s in weak
+            ]
+            message = "Aligned, but part of the tab matches the recording only weakly."
+        elif match is None or match < SURE_MATCH:
+            status = "low-confidence"
+            found = "wasn't checked" if match is None else f"is weak ({match})"
+            message = f"Aligned, but the match between the tab and the recording {found}."
+        elif reference_render == "sine-fallback":
             status = "low-confidence"
             message = (
                 f"Aligned with sine-fallback reference (no soundfont; drums are "
                 f"silent and there are no attack transients). Set ALIGN_SOUNDFONT "
                 f"for better accuracy. {message}"
             )
-        # Obvious-failure guards: refuse to emit a misleading map.
-        if dtw_unreliable or unreliable(diag):
-            status = "failed"
-            message = (
-                "Alignment looks unreliable (unstable warping path). The score and "
-                "recording may be different songs or the arrangements differ a lot."
-            )
-        elif diag.get("refineAmbiguousShare", 0) > AMBIGUOUS_SHARE_LIMIT:
-            status = "low-confidence"
-            share = round(diag["refineAmbiguousShare"] * 100)
-            message = (
-                f"Aligned, but {share}% of beats sit in passages that repeat so "
-                f"closely the timing could be a beat or more out. Check the "
-                f"flagged sections and add an anchor where it is."
-            )
-        elif diag["residualRmsMs"] > 250 or diag["pathStability"] < 0.6:
-            status = "low-confidence"
-            message = (
-                f"Aligned, but with low confidence (RMS {diag['residualRmsMs']} ms, "
-                f"stability {diag['pathStability']}). Review flagged sections."
-            )
 
         doc = {
             "status": status,
             "method": method,
             "message": message,
+            # The app doesn't offer to try again: the answer would be the same.
+            **({"reason": "mismatch"} if status == "failed" else {}),
             "alignerVersion": ALIGNER_VERSION,
             "featureRate": config.feature_rate,
             "anchorCount": len(anchor_pairs),

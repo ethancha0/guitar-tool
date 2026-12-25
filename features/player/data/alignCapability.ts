@@ -24,22 +24,23 @@ const UNKNOWN: AlignCapability = { mode: "unavailable" };
 
 let cached: Promise<AlignCapability> | null = null;
 
-/** Cached for the session; the answer only changes on redeploy. */
+/**
+ * Cached for the session, as the answer only changes on redeploy. No answer isn't
+ * one, so after a dropped connection the next caller asks again.
+ */
 export function alignCapability(): Promise<AlignCapability> {
   if (cached) return cached;
+  const noAnswer = (message: string): AlignCapability => {
+    cached = null;
+    return { mode: "unavailable", message };
+  };
   cached = fetch("/api/align")
     .then(async (res) =>
       res.ok
         ? ((await res.json()) as AlignCapability)
-        : {
-            mode: "unavailable" as const,
-            message: `Alignment capability check failed (${res.status}).`,
-          },
+        : noAnswer(`Alignment capability check failed (${res.status}).`),
     )
-    .catch((err: Error) => ({
-      mode: "unavailable" as const,
-      message: `Alignment service unreachable: ${err.message}`,
-    }));
+    .catch((err: Error) => noAnswer(`Alignment service unreachable: ${err.message}`));
   return cached;
 }
 

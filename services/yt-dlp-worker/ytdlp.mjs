@@ -2,16 +2,23 @@
  * yt-dlp/ffmpeg wrappers for the worker.
  *
  * Deliberately dependency-free and self-contained: this service is deployed as
- * its own container, so it does not share code with the Next app. The response
+ * its own container, so it takes no code from the Next app. The response
  * shapes here are the contract consumed by `lib/youtube/workerClient.ts`.
  */
 
 import { spawn } from "node:child_process";
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { explainFailure } from "./failure.mjs";
 
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** The longest a download waits for a yt-dlp that is being updated. */
+const UPDATE_WAIT_MS = 20_000;
 
 const AUDIO_FORMAT =
   "ba[ext=m4a][acodec^=mp4a]/ba[ext=m4a]/ba[acodec^=mp4a]/ba[ext=webm]/ba";
@@ -40,12 +47,13 @@ export function workerConfig() {
 }
 
 /**
- * Flags every yt-dlp invocation needs. `--proxy` and `--cookies` are the two
- * levers that get you past YouTube's "confirm you're not a bot" check when the
- * host IP has a poor reputation.
+ * Flags every yt-dlp invocation needs. YouTube hands its audio only to something that can
+ * run its JavaScript, and yt-dlp looks for Deno unless it is told about Node. `--proxy`
+ * and `--cookies` are the two levers that get you past YouTube's "confirm you're not a
+ * bot" check when the host IP has a poor reputation.
  */
 function commonYtDlpArgs() {
-  const args = ["--no-warnings", "--no-progress", "--no-playlist"];
+  const args = ["--js-runtimes", `node:${process.execPath}`, "--no-progress", "--no-playlist"];
   if (config.proxy) args.push("--proxy", config.proxy);
   if (config.cookiesFile) args.push("--cookies", config.cookiesFile);
   if (config.extractorArgs) args.push("--extractor-args", config.extractorArgs);
@@ -168,32 +176,74 @@ export function run(command, args, { timeoutMs = 120_000 } = {}) {
   });
 }
 
-/**
- * YouTube refusing the host's IP is the single most likely production error, so
- * surface it as its own code instead of a generic download failure.
- *
- * It arrives in more than one shape. A plain `HTTP Error 403` on the InnerTube
- * endpoints is the common one from a datacenter IP; the friendlier "confirm
- * you're not a bot" wording only shows up on some routes.
- */
-const BLOCKED_PATTERNS = [
-  /confirm (?:that )?you'?re not a bot/i,
-  /sign in to confirm/i,
-  /HTTP Error 40[39]/i,
-  /Unable to download API page/i,
-  /blocked it on copyright grounds/i,
-];
+/** Runs yt-dlp. What it warns about goes to the log: often that is what needs fixing. */
+async function runYtDlp(args, timeoutMs) {
+  const result = await run(config.ytDlp, [...commonYtDlpArgs(), ...args], { timeoutMs });
+  const warnings = result.stderr.split("\n").filter((line) => line.startsWith("WARNING:"));
+  if (result.code === 0 && warnings.length) console.warn(warnings.join("\n"));
+  return result;
+}
 
-function downloadError(message, stderr) {
-  const text = stderr ?? "";
-  if (BLOCKED_PATTERNS.some((pattern) => pattern.test(text))) {
-    return new WorkerError(
-      "BOT_CHECK",
-      "YouTube refused this server's IP address. Add cookies (YT_DLP_COOKIES) or a proxy (YT_DLP_PROXY) to the worker.",
-      text,
-    );
+async function ytDlpFailure(failed, stderr) {
+  const version = await ytDlpVersion();
+  const { code, message } = explainFailure(failed, stderr, {
+    version,
+    howToUpdate: "Deploy the YouTube worker again to update it.",
+  });
+  return new WorkerError(code, message, `yt-dlp ${version}\n${stderr}`);
+}
+
+let version = null;
+
+/** The version in use. Asking for it takes a second or more, so the answer is kept. */
+export async function ytDlpVersion() {
+  version ??= await versionOf(config.ytDlp);
+  return version;
+}
+
+async function versionOf(command) {
+  const result = await run(command, ["--version"], { timeoutMs: 30_000 }).catch(() => null);
+  return result?.code === 0 ? result.stdout.trim() : null;
+}
+
+let updateDueAt = 0;
+let updating = Promise.resolve();
+
+/**
+ * Has yt-dlp update itself once a day, as YouTube keeps changing. Checked when there is
+ * work to do, because the machine sleeps in between. A pinned version is left alone, and
+ * so is the yt-dlp of a developer's machine.
+ */
+function keepYtDlpCurrent() {
+  if (process.env.YT_DLP_VERSION === "latest" && Date.now() >= updateDueAt) {
+    updateDueAt = Date.now() + 24 * HOUR_MS;
+    updating = updateYtDlp().catch((err) => {
+      updateDueAt = Date.now() + HOUR_MS;
+      console.error("yt-dlp could not be updated:", err);
+    });
   }
-  return new WorkerError("DOWNLOAD_FAILED", message, text);
+  return updating;
+}
+
+/**
+ * Updates a copy and switches to it, so that a download still running keeps the file it
+ * started with. That file stays, one for every release that comes out while this runs.
+ */
+async function updateYtDlp() {
+  const dir = await mkdtemp(path.join(tmpdir(), "yt-dlp-"));
+  const copy = path.join(dir, "yt-dlp");
+  await copyFile(config.ytDlp, copy);
+
+  const result = await run(copy, ["--update"], { timeoutMs: 120_000 });
+  const found = result.code === 0 ? await versionOf(copy) : null;
+  if (found && found !== (await ytDlpVersion())) {
+    config.ytDlp = copy;
+    version = found;
+    console.log(`yt-dlp updated to ${found}.`);
+    return;
+  }
+  await rm(dir, { recursive: true, force: true });
+  if (!found) throw new Error(result.stderr || "The updated yt-dlp does not start.");
 }
 
 export async function inspectMedia(filePath) {
@@ -250,12 +300,6 @@ function bestThumbnail(entry) {
     )[0]?.url;
 }
 
-function publishedAtFromUploadDate(value) {
-  if (!value) return undefined;
-  const match = String(value).match(/^(\d{4})(\d{2})(\d{2})$/);
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : value;
-}
-
 function toSearchResult(entry) {
   if (!entry?.id || !entry?.title) return null;
   let videoId;
@@ -270,7 +314,6 @@ function toSearchResult(entry) {
     channelTitle: entry.uploader ?? entry.channel ?? "YouTube",
     thumbnailUrl: bestThumbnail(entry),
     durationSec: Math.round(Number(entry.duration) || 0),
-    publishedAt: publishedAtFromUploadDate(entry.upload_date),
     url: watchUrl(videoId),
   };
 }
@@ -285,56 +328,48 @@ export async function search(query, { maxResults = 8, maxDurationSec } = {}) {
   const limit = Math.min(Math.max(Number(maxResults) || 8, 1), 20);
   const durationCap = Number(maxDurationSec) || config.maxDurationSec;
 
+  // Ready by the time a result is picked. The search itself seldom needs it.
+  void keepYtDlpCurrent();
+
   // `--flat-playlist` keeps this to one search request instead of a full
   // metadata fetch per hit: ~4x faster, and far fewer requests for YouTube to
-  // bot-check. The cost is `upload_date`, so worker-backed results carry no
-  // `publishedAt`; the import UI already renders that field conditionally.
-  const result = await run(
-    config.ytDlp,
-    [
-      ...commonYtDlpArgs(),
-      "--dump-single-json",
-      "--flat-playlist",
-      "--skip-download",
-      "--ignore-no-formats-error",
-      `ytsearch${limit}:${q}`,
-    ],
-    { timeoutMs: 90_000 },
+  // bot-check.
+  const result = await runYtDlp(
+    ["--dump-single-json", "--flat-playlist", `ytsearch${limit}:${q}`],
+    90_000,
   );
-
-  if (result.code !== 0) {
-    throw downloadError("yt-dlp could not search YouTube.", result.stderr);
+  const entries = searchEntries(result.stdout);
+  if (!entries || (result.code !== 0 && !entries.length)) {
+    throw await ytDlpFailure("YouTube could not be searched", result.stderr);
   }
 
-  let data;
-  try {
-    data = JSON.parse(result.stdout);
-  } catch {
-    throw new WorkerError("DOWNLOAD_FAILED", "yt-dlp returned invalid search JSON.", result.stdout);
-  }
-
-  return (data.entries ?? [])
+  return entries
     .map(toSearchResult)
     .filter(Boolean)
     .filter((entry) => entry.durationSec > 0 && entry.durationSec <= durationCap)
     .slice(0, limit);
 }
 
+/**
+ * What a search found. yt-dlp prints this also when it ends with an error, and then has
+ * null in place of what it couldn't get.
+ */
+function searchEntries(stdout) {
+  try {
+    return (JSON.parse(stdout).entries ?? []).filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
 async function fetchVideoInfo(videoId) {
-  const result = await run(
-    config.ytDlp,
-    [
-      ...commonYtDlpArgs(),
-      "--dump-single-json",
-      "--skip-download",
-      "--ignore-no-formats-error",
-      watchUrl(videoId),
-    ],
-    { timeoutMs: 90_000 },
+  const result = await runYtDlp(
+    ["--dump-single-json", "--skip-download", "--ignore-no-formats-error", watchUrl(videoId)],
+    90_000,
   );
 
   if (result.code !== 0) {
-    throw downloadError("yt-dlp could not read YouTube video metadata.", result.stderr);
+    throw await ytDlpFailure("That video could not be opened", result.stderr);
   }
 
   try {
@@ -415,6 +450,7 @@ async function normalizePlaybackAudio(inputPath, dir, videoId) {
 export async function download(input, { maxDurationSec } = {}) {
   const videoId = validateVideoId(input);
   const durationCap = Number(maxDurationSec) || config.maxDurationSec;
+  await Promise.race([keepYtDlpCurrent(), wait(UPDATE_WAIT_MS, undefined, { ref: false })]);
   const info = await fetchVideoInfo(videoId);
   const infoDurationSec = Math.round(Number(info.duration) || 0);
 
@@ -429,20 +465,18 @@ export async function download(input, { maxDurationSec } = {}) {
   const cleanup = () => rm(dir, { recursive: true, force: true });
 
   try {
-    const result = await run(
-      config.ytDlp,
+    const result = await runYtDlp(
       [
-        ...commonYtDlpArgs(),
         "--paths", dir,
         "--output", "%(id)s.%(ext)s",
         "--format", AUDIO_FORMAT,
         watchUrl(videoId),
       ],
-      { timeoutMs: 240_000 },
+      240_000,
     );
 
     if (result.code !== 0) {
-      throw downloadError("yt-dlp could not download audio for that video.", result.stderr);
+      throw await ytDlpFailure("That video could not be downloaded", result.stderr);
     }
 
     const downloadedPath = await findDownloadedFile(dir);

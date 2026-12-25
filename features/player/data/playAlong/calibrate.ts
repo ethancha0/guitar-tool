@@ -1,7 +1,7 @@
 "use client";
 
 import { AudioClock } from "@/features/player/data/audioClock";
-import { getAudioContext, unlockAudio } from "@/features/player/data/audioEngine";
+import { getAudioContext, playLikeASong, unlockAudio } from "@/features/player/data/audioEngine";
 import type { BassInput } from "./bassInput";
 import { makeClickWav } from "./clickWav";
 import {
@@ -28,6 +28,7 @@ export async function runCalibration(
   const url = URL.createObjectURL(new Blob([wav.bytes as BlobPart], { type: "audio/wav" }));
   const audio = new Audio(url);
   audio.preload = "auto";
+  playLikeASong(audio);
   const clock = new AudioClock(audio, { context: ctx, settle: true });
   const plucks: number[] = [];
   // Only timing matters here, so every attack counts, whether or not its note

@@ -145,6 +145,22 @@ export function captureMediaElement(audio: HTMLMediaElement): GainNode | null {
   }
 }
 
+/**
+ * For clicks that a delay is measured or a player is scored with: send them the way the
+ * player sends songs here. A song that goes through the context is heard later than the
+ * element says, so a delay measured on one way is wrong for the other.
+ */
+export function playLikeASong(audio: HTMLMediaElement): void {
+  if (!mediaVolumeIsSettable() && getAudioContext()?.state === "running") {
+    captureMediaElement(audio);
+  }
+}
+
+/** Its sound goes through the shared context, so it is in step with what else plays there. */
+export function playsThroughContext(audio: HTMLMediaElement): boolean {
+  return captured.has(audio);
+}
+
 /** Live `AudioContext.state` for the diagnostics readout ("none" before use). */
 export function useAudioContextState(): string {
   const [state, setState] = useState(() => context?.state ?? "none");
@@ -166,6 +182,11 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** {@link mediaVolumeIsSettable}, for what has to be done again once the probe has answered. */
+export function useMediaVolumeSettable(): boolean {
+  return useSyncExternalStore(subscribe, mediaVolumeIsSettable, () => true);
+}
+
 /**
  * Keep an `<audio>` element at `level` (0 to 1), whatever the platform.
  *
@@ -180,7 +201,7 @@ export function useMediaLevel(
   reapply?: unknown,
 ): void {
   const state = useAudioContextState();
-  const settable = useSyncExternalStore(subscribe, mediaVolumeIsSettable, () => true);
+  const settable = useMediaVolumeSettable();
   const gainRef = useRef<GainNode | null>(null);
 
   useEffect(() => {

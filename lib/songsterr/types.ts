@@ -14,7 +14,7 @@ export interface SongsterrTrack {
   family: SongsterrTrackFamily;
   /** MIDI note numbers, high string first; absent for drum tracks. */
   tuning?: number[];
-  /** Songsterr's 1-5 scale; absent when the tab has not been rated. */
+  /** Songsterr's 1-8 scale; absent when the tab has not been rated. */
   difficulty?: number;
   views: number;
 }
@@ -24,8 +24,10 @@ export interface SongsterrSong {
   title: string;
   artist: string;
   artistId?: number;
-  /** Present on `/api/meta` lookups; absent on search hits. */
+  /** The revision that `tracks` come from. A search hit's can be an older one. */
   revisionId?: number;
+  /** That revision's content hash. Its tracks can't be downloaded without it. */
+  image?: string;
   tracks: SongsterrTrack[];
   /** Index of the track Songsterr defaults to. */
   defaultTrack?: number;
@@ -43,6 +45,9 @@ export interface SongsterrSong {
 export type SongsterrErrorCode =
   | "VALIDATION"
   | "NOT_FOUND"
+  /** Songsterr answered that this app may not ask. */
+  | "REFUSED"
+  /** Songsterr didn't answer, or not with anything of use. */
   | "UPSTREAM_FAILED";
 
 export class SongsterrError extends Error {

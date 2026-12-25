@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { putBackingAudio } from "@/features/player/data/audioStore";
 import { bytesToBase64 } from "./tabFile";
-import type { ImportedSong, StoredSyncMap } from "./songStore";
+import type { AlignFailure, ImportedSong, StoredSyncMap } from "./songStore";
 import type { YouTubeSearchResult } from "@/lib/youtube/types";
 
 const BUCKET = "song-files";
@@ -188,6 +188,18 @@ export function dispatchSupabaseSongsChanged(): void {
   window.dispatchEvent(new Event(SUPABASE_SONGS_EVENT));
 }
 
+async function requireUserId(signedOutMessage: string): Promise<string> {
+  const {
+    data: { user },
+    error,
+  } = await createClient().auth.getUser();
+  // A missing session arrives as an error too, so it has to be told apart from
+  // one worth reporting in its own words.
+  if (error && error.name !== "AuthSessionMissingError") throw error;
+  if (!user) throw new Error(signedOutMessage);
+  return user.id;
+}
+
 /**
  * Uploads a song's files and adds its row to the signed-in account. Resolves to
  * `null` only when this build has no accounts; signed out, it throws.
@@ -206,17 +218,10 @@ export async function uploadSongToAccount({
 }): Promise<ImportedSong | null> {
   if (!isSupabaseConfigured()) return null;
   const supabase = createClient();
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
-  // A missing session arrives as an error too, so it has to be told apart from
-  // one worth reporting in its own words.
-  if (userError && userError.name !== "AuthSessionMissingError") throw userError;
-  if (!user) throw new Error("Sign in to import songs.");
+  const userId = await requireUserId("Sign in to import songs.");
 
-  const tabPath = `${user.id}/${song.id}/${safePathPart(tabFile.name)}`;
-  const audioPath = `${user.id}/${song.id}/${safePathPart(audioFile.name)}`;
+  const tabPath = `${userId}/${song.id}/${safePathPart(tabFile.name)}`;
+  const audioPath = `${userId}/${song.id}/${safePathPart(audioFile.name)}`;
 
   const [tabUpload, audioUpload] = await Promise.all([
     supabase.storage
@@ -238,7 +243,7 @@ export async function uploadSongToAccount({
   try {
     await insertSongRow({
       id: song.id,
-      user_id: user.id,
+      user_id: userId,
       title: song.title,
       artist: song.artist,
       duration_sec: song.durationSec,
@@ -271,6 +276,51 @@ export async function uploadSongToAccount({
   return persisted;
 }
 
+/** Whether `replaceTabInAccount` put this tab there. It gives each a folder of its own. */
+export function isReplacementTab(tabPath: string): boolean {
+  return tabPath.split("/").length > 3;
+}
+
+/**
+ * Puts another tab in an account song, and clears the map made for the old one.
+ * The old tab stays in place until the row points at the new one, so a failure
+ * leaves the song as it was.
+ */
+export async function replaceTabInAccount(
+  songId: string,
+  tabFile: File,
+  bpm: number,
+): Promise<ImportedSong> {
+  requireConfigured();
+  const supabase = createClient();
+  const userId = await requireUserId("Sign in to change this song.");
+  const { data: row, error: readError } = await selectSongRow(songId);
+  if (!row) throw readError ?? new Error("That song was not found in your account.");
+
+  const tabPath = `${userId}/${songId}/${Date.now().toString(36)}/${safePathPart(tabFile.name)}`;
+  const { error: uploadError } = await supabase.storage
+    .from(BUCKET)
+    .upload(tabPath, tabFile, { contentType: tabFile.type || undefined });
+  if (uploadError) throw uploadError;
+
+  const changes = { tab_path: tabPath, tab_file_name: tabFile.name, bpm };
+  const update = (values: object) => supabase.from("songs").update(values).eq("id", songId);
+  let { error } = await update({ ...changes, sync_map: null });
+  if (error && isMissingColumn(error, "sync_map")) ({ error } = await update(changes));
+  if (error) {
+    // As for an import, only the response may be lost.
+    const { data } = await selectSongRow(songId);
+    if (data?.tab_path !== tabPath) {
+      if (data) await removeSongFiles([tabPath]);
+      throw error;
+    }
+  }
+
+  await removeSongFiles([row.tab_path]);
+  dispatchSupabaseSongsChanged();
+  return toSong({ ...row, ...changes });
+}
+
 /**
  * Stores a song's DTW mapping on its account row, so any device that opens the
  * song later gets the alignment with it. Best-effort by design: the map is
@@ -280,10 +330,15 @@ export async function uploadSongToAccount({
  * `null` clears the stored mapping. That case matters: without it, resetting a
  * song's alignment here would leave the old map on the account, and the next
  * open would helpfully restore the very thing the user just discarded.
+ *
+ * `tab` is the tab the map is for. Nothing is saved once the song has another.
+ * `lastRun` is the failed run on the row, which this would otherwise wipe.
  */
 export async function saveSyncMapToAccount(
   songId: string,
   map: StoredSyncMap | null,
+  tab?: string,
+  lastRun?: AlignmentRunRecord | null,
 ): Promise<void> {
   if (!isSupabaseConfigured()) return;
   const supabase = createClient();
@@ -292,10 +347,11 @@ export async function saveSyncMapToAccount(
   } = await supabase.auth.getUser();
   if (!user) return;
 
-  const { error } = await supabase
+  const write = supabase
     .from("songs")
-    .update({ sync_map: map })
+    .update({ sync_map: lastRun ? { points: [], ...map, lastRun } : map })
     .eq("id", songId);
+  const { error } = await (tab ? write.eq("tab_path", tab) : write);
 
   if (error && isMissingColumn(error, "sync_map")) {
     console.warn(
@@ -314,21 +370,31 @@ export async function saveSyncMapToAccount(
 export interface AlignmentRunRecord {
   state: "failed";
   message: string;
+  /** What `message` comes down to, when the run could tell. */
+  reason?: AlignFailure;
+  /** `ALIGNER_VERSION` of the aligner that refused it. Older runs didn't say. */
+  alignerVersion?: number;
   /** Runner clock, epoch ms. */
   at: number;
   url?: string;
 }
 
 export interface AccountAlignment {
+  /** The account has this song, with this tab. */
+  known: boolean;
   map: StoredSyncMap | null;
   lastRun: AlignmentRunRecord | null;
 }
 
-/** A song's alignment as the account has it: its map and its last failed run. */
+/**
+ * A song's alignment as the account has it: its map and its last failed run. Neither,
+ * if the song has another tab there than `tab`. Throws when the account can't be read.
+ */
 export async function fetchAlignmentFromAccount(
   songId: string,
+  tab?: string,
 ): Promise<AccountAlignment> {
-  const none = { map: null, lastRun: null };
+  const none = { known: false, map: null, lastRun: null };
   if (!isSupabaseConfigured()) return none;
   const supabase = createClient();
   const {
@@ -337,13 +403,19 @@ export async function fetchAlignmentFromAccount(
   if (!user) return none;
 
   const { data, error } = await selectSongRow(songId);
-  if (error || !data?.sync_map) return none;
+  if (error && error.code !== "PGRST116") throw error;
+  if (!data || (tab && data.tab_path !== tab)) return none;
+  if (!data.sync_map) return { ...none, known: true };
   const { lastRun, ...map } = data.sync_map as StoredSyncMap & {
     lastRun?: AlignmentRunRecord;
   };
+  // A failure on a song with no map leaves `points: []` behind. That is no map, unless
+  // it was lined up by hand.
+  const something =
+    Array.isArray(map.points) && (map.points.length >= 2 || !!map.anchors?.length);
   return {
-    // A failure on a song with no map leaves `points: []` behind.
-    map: Array.isArray(map.points) && map.points.length >= 2 ? map : null,
+    known: true,
+    map: something ? map : null,
     lastRun: lastRun?.state === "failed" ? lastRun : null,
   };
 }
@@ -351,8 +423,9 @@ export async function fetchAlignmentFromAccount(
 /** The stored mapping for a song on the current account, if the row has one. */
 export async function fetchSyncMapFromAccount(
   songId: string,
+  tab?: string,
 ): Promise<StoredSyncMap | null> {
-  return (await fetchAlignmentFromAccount(songId)).map;
+  return (await fetchAlignmentFromAccount(songId, tab)).map;
 }
 
 /**

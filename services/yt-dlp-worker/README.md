@@ -30,10 +30,8 @@ Errors are `{ error, code, details? }`. `code` is passed straight through to the
 app's `YouTubeToolError`, so `BOT_CHECK` and `DURATION_TOO_LONG` reach the UI
 intact.
 
-One deliberate difference from the local dev path: `/search` uses
-`--flat-playlist`, so results have no `publishedAt`. That is one YouTube request
-per search instead of one per result — 4x faster and much less exposed to the
-bot check. The import UI renders the date only when present.
+A search takes YouTube's list of results as it is (`--flat-playlist`). That is one
+request instead of one per result: 4x faster and much less exposed to the bot check.
 
 ## Run locally
 
@@ -98,13 +96,27 @@ Redeploy so the functions pick up the new env vars.
 | `YT_DLP_EXTRACTOR_ARGS` | — | e.g. `youtube:player_client=android,web_safari`. |
 | `YT_DLP_PATH` / `FFMPEG_PATH` / `FFPROBE_PATH` | on `PATH` | Binary overrides. |
 
-## When YouTube blocks the worker
+## When YouTube refuses
 
-A `BOT_CHECK` error means YouTube rejected the container's IP. It shows up in
-the logs as either "Sign in to confirm you're not a bot" or, more often from a
-datacenter, a bare `HTTP Error 403: Forbidden` on `youtubei/v1/*`.
+If even the search fails, YouTube is probably not the reason. Searches went on working from
+a machine whose every video was refused, and with a yt-dlp four months old. Check that
+`/health` answers, and the app's `YOUTUBE_WORKER_URL` and `YOUTUBE_WORKER_TOKEN`.
 
-### Cookies (the usual fix)
+When only downloads fail, look at `/health` first. If `ytDlp` is more than a month old, that
+is the likely reason, and the fix is [a newer yt-dlp](#keeping-yt-dlp-current). An
+`OUTDATED` error says the same. The log has yt-dlp's own words for every failure, and its
+warnings.
+
+yt-dlp also needs a JavaScript runtime for YouTube, because the site hands out its audio
+only to something that runs its code. The worker gives it Node, from version 22 on. In
+the log, "No supported JavaScript runtime" or "challenge solving failed" means that part
+is broken, and neither cookies nor a proxy will help.
+
+A `BOT_CHECK` error with a current yt-dlp means YouTube really refused the container's IP.
+It shows up in the logs as "Sign in to confirm you're not a bot", as `HTTP Error 429`, or
+as `HTTP Error 403: Forbidden`. Then try these, in this order.
+
+### Cookies
 
 1. Sign into YouTube in a browser using a **throwaway Google account**. These
    cookies grant access to that account, and YouTube may flag it for logging in
@@ -141,15 +153,18 @@ secret is only the seed at boot.
 
 ## Keeping yt-dlp current
 
-YouTube changes break yt-dlp regularly. The image installs the latest release at
-build time, so rebuilding is the upgrade:
+YouTube changes break yt-dlp regularly. The image installs the latest release when it is
+built, and from then on the worker has yt-dlp update itself (`yt-dlp --update`), once a
+day and only while it is in use. The log says "yt-dlp updated to …", or why it couldn't.
+
+Building the image again also updates it:
 
 ```bash
 fly deploy --no-cache
 ```
 
-To pin a known-good release instead:
+To stay on a known-good release instead, name it. The worker then leaves it alone:
 
 ```bash
-fly deploy --build-arg YT_DLP_VERSION=2026.08.19
+fly deploy --build-arg YT_DLP_VERSION=2026.12.12
 ```

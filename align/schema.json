@@ -27,6 +27,12 @@
     "message": {
       "type": "string"
     },
+    "reason": {
+      "enum": [
+        "mismatch"
+      ],
+      "description": "With status=failed: the tab and the recording were compared and don't fit, so another run would say the same. Absent when something went wrong on the way."
+    },
     "alignerVersion": {
       "type": "integer",
       "description": "ALIGNER_VERSION of the align.py that produced this map."
@@ -49,7 +55,7 @@
     },
     "points": {
       "type": "array",
-      "description": "Monotone score\u2192audio mapping, seconds, clipped to the score end. The SINGLE source of truth: the client derives alphaTab FlatSyncPoints from this (simplified + terminal-anchored). Empty when status=failed. With refinement (method ending +refine), one point per beat.",
+      "description": "Monotone score\u2192audio mapping, seconds, clipped to the score end. The SINGLE source of truth: the client derives alphaTab FlatSyncPoints from this (simplified + terminal-anchored). Empty when status=failed. With refinement (method ending +refine), one point per beat, and points inside the beats of a song that swings.",
       "items": {
         "type": "object",
         "required": [
@@ -65,6 +71,10 @@
           },
           "confidence": {
             "type": "number"
+          },
+          "swing": {
+            "type": "boolean",
+            "description": "True for a point inside a beat that the band plays late (swing.py)."
           }
         }
       }
@@ -110,8 +120,15 @@
           "type": "number",
           "description": "Mean absolute applied snap shift, ms."
         },
+        "recordingSemitones": {
+          "type": "integer",
+          "minimum": -6,
+          "maximum": 5,
+          "description": "How many semitones the recording is above the tab. 0 when they are in the same key."
+        },
         "suspectRegions": {
           "type": "array",
+          "description": "Score-time spans that may be in the wrong place. Only when refineElsewhereShare is above ELSEWHERE_LIMIT, or a part of the map between two jumps matches less than SURE_MATCH by itself.",
           "items": {
             "type": "object",
             "properties": {
@@ -191,16 +208,20 @@
           "type": "number",
           "description": "Half-width of the onset search, derived from the score tempo."
         },
+        "refineMatch": {
+          "type": "number",
+          "description": "How well the tab and the recording match along the map: the correlation between the rendered score and the recording, averaged over the beats where the tab has something to hear, less what the map's jumps cost (refine.py). Under MATCH_LIMIT (0.14) there is no map, under SURE_MATCH (0.17) it is low-confidence. So it is when a part of the map between two jumps matches less than that by itself."
+        },
         "refineEvidenceMedian": {
           "type": "number",
-          "description": "Median correlation between the rendered score and the recording at the chosen offset of each beat (refine.py). Below ~0.15 the audio says little."
+          "description": "The median of that correlation over the beats, without the jumps."
         },
         "refineEvidenceP10": {
           "type": "number"
         },
-        "refineAmbiguousShare": {
+        "refineElsewhereShare": {
           "type": "number",
-          "description": "Share of beats whose audio fits an offset a beat or more away about as well as the chosen one. Above AMBIGUOUS_SHARE_LIMIT (0.2) the map is low-confidence; those spans are listed first in suspectRegions."
+          "description": "Share of beats whose surroundings would match better some beats earlier or later. Above ELSEWHERE_LIMIT (0.1) the map is low-confidence, above LOST_LIMIT (0.25) there is no map."
         },
         "refineDtwDisagreeShare": {
           "type": "number",
@@ -216,8 +237,32 @@
           },
           "description": "Offsets searched around the reference line, seconds."
         },
+        "refineBeatsLeftOut": {
+          "type": "integer",
+          "description": "Beats of the tab that the recording leaves out in the middle, like a TV-size opening does. In `points` they share the last few milliseconds before the recording goes on."
+        },
         "refineBeats": {
           "type": "integer"
+        },
+        "refineBeatsSilent": {
+          "type": "integer",
+          "description": "How many of those have nothing of the tab to hear within 4 beats, as where a bass rests. They don't count in refineMatch."
+        },
+        "refineRounds": {
+          "type": "integer",
+          "description": "How often the search started again from a better result."
+        },
+        "swingMs25": {
+          "type": "number",
+          "description": "How late the second sixteenth of the beat sounds, ms. Only when that is clear. From 12 ms the map follows it (swing.py)."
+        },
+        "swingMs75": {
+          "type": "number",
+          "description": "The same for the fourth sixteenth."
+        },
+        "swingSkipped": {
+          "type": "string",
+          "description": "Why swing wasn't looked for, when that failed."
         },
         "refineSkipped": {
           "type": "string",

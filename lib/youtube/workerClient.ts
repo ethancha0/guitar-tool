@@ -30,6 +30,7 @@ const PASSTHROUGH_CODES = new Set<YouTubeToolErrorCode>([
   "INSPECTION_FAILED",
   "MISSING_DEPENDENCY",
   "BOT_CHECK",
+  "OUTDATED",
 ]);
 
 export function workerConfig(): WorkerConfig | null {

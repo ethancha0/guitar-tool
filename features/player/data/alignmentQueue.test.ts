@@ -10,12 +10,18 @@ import type { StoredSyncMap } from "@/features/library/data/songStore";
  */
 const fetchSyncMapFromAccount = vi.fn<() => Promise<StoredSyncMap | null>>();
 /** A failure the CI run recorded on the row, read alongside the map. */
-let lastRun: { state: "failed"; message: string; at: number } | null = null;
+let lastRun: {
+  state: "failed";
+  message: string;
+  reason?: "mismatch" | "interrupted";
+  at: number;
+} | null = null;
 const getBackingAudio = vi.fn<() => Promise<Blob | undefined>>();
 vi.mock("./audioStore", () => ({ getBackingAudio: () => getBackingAudio() }));
 vi.mock("@/features/library/data/supabaseSongStore", () => ({
   fetchSyncMapFromAccount: () => fetchSyncMapFromAccount(),
   fetchAlignmentFromAccount: async () => ({
+    known: true,
     map: await fetchSyncMapFromAccount(),
     lastRun,
   }),
@@ -190,6 +196,19 @@ describe("queueAlignment", () => {
     await first;
   });
 
+  it("runs again for a new tab when a run for the old one is under way", async () => {
+    const { queue } = await load();
+    const { calls } = mockAlignEndpoint(OK_RESPONSE);
+    void queue.queueAlignment(request("song"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+
+    const again = queue.queueAlignment({ ...request("song"), restart: true });
+    calls[0].release();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    calls[1].release();
+    expect(await again).toMatchObject({ state: "done" });
+  });
+
   it("runs one song at a time", async () => {
     const { queue } = await load();
     const { calls } = mockAlignEndpoint(OK_RESPONSE);
@@ -301,7 +320,7 @@ describe("queueAlignment", () => {
       await vi.advanceTimersByTimeAsync(15_000);
       expect(songStore.getAudioSync("song")?.dtwStatus).toBe("ready");
 
-      await vi.advanceTimersByTimeAsync(11 * 60_000);
+      await vi.advanceTimersByTimeAsync(21 * 60_000);
       await done;
     } finally {
       vi.useRealTimers();
@@ -472,7 +491,7 @@ describe("waiting on a CI run", () => {
     expect(songStore.getAudioSync("song")?.syncMap?.method).toBe("dtw:new");
   });
 
-  // It used to wait out the full ten minutes and then guess.
+  // It used to wait out the full time and then guess.
   it("stops waiting as soon as the run reports a failure", async () => {
     const { queue, songStore } = await load();
     const dispatchedAt = Date.now();
@@ -490,16 +509,72 @@ describe("waiting on a CI run", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect(queue.getAlignmentJob("song")?.state).toBe("running");
 
-    lastRun = { state: "failed", message: "different songs", at: dispatchedAt + 1 };
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(await done).toMatchObject({
+    lastRun = {
       state: "failed",
-      message: "Alignment failed: different songs",
-    });
+      message: "different songs",
+      reason: "mismatch",
+      at: dispatchedAt + 1,
+    };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await done).toMatchObject({ state: "failed", message: "different songs" });
     expect(songStore.getAudioSync("song")).toMatchObject({
       dtwStatus: "failed",
-      dtwMessage: "Alignment failed: different songs",
+      dtwMessage: "different songs",
+      dtwReason: "mismatch",
     });
+  });
+
+  // A run may take 20 minutes: installing alone has taken nine. When nothing came by
+  // then, nothing was learned about the song either.
+  // The player is held for the first ten of them.
+  it("waits as long as the run may take, and then doesn't blame the song", async () => {
+    const { queue, songStore } = await load();
+    const { calls } = mockAlignEndpoint(
+      { status: "queued", dispatchedAt: Date.now() },
+      { mode: "dispatch" },
+    );
+    fetchSyncMapFromAccount.mockResolvedValue(null);
+
+    const done = queue.queueAlignment(request("song"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0].release();
+    await vi.advanceTimersByTimeAsync(9.5 * 60_000);
+    expect(songStore.getAudioSync("song")?.dtwStatus).toBe("queued");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(queue.getAlignmentJob("song")?.state).toBe("running");
+    expect(songStore.getAudioSync("song")?.dtwStatus).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await done).toMatchObject({ state: "failed" });
+    const settings = songStore.getAudioSync("song");
+    expect(settings?.dtwReason).toBe("interrupted");
+    expect(settings?.realignedFor).toBeUndefined();
+  });
+
+  it("does not take places lined up by hand meanwhile for the map", async () => {
+    const { queue } = await load();
+    const dispatchedAt = Date.now();
+    const { calls } = mockAlignEndpoint(
+      { status: "queued", dispatchedAt },
+      { mode: "dispatch" },
+    );
+    fetchSyncMapFromAccount.mockResolvedValue({
+      points: [],
+      anchors: [{ scoreTime: 0, audioTime: 8 }],
+      method: "anchor-only",
+      status: "ok",
+      createdAt: dispatchedAt + 1,
+    });
+
+    const done = queue.queueAlignment(request("song"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0].release();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(queue.getAlignmentJob("song")?.state).toBe("running");
+
+    fetchSyncMapFromAccount.mockResolvedValue({ ...OLD, createdAt: dispatchedAt + 2 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await done).toMatchObject({ state: "done" });
   });
 });
 
@@ -576,9 +651,44 @@ describe("recoverAlignment", () => {
     songStore.patchAudioSync("song", {
       dtwStatus: "failed",
       dtwMessage: "different songs",
+      realignedFor: ALIGNER_VERSION,
     });
     await queue.recoverAlignment("song", gp);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // Version 3 refused most recordings with an intro or a missing start. Nothing would
+  // ever have asked the one that can line them up.
+  it.each([
+    ["", undefined],
+    [" and was lined up by hand since", [4, 90].map((t) => ({ scoreTime: t, audioTime: t + 8 }))],
+  ])("asks a newer aligner once about a song that was refused%s", async (_what, anchors) => {
+    const { queue, songStore } = await load();
+    fetchSyncMapFromAccount.mockResolvedValue(null);
+    songStore.patchAudioSync("song", {
+      dtwStatus: "failed",
+      dtwMessage: "different songs",
+      dtwReason: "mismatch",
+      realignedFor: ALIGNER_VERSION - 1,
+    });
+    if (anchors) songStore.setSyncAnchors("song", anchors);
+    const refusal = { status: "failed", reason: "mismatch", message: "Still different." };
+    const { calls } = mockAlignEndpoint(refusal);
+
+    const done = queue.recoverAlignment("song", gp);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0].release();
+    await done;
+    expect(songStore.getAudioSync("song")).toMatchObject({
+      dtwStatus: anchors ? "ready" : "failed",
+      dtwMessage: "Still different.",
+    });
+    expect(songStore.getAudioSync("song")?.syncMap?.anchors).toEqual(
+      anchors?.map((a) => expect.objectContaining(a)),
+    );
+
+    await queue.recoverAlignment("song", gp);
+    expect(calls).toHaveLength(1);
   });
 
   // Before reasons were kept, an expired token marked songs failed too, and
@@ -654,5 +764,227 @@ describe("recoverAlignment", () => {
     songStore.applyRemoteSyncMap("song", old);
     await queue.recoverAlignment("song", gp);
     expect(calls).toHaveLength(1);
+  });
+});
+
+/**
+ * A dropped connection says nothing about the song. It used to be stored like a
+ * refusal, which is never tried again.
+ */
+describe("a run that was cut off", () => {
+  const gp = () => new Uint8Array([1, 2, 3]);
+  const OLD: StoredSyncMap = {
+    points: OK_RESPONSE.points,
+    method: "dtw:mrmsdtw",
+    status: "ok",
+    createdAt: 1,
+  };
+
+  beforeEach(() => {
+    getBackingAudio.mockResolvedValue(new Blob(["audio"]));
+    fetchSyncMapFromAccount.mockResolvedValue(null);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    fetchSyncMapFromAccount.mockReset();
+    getBackingAudio.mockReset();
+    lastRun = null;
+  });
+
+  /** An aligner on this machine whose runs end as told, one after the other. */
+  function aligner(...answers: Array<() => Promise<Response>>) {
+    const run = vi.fn(() => answers.shift()!());
+    vi.stubGlobal("fetch", (_url: unknown, init?: { method?: string }) =>
+      init?.method === "POST"
+        ? run()
+        : Promise.resolve(Response.json({ mode: "local" })),
+    );
+    return run;
+  }
+  const answers = async () => Response.json(OK_RESPONSE);
+
+  it.each([
+    ["the connection drops", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["the answer stops halfway", async () => new Response('{"status":"ok","poi')],
+    [
+      "the aligner is away",
+      async () => Response.json({ message: "Align worker unreachable" }, { status: 502 }),
+    ],
+  ])("tries again on the next open when %s, and doesn't hold the player", async (_what, cutOff) => {
+    const { queue, songStore } = await load();
+    let meanwhile: string | undefined;
+    const run = aligner(cutOff, () => {
+      meanwhile = songStore.getAudioSync("song")?.dtwStatus;
+      return answers();
+    });
+
+    expect(await queue.queueAlignment(request("song"))).toMatchObject({ state: "failed" });
+    const settings = songStore.getAudioSync("song");
+    expect(settings?.dtwReason).toBe("interrupted");
+    expect(settings?.dtwMessage).toBeTruthy();
+
+    await queue.recoverAlignment("song", gp);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(meanwhile).toBe("failed");
+    expect(songStore.getAudioSync("song")).toMatchObject({ dtwStatus: "ready" });
+    expect(songStore.getAudioSync("song")?.dtwReason).toBeUndefined();
+  });
+
+  // The check for whether songs can be aligned here is kept for the whole visit. One
+  // that failed was kept too, so "Try again" did nothing until a reload.
+  it("asks again whether it can align after a check that got no answer", async () => {
+    const { queue, songStore } = await load();
+    let online = false;
+    vi.stubGlobal("fetch", async (_url: unknown, init?: { method?: string }) => {
+      if (!online) throw new TypeError("Failed to fetch");
+      return init?.method === "POST" ? answers() : Response.json({ mode: "local" });
+    });
+    await queue.queueAlignment(request("song"));
+    expect(songStore.getAudioSync("song")?.dtwStatus).toBeUndefined();
+
+    online = true;
+    expect(await queue.queueAlignment(request("song"))).toMatchObject({ state: "done" });
+  });
+
+  it("does not try again after the aligner refused the song", async () => {
+    const { queue, songStore } = await load();
+    const run = aligner(async () =>
+      Response.json({ status: "failed", reason: "mismatch", message: "They don't match." }),
+    );
+    await queue.queueAlignment(request("song"));
+    expect(songStore.getAudioSync("song")).toMatchObject({
+      dtwStatus: "failed",
+      dtwReason: "mismatch",
+      dtwMessage: "They don't match.",
+    });
+    await queue.recoverAlignment("song", gp);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  // Each song is lined up again once when the aligner improves. A blip used it up.
+  it("does not use up a song's one go at a newer aligner", async () => {
+    const { queue, songStore } = await load();
+    songStore.applyRemoteSyncMap("song", OLD);
+    const run = aligner(() => Promise.reject(new TypeError("Failed to fetch")), answers);
+
+    await queue.recoverAlignment("song", gp);
+    expect(songStore.getAudioSync("song")).toMatchObject({ dtwStatus: "ready", syncMap: OLD });
+    await queue.recoverAlignment("song", gp);
+    expect(run).toHaveBeenCalledTimes(2);
+
+    // This stand-in never says which version it is, so the map stays an old one.
+    await queue.recoverAlignment("song", gp);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts a run on CI from when it's queued, unless it broke on the way", async () => {
+    vi.useFakeTimers();
+    const { queue, songStore } = await load();
+    songStore.applyRemoteSyncMap("song", OLD);
+    const dispatchedAt = Date.now();
+    const { calls } = mockAlignEndpoint(
+      { status: "queued", dispatchedAt },
+      { mode: "dispatch" },
+    );
+
+    const done = queue.recoverAlignment("song", gp);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(songStore.getAudioSync("song")?.realignedFor).toBeUndefined();
+    calls[0].release();
+    // From here the map reaches the account even if this browser is closed.
+    await vi.waitFor(() =>
+      expect(songStore.getAudioSync("song")?.realignedFor).toBe(ALIGNER_VERSION),
+    );
+
+    lastRun = {
+      state: "failed",
+      message: "It broke while installing.",
+      reason: "interrupted",
+      at: dispatchedAt + 1,
+    };
+    await vi.advanceTimersByTimeAsync(10_000);
+    await done;
+    expect(songStore.getAudioSync("song")?.realignedFor).toBeUndefined();
+  });
+
+  it("asks again on the next open when CI broke, and doesn't hold the player", async () => {
+    vi.useFakeTimers();
+    const { queue, songStore } = await load();
+    const dispatchedAt = Date.now();
+    const { calls } = mockAlignEndpoint(
+      { status: "queued", dispatchedAt },
+      { mode: "dispatch" },
+    );
+    lastRun = {
+      state: "failed",
+      message: "It broke while installing.",
+      reason: "interrupted",
+      at: dispatchedAt + 1,
+    };
+    const done = queue.queueAlignment(request("song"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0].release();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await done;
+    expect(songStore.getAudioSync("song")).toMatchObject({
+      dtwStatus: "failed",
+      dtwReason: "interrupted",
+    });
+    void queue.recoverAlignment("song", gp);
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(songStore.getAudioSync("song")?.dtwStatus).toBe("failed");
+  });
+});
+
+describe("a song lined up by hand", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    fetchSyncMapFromAccount.mockReset();
+    getBackingAudio.mockReset();
+  });
+
+  const start = { scoreTime: 0, audioTime: 8 };
+  const end = { scoreTime: 90, audioTime: 98.4 };
+
+  it("keeps playing while the aligner runs, and keeps places added meanwhile", async () => {
+    const { queue, songStore } = await load();
+    const { calls } = mockAlignEndpoint(OK_RESPONSE);
+    songStore.upsertSyncAnchor("song", start);
+    songStore.upsertSyncAnchor("song", end);
+
+    const done = queue.queueAlignment({
+      ...request("song"),
+      anchors: [start, end],
+      force: true,
+    });
+    expect(songStore.getAudioSync("song")?.dtwStatus).toBeUndefined();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    songStore.upsertSyncAnchor("song", { scoreTime: 40, audioTime: 48.1 });
+    songStore.removeSyncAnchor("song", 90);
+    calls[0].release();
+    await done;
+
+    const map = songStore.getAudioSync("song")?.syncMap;
+    expect(map?.points).toHaveLength(2);
+    expect(map?.anchors?.map((a) => a.scoreTime)).toEqual([0, 40]);
+  });
+
+  it("is left alone when it's opened, unless only one place is set", async () => {
+    const { queue, songStore } = await load();
+    const { fetchMock, calls } = mockAlignEndpoint(OK_RESPONSE);
+    getBackingAudio.mockResolvedValue(new Blob(["audio"]));
+    fetchSyncMapFromAccount.mockResolvedValue(null);
+    songStore.upsertSyncAnchor("song", start);
+    songStore.upsertSyncAnchor("song", end);
+    await queue.recoverAlignment("song", () => new Uint8Array([1]));
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    songStore.upsertSyncAnchor("other", start);
+    const done = queue.recoverAlignment("other", () => new Uint8Array([1]));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(songStore.getAudioSync("other")?.dtwStatus).toBe("pending");
+    calls[0].release();
+    await done;
   });
 });

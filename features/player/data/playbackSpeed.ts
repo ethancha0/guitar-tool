@@ -48,3 +48,11 @@ export function speedToSliderPercent(speed: number): number {
     SPEED_SLIDER_MAX,
   );
 }
+
+/**
+ * Where alphaTab is, in the tab's own seconds. alphaTab counts the time it takes to play:
+ * at half speed it says 20 s for a place that is 10 s into the tab.
+ */
+export function tabTimeSec(alphaTab: { timePosition: number; playbackSpeed: number }): number {
+  return (alphaTab.timePosition * alphaTab.playbackSpeed) / 1000;
+}

@@ -30,7 +30,10 @@ import {
   useAlignmentJob,
 } from "@/features/player/data/alignmentQueue";
 import { getBackingAudio } from "@/features/player/data/audioStore";
-import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
+import {
+  buildPlaybackSyncMap,
+  type SyncSource,
+} from "@/features/player/data/buildSyncMap";
 import { AudioClock } from "@/features/player/data/audioClock";
 import {
   getAudioContext,
@@ -47,6 +50,7 @@ import {
 import { useSynthTone } from "@/features/player/data/useSynthTone";
 import { SynthToneControls } from "@/features/player/components/SynthToneControls";
 import { decodeAudio } from "@/features/player/data/waveform";
+import { toPlaybackAudio } from "@/features/player/data/playbackAudio";
 import {
   buildChart,
   pickBassTrackIndex,
@@ -101,8 +105,9 @@ const OPEN_STRING_MIDI: readonly [number, number, number, number] = [
   28, 33, 38, 43,
 ];
 
-const SYNC_SOURCE_LABEL: Record<"dtw" | "offset" | "none", string> = {
+const SYNC_SOURCE_LABEL: Record<SyncSource, string> = {
   dtw: "Aligned",
+  anchors: "Lined up by hand",
   offset: "Single offset",
   none: "Not synced",
 };
@@ -176,6 +181,8 @@ export function PracticeStage({
   const audioClockRef = useRef<AudioClock | null>(null);
   const syncMapRef = useRef<SyncMap | null>(null);
   const [hasBacking, setHasBacking] = useState(false);
+  /** Until the store has answered, "no recording" is only "not loaded yet". */
+  const [backingLoading, setBackingLoading] = useState(true);
 
   // Three candidate recording lengths, least trustworthy last — same priority
   // the player uses. `<audio>.duration` is a bitrate-header estimate for a VBR
@@ -192,28 +199,32 @@ export function PracticeStage({
     let url: string | undefined;
     let cleanup: (() => void) | undefined;
     setHasBacking(false);
+    setBackingLoading(true);
     setDecodedDurationSec(0);
     setElementDurationSec(0);
-    getBackingAudio(songId).then((blob) => {
-      if (cancelled || !blob || !audioRef.current) return;
-      const typed =
-        blob.type && blob.type.startsWith("audio/")
-          ? blob
-          : new Blob([blob], { type: "audio/mpeg" });
-      url = URL.createObjectURL(typed);
+    getBackingAudio(songId).then(async (stored) => {
+      const playback = stored && !cancelled ? await toPlaybackAudio(stored) : null;
+      if (cancelled) return;
+      setBackingLoading(false);
       const audio = audioRef.current;
+      if (!playback || !audio) return;
+      url = URL.createObjectURL(playback.blob);
       audio.src = url;
       audio.load();
       setHasBacking(true);
 
-      decodeAudio(typed)
-        .then((decoded) => {
-          if (!cancelled && decoded.duration > 0)
-            setDecodedDurationSec(decoded.duration);
-        })
-        .catch((err) =>
-          console.error("[PracticeStage] could not decode the recording", err),
-        );
+      if (playback.durationSec) {
+        setDecodedDurationSec(playback.durationSec);
+      } else {
+        decodeAudio(playback.blob)
+          .then((decoded) => {
+            if (!cancelled && decoded.duration > 0)
+              setDecodedDurationSec(decoded.duration);
+          })
+          .catch((err) =>
+            console.error("[PracticeStage] could not decode the recording", err),
+          );
+      }
 
       const onMeta = () => {
         if (Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -449,18 +460,6 @@ export function PracticeStage({
     strikeSynthRef.current?.setTone(synthTone.tone);
   }, [synthTone.tone]);
 
-  /** Start or stop the reference synth to match the recording's transport. */
-  const syncRefPlayback = useCallback(() => {
-    const synth = refSynthRef.current;
-    const audio = audioRef.current;
-    if (!synth || !audio) return;
-    if (!audio.paused && !audio.ended) {
-      synth.start(audio.currentTime, audio.playbackRate || 1);
-    } else {
-      synth.stop();
-    }
-  }, []);
-
   useEffect(() => {
     if (bassTrackIndex === null) return;
     let cancelled = false;
@@ -470,7 +469,6 @@ export function PracticeStage({
         setSynthProgram(program);
         // The chart leaves muted (x) notes out, so the reference tone does too.
         refSynthRef.current?.setNotes(notes.filter((n) => !n.dead));
-        syncRefPlayback();
       })
       .catch((err) => {
         console.error("[PracticeStage] reference track notes failed", err);
@@ -478,34 +476,17 @@ export function PracticeStage({
     return () => {
       cancelled = true;
     };
-  }, [tabData, bassTrackIndex, syncRefPlayback]);
+  }, [tabData, bassTrackIndex]);
 
   useEffect(() => {
     refSynthRef.current?.setSyncMap(syncMap);
-    syncRefPlayback();
-  }, [syncMap, syncRefPlayback]);
+  }, [syncMap]);
 
-  // Re-anchor on every transport event, so a seek (which is how a run starts
-  // and restarts), a pause or a speed change never leaves the reference
-  // playing against a stale time reference.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !hasBacking) return;
-    const events = [
-      "play",
-      "playing",
-      "pause",
-      "seeked",
-      "ratechange",
-      "ended",
-    ];
-    for (const ev of events) audio.addEventListener(ev, syncRefPlayback);
-    syncRefPlayback();
-    return () => {
-      for (const ev of events) audio.removeEventListener(ev, syncRefPlayback);
-      refSynthRef.current?.stop();
-    };
-  }, [hasBacking, syncRefPlayback]);
+    return refSynthRef.current?.attach(audio);
+  }, [hasBacking]);
 
   // A song whose DTW mapping is still being solved isn't ready to practice
   // against — the highway would track a straight-line guess and then jump
@@ -924,7 +905,8 @@ export function PracticeStage({
         if (!diagOpenRef.current) {
           const hitWindow = settingsRef.current.hitWindowSec;
           const missed = notesRef.current.filter(
-            (n) => n.state === null && now > n.t + hitWindow,
+            // What the recording leaves out can't be missed.
+            (n) => n.state === null && now > n.t + hitWindow && map.holds(n.t),
           );
           if (missed.length > 0) {
             const missedIds = new Set(missed.map((n) => n.id));
@@ -1161,6 +1143,8 @@ export function PracticeStage({
             detail={chartError}
             backToLibrary
           />
+        ) : backingLoading && chart ? (
+          <Message title="Loading the recording…" />
         ) : !hasBacking && chart ? (
           <Message
             title="No recording yet"

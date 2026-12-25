@@ -50,10 +50,12 @@ export default function PlayerPage({
 
   useEffect(() => setHydrated(true), []);
 
+  // Also when a tab that was here goes: the song got another one in a different browser tab.
+  const hasTab = Boolean(song?.tabData);
   useEffect(() => {
     setAccountChecked(false);
     setAccountLoadError(null);
-  }, [songId]);
+  }, [songId, hasTab]);
 
   useEffect(() => {
     if (!hydrated || song?.tabData || accountChecked) return;
@@ -125,6 +127,8 @@ export default function PlayerPage({
 
       {song.tabData ? (
         <AlphaTabPlayer
+          // Another tab needs a player of its own: this one is wired to the score it loaded.
+          key={song.tabData}
           songId={songId}
           tabData={song.tabData}
           onScoreMeta={handleScoreMeta}

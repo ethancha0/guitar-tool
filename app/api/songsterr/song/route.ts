@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pickBassTrack, resolveSongsterrSong } from "@/lib/songsterr/api";
+import { resolveSongsterrSong } from "@/lib/songsterr/api";
 import { songsterrErrorResponse } from "@/lib/songsterr/errorResponse";
 import { requireUser } from "@/lib/supabase/requireUser";
 
@@ -14,11 +14,8 @@ export async function GET(request: Request) {
   const input = url.searchParams.get("url")?.trim() ?? "";
 
   try {
-    const { song, ref } = await resolveSongsterrSong(input);
-    return NextResponse.json({
-      song,
-      suggestedTrack: pickBassTrack(song, ref) ?? null,
-    });
+    const { song } = await resolveSongsterrSong(input);
+    return NextResponse.json({ song });
   } catch (err) {
     return songsterrErrorResponse(err, "Songsterr lookup failed.");
   }

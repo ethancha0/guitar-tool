@@ -6,7 +6,6 @@ export interface YouTubeSearchResult {
   channelTitle: string;
   thumbnailUrl?: string;
   durationSec: number;
-  publishedAt?: string;
   url: string;
 }
 
@@ -61,6 +60,8 @@ export type YouTubeToolErrorCode =
   | "INSPECTION_FAILED"
   /** YouTube refused the worker's IP ("Sign in to confirm you're not a bot"). */
   | "BOT_CHECK"
+  /** yt-dlp is too old for the way YouTube works now. */
+  | "OUTDATED"
   /** The worker is unreachable, misconfigured, or returned a non-YouTube error. */
   | "WORKER_UNAVAILABLE";
 
@@ -81,6 +82,7 @@ const HTTP_STATUS_BY_CODE: Record<YouTubeToolErrorCode, number> = {
   MISSING_DEPENDENCY: 503,
   WORKER_UNAVAILABLE: 503,
   BOT_CHECK: 502,
+  OUTDATED: 502,
   DOWNLOAD_FAILED: 502,
   INSPECTION_FAILED: 502,
 };

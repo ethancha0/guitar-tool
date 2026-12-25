@@ -2,6 +2,10 @@
  * Builds a Guitar Pro 7 file from Songsterr's per-track revision JSON by
  * assembling an alphaTab score model and running alphaTab's GP7 exporter.
  *
+ * The field mappings follow songsterr-downloader (MIT, see
+ * LICENSE-songsterr-downloader.txt). When a tab comes in wrong, look there first
+ * for a field it has learned to read since.
+ *
  * Two mappings drive most of the code here:
  *
  * - String numbering is reversed. Songsterr's string 0 is the highest-pitched
@@ -11,7 +15,9 @@
  */
 
 import * as alphaTab from "@coderline/alphatab";
+import { ticksOver } from "./barLength";
 import { mapSongsterrDuration } from "./duration";
+import { sourceNote } from "./origin";
 import {
   DRUM_INSTRUMENT_ID,
   type ConversionWarning,
@@ -70,6 +76,11 @@ const SLIDE_OUT_TYPES: Record<string, alphaTab.model.SlideOutType> = {
   upwards: alphaTab.model.SlideOutType.OutUp,
   out_down: alphaTab.model.SlideOutType.OutDown,
   downwards: alphaTab.model.SlideOutType.OutDown,
+};
+
+const GRACE_TYPES: Record<string, alphaTab.model.GraceType> = {
+  beforebeat: alphaTab.model.GraceType.BeforeBeat,
+  onbeat: alphaTab.model.GraceType.OnBeat,
 };
 
 export interface Gp7ConversionInput {
@@ -257,6 +268,41 @@ function applyTempoAutomations(
   }
 }
 
+/**
+ * alphaTab counts the times round at each closing bar by itself, so with one at the end of
+ * more than one ending it plays the endings in the wrong order. With one closing bar for all
+ * of them, the last, the order is right: it turns back every time round but the final one,
+ * also when its own ending is skipped.
+ */
+function closeEndingsOnce(bars: readonly alphaTab.model.MasterBar[]): void {
+  let ending = 0; // The times round of the ending this bar is in, as bits.
+  let turned = 0; // Those of the endings closed so far in this section.
+  let closings: alphaTab.model.MasterBar[] = [];
+
+  bars.forEach((bar, index) => {
+    if (bar.isRepeatStart) {
+      ending = turned = 0;
+      closings = [];
+    }
+    ending = bar.alternateEndings || ending;
+    if (!bar.repeatCount) return;
+
+    // Another closing of the same section, unless it is outside an ending or in one that
+    // was played before.
+    const follows = turned > 0 && ending > 0 && !(ending & turned);
+    closings = follows ? [...closings, bar] : [bar];
+    turned = follows ? turned | ending : ending;
+    ending = 0;
+
+    const next = bars[index + 1];
+    if (closings.length < 2) return;
+    const lastTime = 32 - Math.clz32(turned);
+    const goesOn = next && !next.isRepeatStart && next.alternateEndings > 0;
+    const times = goesOn ? lastTime + 1 : Math.max(lastTime, bar.repeatCount);
+    for (const closing of closings) closing.repeatCount = closing === bar ? times : 0;
+  });
+}
+
 function buildMasterBars({
   score,
   masterPart,
@@ -271,6 +317,7 @@ function buildMasterBars({
   // Songsterr only records a signature on bars where it changes.
   let numerator = 4;
   let denominator = 4;
+  const bars: alphaTab.model.MasterBar[] = [];
 
   for (let index = 0; index < masterBarCount; index += 1) {
     const measure = masterPart?.measures?.[index];
@@ -290,15 +337,24 @@ function buildMasterBars({
     if (measure?.repeatStart) {
       masterBar.isRepeatStart = true;
     }
-    if (typeof measure?.repeatCount === "number" && measure.repeatCount > 0) {
-      masterBar.repeatCount = measure.repeatCount;
+    if (typeof measure?.repeat === "number" && measure.repeat > 0) {
+      masterBar.repeatCount = measure.repeat;
     }
-    if (typeof measure?.alternateEnding === "number" && measure.alternateEnding > 0) {
-      masterBar.alternateEndings = measure.alternateEnding;
+    if (Array.isArray(measure?.alternateEnding)) {
+      // A list of times round there, a bit for each in alphaTab.
+      for (const time of measure.alternateEnding) {
+        if (time >= 1 && time <= 8) masterBar.alternateEndings |= 1 << (time - 1);
+      }
+    }
+    if (measure?.doubleBarline) {
+      masterBar.isDoubleBar = true;
     }
 
-    score.addMasterBar(masterBar);
+    bars.push(masterBar);
   }
+
+  closeEndingsOnce(bars);
+  for (const bar of bars) score.addMasterBar(bar);
 
   const tempo = masterPart?.automations?.tempo;
   applyTempoAutomations(score, Array.isArray(tempo) ? tempo : [], warnings);
@@ -479,6 +535,9 @@ function mapBeat({
     });
   }
 
+  const grace = GRACE_TYPES[String(beatData.graceNote ?? "").toLowerCase()];
+  if (grace !== undefined) beat.graceType = grace;
+
   if (typeof beatData.tuplet === "number" && beatData.tuplet > 1) {
     const [numerator, denominator] = tupletRatio(beatData.tuplet);
     beat.tupletNumerator = numerator;
@@ -652,6 +711,31 @@ function buildTrack({
   score.addTrack(track);
 }
 
+/**
+ * A field of Songsterr's that we don't read can leave a bar longer or shorter than
+ * its time signature, and its notes out of time. Grace notes did that for months and
+ * nothing noticed, so every bar is added up. Needs a finished score.
+ */
+function checkBarLengths(
+  score: alphaTab.model.Score,
+  parts: SongsterrPart[],
+  warnings: ConversionWarning[],
+): void {
+  score.tracks.forEach((track, index) => {
+    const bars = track.staves[0].bars
+      .filter((bar) => ticksOver(bar) !== 0)
+      .map((bar) => bar.index + 1);
+    if (bars.length === 0) return;
+
+    pushWarning(warnings, {
+      code: "bar_length",
+      message: `"${track.name}" has bars that don't add up to their time signature: ${bars.join(", ")}.`,
+      partId: parts[index].trackMeta.partId,
+      bars,
+    });
+  });
+}
+
 function buildScore({ meta, parts }: Gp7ConversionInput): {
   score: alphaTab.model.Score;
   settings: alphaTab.Settings;
@@ -666,6 +750,7 @@ function buildScore({ meta, parts }: Gp7ConversionInput): {
   score.title = meta.title;
   score.artist = meta.artist;
   score.tab = "Songsterr";
+  score.notices = sourceNote(meta);
 
   const masterBarCount = Math.max(
     1,
@@ -704,6 +789,7 @@ export function convertRevisionToGp7(input: Gp7ConversionInput): Gp7ConversionRe
   const { score, settings, warnings } = buildScore(input);
   // Finalizes ties, tuplets and durations; the exporter needs it.
   score.finish(settings);
+  checkBarLengths(score, input.parts, warnings);
 
   return {
     data: new alphaTab.exporter.Gp7Exporter().export(score, settings),

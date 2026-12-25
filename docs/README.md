@@ -20,10 +20,16 @@ alone does not show.
 | Voice coach audit 2: the lesson followed moment by moment, what to delete or merge, a recorded-lesson script | [ai-coach-audit-2.md](ai-coach-audit-2.md) | The matcher, what counts as clean, the count-in and interruptions, live mode against quiet mode; update the Status column when you fix a finding |
 | Voice coach ideas: five worked out, fifteen set aside, with sources | [coach-ideas.md](coach-ideas.md) | Any new coach feature: check it isn't already weighed here |
 | Voice coach plan: what "best" means, what to build, research | [ai-coach-plan.md](ai-coach-plan.md) | Any new coach feature, voice, model or camera work |
-| Score-to-recording sync | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md) | `SyncMap`, anchors, alphaTab sync points |
+| **Sync and imports: read this first** | [sync.md](sync.md) | `align/`, `SyncMap`, anchors, alphaTab sync points, how a recording is loaded for playback, `lib/songsterr/`, `lib/youtube/`, `services/yt-dlp-worker/` |
+| Sync and imports, in depth: how the parts work together, what is stored where, recipes, traps | [sync-system.md](sync-system.md) | Changing something `sync.md` only touches on |
+| Sync: checking the 2026-12 rebuild independently | [sync-handoff.md](sync-handoff.md) | A chat that didn't build it. It has the claims, how to test them, what is untested, and the text to start with |
+| Sync: what that check found | [sync-review.md](sync-review.md) | Merging the rebuild, or fixing what it lists. Its tools are in `scripts/sync-review/` |
+| Sync: the evidence, and what is planned | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md), [4: scored on real bass lines](sync-audit-4.md) ([its plan](sync-audit-4-plan.md)), [fix plan](sync-fix-plan.md) | Auditing again, or doubting a number in `sync.md` |
 | UX refresh (only practice time and its heatmap are built): prompts for profile and practice history, home, player, logo | [ux-refresh-prompts.md](ux-refresh-prompts.md) | Redesigning the navigation, library, progress page, playback bar or logo |
 | Phones: looping by touch, sliders, volume on iOS | [touch-controls.md](touch-controls.md) | `Slider.tsx`, `useTouchBarSelect.ts`, `LoopControl.tsx`, `useMediaLevel` in `audioEngine.ts` |
 | YouTube import | [youtube-import-pipeline.md](youtube-import-pipeline.md) | Audio import and its hosting limits |
+| What each Songsterr or YouTube error means | [sync-audit-4.md, last section](sync-audit-4.md#youtube-search-and-the-songsterr-downloader) | Import errors |
+| What Songsterr lets an app do, and what the owner decided | [sync-fix-plan.md, 1.2](sync-fix-plan.md#songsterrs-rules) | `lib/songsterr/`, its bookmark |
 
 ## Keeping them useful
 

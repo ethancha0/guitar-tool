@@ -30,6 +30,14 @@ function usablePath(candidate: string | null | undefined): string | undefined {
     : undefined;
 }
 
+/** A yt-dlp installed on this machine gets updated. The one `npm install` fetched doesn't. */
+function installedYtDlpPath(): string | undefined {
+  return (process.env.PATH ?? "")
+    .split(path.delimiter)
+    .map((dir) => path.join(dir, "yt-dlp"))
+    .find((file) => existsSync(file));
+}
+
 function bundledFfmpegPath(): string | undefined {
   return (
     usablePath(ffmpegPath) ||
@@ -50,7 +58,7 @@ function bundledFfprobePath(): string | undefined {
   );
 }
 
-interface ProcessResult {
+export interface ProcessResult {
   code: number;
   stdout: string;
   stderr: string;
@@ -153,7 +161,13 @@ export function contentTypeForExtension(extension: string): string {
 function resolveToolCommand(command: string): string {
   switch (command) {
     case "yt-dlp":
-      return process.env.YT_DLP_PATH || process.env.YOUTUBE_DL_PATH || bundledYtDlpPath || command;
+      return (
+        process.env.YT_DLP_PATH ||
+        process.env.YOUTUBE_DL_PATH ||
+        installedYtDlpPath() ||
+        bundledYtDlpPath ||
+        command
+      );
     case "ffmpeg":
       return (
         process.env.FFMPEG_PATH ||

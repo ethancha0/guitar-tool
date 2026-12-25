@@ -5,13 +5,14 @@ import {
   contentTypeForExtension,
   extensionFromPath,
   inspectMedia,
-  safeFileName,
   runTool,
+  safeFileName,
   validateYouTubeVideoIdOrUrl,
   youtubeWatchUrl,
 } from "./metadata";
 import { resolveYouTubeProvider } from "./provider";
 import { workerDownload } from "./workerClient";
+import { runYtDlp, ytDlpError } from "./ytDlp";
 import {
   type DownloadedYouTubeAudio,
   YouTubeToolError,
@@ -31,25 +32,18 @@ const AUDIO_FORMAT =
   "ba[ext=m4a][acodec^=mp4a]/ba[ext=m4a]/ba[acodec^=mp4a]/ba[ext=webm]/ba";
 
 async function fetchVideoInfo(videoId: string): Promise<YtDlpInfo> {
-  const result = await runTool(
-    "yt-dlp",
+  const result = await runYtDlp(
     [
       "--dump-single-json",
       "--skip-download",
-      "--no-playlist",
-      "--no-warnings",
       "--ignore-no-formats-error",
       youtubeWatchUrl(videoId),
     ],
-    { timeoutMs: 90_000 },
+    90_000,
   );
 
   if (result.code !== 0) {
-    throw new YouTubeToolError(
-      "DOWNLOAD_FAILED",
-      "yt-dlp could not read YouTube video metadata.",
-      result.stderr,
-    );
+    throw await ytDlpError("That video could not be opened", result.stderr);
   }
 
   try {
@@ -166,11 +160,8 @@ async function downloadYouTubeAudioLocal(
   const dir = await mkdtemp(path.join(tmpdir(), "yt-download-"));
 
   try {
-    const download = await runTool(
-      "yt-dlp",
+    const download = await runYtDlp(
       [
-        "--no-playlist",
-        "--no-warnings",
         "--paths",
         dir,
         "--output",
@@ -179,15 +170,11 @@ async function downloadYouTubeAudioLocal(
         AUDIO_FORMAT,
         youtubeWatchUrl(videoId),
       ],
-      { timeoutMs: 240_000 },
+      240_000,
     );
 
     if (download.code !== 0) {
-      throw new YouTubeToolError(
-        "DOWNLOAD_FAILED",
-        "yt-dlp could not download audio for that video.",
-        download.stderr,
-      );
+      throw await ytDlpError("That video could not be downloaded", download.stderr);
     }
 
     const downloadedPath = await findDownloadedFile(dir);

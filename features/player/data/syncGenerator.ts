@@ -21,6 +21,7 @@ import type {
 } from "./syncMap";
 import { SyncMap } from "./syncMap";
 import { estimateLeadInMs } from "./autoAlign";
+import type { AlignFailure } from "@/features/library/data/songStore";
 
 export interface SyncInput {
   songId: string;
@@ -50,6 +51,8 @@ export interface SyncResult {
   status: "ok" | "low-confidence" | "failed";
   diagnostics?: SyncMapDiagnostics;
   message?: string;
+  /** For a `failed` result, what `message` comes down to when that is known. */
+  reason?: AlignFailure;
   /**
    * Lengths the mapping was solved against, when the generator measured them
    * itself. A background run has no alphaTab instance to ask for the score
@@ -123,6 +126,7 @@ interface AlignApiResponse {
   alphaTabFlatSyncPoints?: AlphaTabFlatSyncPoint[];
   diagnostics?: SyncMapDiagnostics;
   message?: string;
+  reason?: AlignFailure;
   alignerVersion?: number;
   /** Score length used for clipping — the request's, or the GP bar timeline's. */
   scoreDurationSec?: number;
@@ -153,6 +157,9 @@ async function readAlignError(response: Response): Promise<string | undefined> {
   return text.trim().slice(0, 500) || undefined;
 }
 
+/** What comes back when the aligner behind the server is away or was cut off. */
+const GATEWAY_ERRORS = [502, 503];
+
 export class DtwSyncGenerator implements SyncGenerator {
   readonly id = "dtw";
 
@@ -178,13 +185,8 @@ export class DtwSyncGenerator implements SyncGenerator {
     let res: Response;
     try {
       res = await fetch(this.endpoint, { method: "POST", body: form });
-    } catch (err) {
-      return {
-        points: [],
-        method: "dtw",
-        status: "failed",
-        message: `Alignment service unreachable: ${(err as Error).message}`,
-      };
+    } catch {
+      return interrupted();
     }
 
     if (!res.ok) {
@@ -193,19 +195,22 @@ export class DtwSyncGenerator implements SyncGenerator {
         points: [],
         method: "dtw",
         status: "failed",
+        reason: GATEWAY_ERRORS.includes(res.status) ? "interrupted" : undefined,
         message: detail
           ? `Alignment service returned ${res.status}: ${detail}`
           : `Alignment service returned ${res.status}.`,
       };
     }
 
-    const data = (await res.json()) as AlignApiResponse;
+    const data = await (res.json() as Promise<AlignApiResponse>).catch(() => null);
+    if (!data) return interrupted();
     if (data.status === "failed" || !data.points || data.points.length < 2) {
       return {
         points: [],
         method: data.method ?? "dtw",
         status: "failed",
         message: data.message ?? "Alignment produced no usable mapping.",
+        reason: data.reason,
         diagnostics: data.diagnostics,
       };
     }
@@ -222,4 +227,16 @@ export class DtwSyncGenerator implements SyncGenerator {
       alignerVersion: data.alignerVersion,
     };
   }
+}
+
+/** No answer came back: the connection dropped, or the server stopped. */
+function interrupted(): SyncResult {
+  return {
+    points: [],
+    method: "dtw",
+    status: "failed",
+    reason: "interrupted",
+    message:
+      "The connection dropped before this song was lined up. It tries again when you next open it.",
+  };
 }

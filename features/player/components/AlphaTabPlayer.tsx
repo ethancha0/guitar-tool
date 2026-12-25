@@ -56,6 +56,7 @@ import {
   percentToSpeed,
   speedToPercent,
   speedToSliderPercent,
+  tabTimeSec,
 } from "@/features/player/data/playbackSpeed";
 import {
   useBackingSync,
@@ -69,6 +70,7 @@ import {
 } from "@/features/player/data/syncMap";
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
 import { decodeAudio } from "@/features/player/data/waveform";
+import { toPlaybackAudio, withAudioType } from "@/features/player/data/playbackAudio";
 import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
 import { OffsetSyncGenerator } from "@/features/player/data/syncGenerator";
 import {
@@ -127,6 +129,7 @@ import { useRecordingPlayer } from "@/features/player/data/playAlong/useRecordin
 import { SongSoundPanel } from "./playAlong/SongSoundPanel";
 import { useTakeAnalyses } from "@/features/player/data/playAlong/useTakeAnalyses";
 import { soundTip } from "@/features/player/data/playAlong/soundTip";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { usePlayhead } from "@/features/player/data/playAlong/usePlayhead";
 import { takeRate } from "@/features/player/data/playAlong/takeRecorder";
@@ -145,7 +148,13 @@ import { useTouchBarSelect } from "./useTouchBarSelect";
 import { SpeedStepper } from "./SpeedStepper";
 import { SyncDiagnostics } from "./SyncDiagnostics";
 import { AlignmentStatus } from "./AlignmentStatus";
+import { tabDamage, type TabDamage } from "@/lib/songsterr/origin";
 import { useSyncDiagnosticsEnabled } from "@/features/player/data/syncDiagnosticsFlag";
+
+/** Few songs need it, and it brings the whole import dialog along. */
+const TabDamageNotice = dynamic(() =>
+  import("./TabDamageNotice").then((m) => m.TabDamageNotice),
+);
 
 /** Gates the console debug handles only; the panel has its own opt-in. */
 const IS_DEV = process.env.NODE_ENV !== "production";
@@ -176,10 +185,12 @@ const SYSTEM_PADDING_WITH_COUNTS = 24;
  */
 const MOBILE_STRETCH_FORCE = 0.55;
 
+/** True for keys that belong to a field or an open dialog, not to the player. */
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return (
+    target.closest('[role="dialog"]') !== null ||
     tag === "INPUT" ||
     tag === "TEXTAREA" ||
     tag === "SELECT" ||
@@ -309,6 +320,8 @@ export function AlphaTabPlayer({
   const hostRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const backingAudioRef = useRef<HTMLAudioElement>(null);
+  /** Where the recording's own file is, for takes made before its jumps were exact. */
+  const songFileUrl = useRef<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const apiRef = useRef<any>(null);
   // The loaded alphaTab module, kept for its enums after setup.
@@ -327,6 +340,9 @@ export function AlphaTabPlayer({
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading",
   );
+  /** What an earlier Songsterr import cost this tab. */
+  const [damage, setDamage] = useState<TabDamage | null>(null);
+  const [lookingForTab, setLookingForTab] = useState(false);
   const [playerReady, setPlayerReady] = useState(false);
   const [audioMetaReady, setAudioMetaReady] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -534,18 +550,6 @@ export function AlphaTabPlayer({
     onScoreMetaRef.current?.({ tuning: nextTuning || undefined });
   }, []);
 
-  const syncSynthPlayback = useCallback((forcePlaying = false) => {
-    const synth = synthRef.current;
-    const audio = backingAudioRef.current;
-    if (!synth || !audio) return;
-    const shouldPlay = forcePlaying || (!audio.paused && !audio.ended);
-    if (shouldPlay) {
-      synth.start(audio.currentTime, audio.playbackRate || 1);
-    } else {
-      synth.stop();
-    }
-  }, []);
-
   useEffect(() => {
     let disposed = false;
     let api: any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -663,7 +667,6 @@ export function AlphaTabPlayer({
           const isPlaying = e.state === 1;
           setPlaying(isPlaying);
           onStateChanged(isPlaying);
-          syncSynthPlayback(isPlaying);
         });
         api.playerPositionChanged.on(
           (e: { currentTime: number; endTime: number; isSeek: boolean }) => {
@@ -699,6 +702,7 @@ export function AlphaTabPlayer({
             (t, i) => t.name || t.shortName || `Track ${i + 1}`,
           );
           setTrackNames(names);
+          setDamage(tabDamage(score));
           setTracks(
             scoreTracks.map((t, i) => ({
               index: i,
@@ -893,6 +897,7 @@ export function AlphaTabPlayer({
     let cleanupAudio: (() => void) | undefined;
 
     setSyncSettingsLoaded(false);
+    setDecodedDurationSec(0);
     const sync = getAudioSync(songId);
     const storedDurationKnown = (sync?.syncMap?.audioDurationSec ?? 0) > 0;
     if (sync) {
@@ -913,31 +918,31 @@ export function AlphaTabPlayer({
     }
     setSyncSettingsLoaded(true);
 
-    getBackingAudio(songId).then((blob) => {
+    getBackingAudio(songId).then(async (stored) => {
       if (cancelled) return;
-      if (!blob || !backingAudioRef.current) {
+      if (!stored || !backingAudioRef.current) {
         // No recording stored (e.g. a legacy import) — nothing to wait for.
         setAudioMetaReady(true);
         return;
       }
-      // Re-wrap so the object URL always carries a decodable MIME type.
-      const typed =
-        blob.type && blob.type.startsWith("audio/")
-          ? blob
-          : new Blob([blob], { type: "audio/mpeg" });
-      url = URL.createObjectURL(typed);
+      const playback = await toPlaybackAudio(stored);
       const audio = backingAudioRef.current;
+      if (cancelled || !audio) return;
+      url = URL.createObjectURL(playback.blob);
+      songFileUrl.current = URL.createObjectURL(withAudioType(stored));
       audio.src = url;
       setPreservesPitch(audio);
       audio.load();
       setHasBacking(true);
 
       // Ground truth for the recording length is the decoded PCM. A stored
-      // length was itself measured that way (by the aligner), so decoding is
-      // only worth the memory when there isn't one. Runs in the background
-      // either way, so the controls are never gated on it.
-      if (!storedDurationKnown) {
-        decodeAudio(typed)
+      // length was itself measured that way (by the aligner), so decoding just
+      // for that is only worth the memory when there isn't one. It runs in the
+      // background, so the controls are never gated on it.
+      if (playback.durationSec) {
+        setDecodedDurationSec(playback.durationSec);
+      } else if (!storedDurationKnown) {
+        decodeAudio(playback.blob)
           .then((decoded) => {
             if (!cancelled && decoded.duration > 0) {
               setDecodedDurationSec(decoded.duration);
@@ -974,6 +979,8 @@ export function AlphaTabPlayer({
       if (metaTimer) clearTimeout(metaTimer);
       cleanupAudio?.();
       if (url) URL.revokeObjectURL(url);
+      if (songFileUrl.current) URL.revokeObjectURL(songFileUrl.current);
+      songFileUrl.current = null;
     };
   }, [songId]);
 
@@ -1062,14 +1069,7 @@ export function AlphaTabPlayer({
     const synth = new TrackSynth(ctx);
     synthRef.current = synth;
     if (IS_DEV) {
-      // Debug handles: the live instance, plus the class so the engine can be
-      // rendered offline (see docs/sync-audit-2.md "verifying the synth").
-      const w = window as unknown as {
-        __trackSynth?: unknown;
-        __TrackSynth?: unknown;
-      };
-      w.__trackSynth = synth;
-      w.__TrackSynth = TrackSynth;
+      (window as unknown as { __trackSynth?: TrackSynth }).__trackSynth = synth;
     }
     const click = new SongMetronome(ctx);
     metronomeRef.current = click;
@@ -1102,9 +1102,12 @@ export function AlphaTabPlayer({
   }, [metronome.on, metronome.volume]);
   useEffect(() => {
     const audio = backingAudioRef.current;
-    const click = metronomeRef.current;
-    if (!audio || !click || !hasBacking) return;
-    return click.attach(audio);
+    if (!audio || !hasBacking) return;
+    const letGo = [
+      metronomeRef.current?.attach(audio),
+      synthRef.current?.attach(audio),
+    ];
+    return () => letGo.forEach((f) => f?.());
   }, [hasBacking]);
 
   // Notes follow whichever track is on screen.
@@ -1116,7 +1119,6 @@ export function AlphaTabPlayer({
         setSynthProgram(program);
         synthRef.current?.setNotes(notes);
         setSynthNoteCount(notes.length);
-        syncSynthPlayback();
       })
       .catch((err) => {
         console.error("[AlphaTabPlayer] track notes failed", err);
@@ -1125,7 +1127,7 @@ export function AlphaTabPlayer({
     return () => {
       cancelled = true;
     };
-  }, [tabData, selectedTrack, syncSynthPlayback]);
+  }, [tabData, selectedTrack]);
 
   // How it sounds. Declared after the effect that builds the synth, so the
   // first run already finds it.
@@ -1140,8 +1142,7 @@ export function AlphaTabPlayer({
   // The synth is positioned by the same mapping as the cursor.
   useEffect(() => {
     synthRef.current?.setSyncMap(syncMap);
-    syncSynthPlayback();
-  }, [syncMap, syncSynthPlayback]);
+  }, [syncMap]);
 
   useEffect(() => {
     synthRef.current?.setVolume(synthMuted ? 0 : synthVol);
@@ -1150,37 +1151,6 @@ export function AlphaTabPlayer({
       persistSync({ synthVol, synthMuted });
     }, PERSIST_DEBOUNCE_MS);
   }, [synthVol, synthMuted, persistSync]);
-
-  // Re-anchor on every transport event so seeks, loop wraps and speed changes
-  // never leave the synth running against a stale time reference.
-  useEffect(() => {
-    const audio = backingAudioRef.current;
-    if (!audio) return;
-    const sync = () => syncSynthPlayback();
-    for (const ev of [
-      "play",
-      "playing",
-      "pause",
-      "seeked",
-      "ratechange",
-      "ended",
-    ]) {
-      audio.addEventListener(ev, sync);
-    }
-    sync();
-    return () => {
-      for (const ev of [
-        "play",
-        "playing",
-        "pause",
-        "seeked",
-        "ratechange",
-        "ended",
-      ]) {
-        audio.removeEventListener(ev, sync);
-      }
-    };
-  }, [hasBacking, syncSynthPlayback]);
 
   // Bar/tempo timeline straight from the GP file. Needed to place sync points on
   // (barIndex, barPosition) and to know the score length before playback starts.
@@ -1215,13 +1185,11 @@ export function AlphaTabPlayer({
 
   // Dev-only `window.__syncDebug()` for measuring alignment error.
   const syncMapRef = useRef<SyncMap | null>(syncMap);
-  const positionMsRef = useRef(positionMs);
   const syncSourceRef = useRef(syncSource);
   const scoreDurRef = useRef(scoreDurationSec);
   const audioDurRef = useRef(audioDurationSec);
   const barTimelineRef = useRef(barTimeline);
   syncMapRef.current = syncMap;
-  positionMsRef.current = positionMs;
   syncSourceRef.current = syncSource;
   scoreDurRef.current = scoreDurationSec;
   audioDurRef.current = audioDurationSec;
@@ -1249,7 +1217,7 @@ export function AlphaTabPlayer({
   useEffect(() => {
     return installSyncDebug({
       getMap: () => syncMapRef.current,
-      getScoreTimeSec: () => positionMsRef.current / 1000,
+      getScoreTimeSec: () => (apiRef.current ? tabTimeSec(apiRef.current) : 0),
       getAudioTimeSec: () => backingAudioRef.current?.currentTime ?? 0,
       getSource: () => syncSourceRef.current,
       getScoreDurationSec: () => scoreDurRef.current,
@@ -1325,7 +1293,7 @@ export function AlphaTabPlayer({
     const ctx = synthRef.current?.context;
     if (!api || !ctx || !barTimeline?.beatSec?.length) return false;
 
-    const startScoreSec = (api.timePosition ?? 0) / 1000;
+    const startScoreSec = tabTimeSec(api);
     const bar = [...barTimeline.bars]
       .reverse()
       .find((b) => b.startSec <= startScoreSec + 1e-3);
@@ -1337,6 +1305,7 @@ export function AlphaTabPlayer({
       toAudioTime: syncMap
         ? (t: number) => syncMap.scoreTimeToAudioTime(t)
         : undefined,
+      holds: syncMap ? (t: number) => syncMap.holds(t) : undefined,
       playbackRate: backingAudioRef.current?.playbackRate || speed,
     });
     if (!plan) return false;
@@ -1406,7 +1375,6 @@ export function AlphaTabPlayer({
     cancelCountIn();
     const api = apiRef.current;
     api?.stop();
-    synthRef.current?.stop();
     const audio = backingAudioRef.current;
     if (audio) {
       audio.pause();
@@ -1557,13 +1525,14 @@ export function AlphaTabPlayer({
   const loopEndScoreSec = barTimeline
     ? barRangeEndSec(barTimeline.bars, barTimeline.endSec, loopRange)
     : null;
-  // No clicks past the end of a loop: the rewind comes a moment after it.
+  // No clicks or notes past the end of a loop: the rewind comes a moment after it.
   useEffect(() => {
-    metronomeRef.current?.setStopAt(
+    const end =
       looping && loopEndScoreSec !== null && syncMap
         ? syncMap.scoreTimeToAudioTime(loopEndScoreSec)
-        : null,
-    );
+        : null;
+    metronomeRef.current?.setStopAt(end);
+    synthRef.current?.setStopAt(end);
   }, [looping, loopEndScoreSec, syncMap]);
   /** The camera's stream for Record video, read when a take starts. */
   const cameraRef = useRef<MediaStream | null>(null);
@@ -1603,7 +1572,7 @@ export function AlphaTabPlayer({
   usePracticeTime({ key: `song:${songId}`, input: pa.input, inputLive: pa.inputStatus === "live", playing });
 
   // Reviewing a take: hearing back what was just played.
-  const takePlayer = useTakePlayer(backingAudioRef, synthTone);
+  const takePlayer = useTakePlayer(backingAudioRef, synthTone, songFileUrl);
   const [reviewId, setReviewId] = useState<number | null>(null);
   const [reviewNote, setReviewNote] = useState<TakeNote | null>(null);
   const [listenMode, setListenMode] = useState<ListenMode>("bass");
@@ -2075,6 +2044,8 @@ export function AlphaTabPlayer({
             ? "Aligning on CI. This usually takes a few minutes."
             : "Preparing synced playback."))
         : undefined;
+  const syncInDoubt = dtwStatus === "failed" || storedSyncMap?.status === "low-confidence";
+  const tabSec = tabTimeSec({ timePosition: positionMs, playbackSpeed: speed });
   const seekProgress =
     durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
 
@@ -2290,7 +2261,7 @@ export function AlphaTabPlayer({
           </div>
           <div
             className={cn(
-              "pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+76px)] z-10 flex justify-center px-3",
+              "pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+76px)] z-10 flex flex-col items-center gap-2 px-3",
               // Below the play-along strip, not over it.
               playAlongOn && "top-[calc(env(safe-area-inset-top)+148px)]",
             )}
@@ -2301,6 +2272,16 @@ export function AlphaTabPlayer({
               waiting={overlayVisible}
               onRetry={() => void handleDtwAlign()}
             />
+            {/* Without a sign of damage, only a doubtful sync makes it worth asking. */}
+            {damage &&
+              songInfo &&
+              (lookingForTab || (!overlayVisible && (damage !== "unknown" || syncInDoubt))) && (
+                <TabDamageNotice
+                  damage={damage}
+                  song={{ id: songId, ...songInfo }}
+                  onLooking={setLookingForTab}
+                />
+              )}
           </div>
           {overlayVisible && (
             <LoadingScoreOverlay
@@ -2627,7 +2608,7 @@ export function AlphaTabPlayer({
               barTimeline?.beatSec?.length
                 ? heardBpmAt(
                     barTimeline.beatSec,
-                    positionMs / 1000,
+                    tabSec,
                     (t) => (syncMap ? syncMap.scoreTimeToAudioTime(t) : t),
                     speed,
                   )
@@ -2730,7 +2711,7 @@ export function AlphaTabPlayer({
           scoreDurationSec={scoreDurationSec}
           audioDurationSec={audioDurationSec}
           appliedPointCount={flatSyncPoints?.length ?? 0}
-          scoreTimeSec={positionMs / 1000}
+          scoreTimeSec={tabSec}
           audioTimeSec={backingAudioRef.current?.currentTime ?? 0}
           anchors={anchors}
           onVerifyTransfer={verifyTransfer}

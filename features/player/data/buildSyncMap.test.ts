@@ -104,6 +104,68 @@ describe("buildPlaybackSyncMap", () => {
     expect(syncMap!.scoreTimeToAudioTime(100)).toBeGreaterThan(100.9);
   });
 
+  describe("a song with no alignment, lined up by hand", () => {
+    const handMap = (scoreEndSec: number, ...places: [scoreTime: number, audioTime: number][]) =>
+      buildPlaybackSyncMap({
+        stored: {
+          points: [],
+          anchors: places.map(([scoreTime, audioTime]) => ({ scoreTime, audioTime })),
+          method: "anchor-only",
+          status: "ok",
+          createdAt: 1,
+        },
+        // Whatever was guessed before counts for nothing next to a place set by hand.
+        offsetMs: 300,
+        scoreEndSec,
+        audioDurationSec: 230,
+      });
+    const byHand = (...places: [number, number][]) => handMap(200, ...places);
+
+    // It used to pull two seconds either side of each place and leave the rest.
+    it("runs straight from one place to the next, and on at the same pace", () => {
+      const { syncMap, syncSource } = byHand([10, 18], [110, 120], [160, 171]);
+      expect(syncSource).toBe("anchors");
+      const at = (t: number) => syncMap!.scoreTimeToAudioTime(t);
+      expect(at(60)).toBeCloseTo(69, 6);
+      expect(at(135)).toBeCloseTo(145.5, 6);
+      // 153 s of recording for 150 s of tab, first place to last.
+      expect(at(0)).toBeCloseTo(18 - 10.2, 6);
+      expect(at(200)).toBeCloseTo(171 + 40.8, 6);
+    });
+
+    it("moves the whole song with a single place, but still calls it a guess", () => {
+      const { syncMap, syncSource } = byHand([4, 12]);
+      expect(syncSource).toBe("offset");
+      for (const t of [0, 4, 100, 200]) {
+        expect(syncMap!.scoreTimeToAudioTime(t)).toBeCloseTo(t + 8, 6);
+      }
+    });
+
+    // 30 ms of aim over two seconds is 1.5%: three seconds by the end of the song.
+    it("doesn't take the song's pace from two places close together", () => {
+      const { syncMap } = byHand([4, 12], [6, 14.03]);
+      expect(syncMap!.scoreTimeToAudioTime(200)).toBeCloseTo(208.03, 6);
+    });
+
+    // It ran from 0:00 to the first place, which squeezed the missing start into it.
+    it("keeps its pace when the recording starts later than the tab", () => {
+      const { syncMap } = byHand([20, 8], [120, 108]);
+      expect(syncMap!.scoreTimeToAudioTime(16)).toBeCloseTo(4, 6);
+      expect(syncMap!.scoreTimeToAudioTime(5)).toBe(0);
+      expect(syncMap!.holds(5)).toBe(false);
+      expect(syncMap!.holds(16)).toBe(true);
+    });
+
+    // They broke the player page until the tab's length was known. The editor marks the
+    // place that isn't followed.
+    it.each([0, 200])("follows the first of two places that contradict each other", (end) => {
+      const { syncMap, syncSource } = handMap(end, [2, 20], [4, 9]);
+      expect(syncMap!.scoreTimeToAudioTime(2)).toBeCloseTo(20, 6);
+      expect(syncMap!.scoreTimeToAudioTime(4)).toBeCloseTo(22, 6);
+      expect(syncSource).toBe("offset");
+    });
+  });
+
   it("falls back to offset when points are invalid", () => {
     const bad: StoredSyncMap = {
       ...stored,

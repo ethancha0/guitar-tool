@@ -13,6 +13,7 @@ import { base64ToBytes } from "@/features/library/data/tabFile";
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
 import type { Recording } from "@/features/player/data/playAlong/recordings";
 import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
+import type { SyncMap } from "@/features/player/data/syncMap";
 import { extractTrackTab } from "@/features/player/data/trackSynth";
 import { songPieces, type SongPiece } from "./songOnTake";
 
@@ -31,6 +32,11 @@ export function takeTimesOf(pieces: readonly SongPiece[], media: number): number
   });
 }
 
+/** Every moment of the take at which this place in the tab came by: none where the recording leaves it out. */
+export function takeTimesOfTab(pieces: readonly SongPiece[], map: SyncMap, scoreSec: number): number[] {
+  return map.holds(scoreSec) ? takeTimesOf(pieces, map.scoreTimeToAudioTime(scoreSec)) : [];
+}
+
 export async function loadGuide(
   song: Pick<Song, "id" | "tabData"> | undefined,
   take: Recording,
@@ -40,7 +46,7 @@ export async function loadGuide(
   const pieces = songPieces(take, lengthSec);
   if (!pieces.length || !song?.tabData) return null;
   const local = getAudioSync(song.id);
-  const stored = local?.syncMap ?? (await fetchSyncMapFromAccount(song.id).catch(() => null));
+  const stored = local?.syncMap ?? (await fetchSyncMapFromAccount(song.id, local?.tab).catch(() => null));
   const bytes = base64ToBytes(song.tabData);
   const timeline = await extractScoreTimeline(bytes);
   const { syncMap, syncSource } = buildPlaybackSyncMap({
@@ -50,7 +56,7 @@ export async function loadGuide(
     audioDurationSec: stored?.audioDurationSec ?? 0,
   });
   if (!syncMap) return null;
-  const at = (scoreSec: number) => takeTimesOf(pieces, syncMap.scoreTimeToAudioTime(scoreSec));
+  const at = (scoreSec: number) => takeTimesOfTab(pieces, syncMap, scoreSec);
   const inOrder = (x: number[]) => x.sort((a, b) => a - b);
   // A guess at where the song starts is no place to line a bass up with.
   const sure = syncSource === "dtw";

@@ -9,4 +9,9 @@ describe("ALIGNER_VERSION", () => {
     const source = readFileSync("align/align.py", "utf8");
     expect(source).toMatch(new RegExp(`^ALIGNER_VERSION = ${ALIGNER_VERSION}$`, "m"));
   });
+
+  // The summary Claude reads before touching the sync (AGENTS.md).
+  it("is the version docs/sync.md describes", () => {
+    expect(readFileSync("docs/sync.md", "utf8")).toContain(`aligner version ${ALIGNER_VERSION}.`);
+  });
 });

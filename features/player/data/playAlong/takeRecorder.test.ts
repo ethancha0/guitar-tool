@@ -69,6 +69,8 @@ describe("TakeRecorder", () => {
     rec.finish(end, latency, (t) => (take = t));
     until(end + TAIL_SEC + 0.1);
     expect(take).not.toBeNull();
+    // Without it the take would be played back with the mp3 itself, not its exact copy.
+    expect(take!.exactSong).toBe(true);
     for (const m of notes) expect(clickError(take!, takeTimeAt(take!, m)!)).toBeLessThan(0.005);
   });
 

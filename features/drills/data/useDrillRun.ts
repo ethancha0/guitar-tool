@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioClock } from "@/features/player/data/audioClock";
-import { getAudioContext, unlockAudio } from "@/features/player/data/audioEngine";
+import { getAudioContext, playLikeASong, unlockAudio } from "@/features/player/data/audioEngine";
 import { analyzeTakeAsync } from "@/features/player/data/playAlong/analyzeTakeAsync";
 import type { BassInput } from "@/features/player/data/playAlong/bassInput";
 import {
@@ -83,6 +83,7 @@ export function useDrillRun(input: BassInput, latencySec: () => number) {
       const url = URL.createObjectURL(new Blob([sound.bytes as BlobPart], { type: "audio/wav" }));
       const audio = new Audio(url);
       audio.preload = "auto";
+      playLikeASong(audio);
 
       const notes = drillScoredNotes(score, sound.firstBeatSec);
       const session = new PlayAlongSession(notes, TIMING_WINDOW_CONFIG.normal);

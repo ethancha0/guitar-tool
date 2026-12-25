@@ -36,6 +36,10 @@ Rules the code depends on:
   `settle: true` measures again 0.15-0.35 s later. Scoring, calibration and Review take
   must all use it, or they disagree. Delays saved with the old clock included that error,
   so they are dropped (`latencyClock` in `playAlongSettings.ts`) and measured again.
+- **Go by what is heard.** A sound started on the audio context comes out later than the
+  recording does, by the output's delay, and Chromium plays a slowed song a little past
+  the position it reports. `AudioClock`'s position is what is heard. `forSounds()` gives
+  it for scheduling something along with the song, as `useTakePlayer` does with a take.
 - **What you play at song position M is in the samples one input delay later.** The
   delay is saved with the take, so measuring it again later doesn't shift old takes.
 - **A take ends on `seeking`, not `seeked`,** so a jump never lands inside one.
@@ -49,6 +53,9 @@ Rules the code depends on:
 Checked in the browser with a simulated bass that follows the song's sound: plays,
 loops with and without a count-in, and 70% speed all put the bass within about 15 ms of
 the song in "With the song"; the WAV was checked at full speed. Before the clock fix it was 37 ms off.
+That went by the position the browser reports. At a virtual sound card (December 2026),
+made-up takes come 8-9 ms after the song at full speed and 1-3 ms at 75%, and 18 ms before
+it at 50%. Until then they came 41, 60 and 63 ms after it.
 **Not checked:** a real bass, Safari, or a WAV opened in GarageBand.
 
 Differs from the plan below: closing Play Along keeps the takes, and only a new song

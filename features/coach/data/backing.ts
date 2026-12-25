@@ -13,10 +13,13 @@
  */
 
 import { fetchSyncMapFromAccount } from "@/features/library/data/supabaseSongStore";
-import { getAudioSync } from "@/features/library/data/songStore";
+import { getAudioSync, type StoredSyncMap } from "@/features/library/data/songStore";
+import { heardAheadSec } from "@/features/player/data/audioClock";
+import { playLikeASong } from "@/features/player/data/audioEngine";
 import { getBackingAudio } from "@/features/player/data/audioStore";
 import { setPreservesPitch } from "@/features/player/data/backingSync";
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
+import { toPlaybackAudio } from "@/features/player/data/playbackAudio";
 import type { SyncMap } from "@/features/player/data/syncMap";
 
 /** Under this it's steered by speed, over it by jumping. A jump is heard, so later it takes more. */
@@ -44,10 +47,15 @@ export function runwayBars(startSec: number, barSec: number, ratio: number): num
   return Math.max(0, Math.min(all, Math.floor((LONGEST_RUNWAY_SEC * ratio) / barSec)));
 }
 
-/** Where the recording should be, `t` seconds after beat 1, and how fast it moves there. */
-export function musicAt(map: Pick<SyncMap, "scoreTimeToAudioTime" | "slopeAtScoreTime">, startSec: number, ratio: number, t: number): { at: number; rate: number } {
+/** Where the recording should be, `t` seconds after beat 1, and how fast it moves there. Zero where it has none of the song. */
+export function musicAt(map: Pick<SyncMap, "scoreTimeToAudioTime" | "slopeAtScoreTime" | "holds">, startSec: number, ratio: number, t: number): { at: number; rate: number } {
   const score = startSec + t * ratio;
-  return { at: map.scoreTimeToAudioTime(score), rate: map.slopeAtScoreTime(score) * ratio };
+  return { at: map.scoreTimeToAudioTime(score), rate: map.holds(score) ? map.slopeAtScoreTime(score) * ratio : 0 };
+}
+
+/** The map without its swung sixteenths. The recording is sped up and slowed down along it, and would warble with each of them. */
+export function beatsOnly(stored: StoredSyncMap | null): StoredSyncMap | null {
+  return stored && { ...stored, points: stored.points.filter((p) => !p.swing) };
 }
 
 /** What to do about being `error` seconds ahead (positive) of where it should be. */
@@ -75,10 +83,11 @@ export class SongBacking {
     const blob = await getBackingAudio(songId);
     if (!blob) return NO_RECORDING;
     // The map lives with the account; this device may not have opened the player yet.
-    const stored = getAudioSync(songId)?.syncMap ?? (await fetchSyncMapFromAccount(songId).catch(() => null));
-    const { syncMap, syncSource } = buildPlaybackSyncMap({ stored: stored ?? null, offsetMs: 0, scoreEndSec: stored?.scoreEndSec ?? 0, audioDurationSec: stored?.audioDurationSec ?? 0 });
+    const sync = getAudioSync(songId);
+    const stored = sync?.syncMap ?? (await fetchSyncMapFromAccount(songId, sync?.tab).catch(() => null));
+    const { syncMap, syncSource } = buildPlaybackSyncMap({ stored: beatsOnly(stored ?? null), offsetMs: 0, scoreEndSec: stored?.scoreEndSec ?? 0, audioDurationSec: stored?.audioDurationSec ?? 0 });
     if (!syncMap || syncSource !== "dtw") return NOT_LINED_UP;
-    const url = URL.createObjectURL(blob.type.startsWith("audio/") ? blob : new Blob([blob], { type: "audio/mpeg" }));
+    const url = URL.createObjectURL((await toPlaybackAudio(blob)).blob);
     const el = new Audio(url);
     el.preload = "auto";
     setPreservesPitch(el);
@@ -94,12 +103,20 @@ export class SongBacking {
     let over = false;
     el.pause();
     el.muted = true;
+    // As the click does, or the two are apart.
+    playLikeASong(el);
     return {
       tick: (t) => {
         if (over) return false;
         const want = musicAt(map, startSec, ratio, t);
-        // The song's first bar: the recording hasn't begun yet while the count-in runs.
-        if (want.at <= 0 || !(want.rate > 0)) return false;
+        // The song's first bar: the recording hasn't begun yet while the count-in runs. Or
+        // it doesn't have this part of the tab.
+        if (want.at <= 0 || !(want.rate > 0)) {
+          if (playing) el.pause();
+          playing = heard = false;
+          el.muted = true;
+          return false;
+        }
         if (!playing) {
           playing = true;
           el.currentTime = want.at;
@@ -114,7 +131,7 @@ export class SongBacking {
         }
         if (t - steeredAt >= STEER_EVERY_SEC && !el.seeking) {
           steeredAt = t;
-          const s = steer(el.currentTime - want.at, want.rate, heard);
+          const s = steer(el.currentTime + heardAheadSec(el, want.rate) - want.at, want.rate, heard);
           if (s.jump) el.currentTime = want.at;
           else if (!heard) {
             heard = true;

@@ -1,3 +1,4 @@
+import { getSongsterrJson } from "./http";
 import {
   SONGSTERR_ORIGIN,
   SongsterrError,
@@ -7,11 +8,12 @@ import {
 } from "./types";
 import { parseSongsterrUrl, type SongsterrRef } from "./url";
 
-const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_QUERY_LENGTH = 200;
 const MAX_LINKED_VIDEOS = 8;
 
-interface RawTrack {
+export interface RawTrack {
+  /** Only in the page Songsterr serves; its JSON leaves it out. */
+  partId?: number;
   instrumentId?: number;
   instrument?: string;
   name?: string;
@@ -20,18 +22,21 @@ interface RawTrack {
   views?: number;
 }
 
-interface RawSong {
+export interface RawSong {
   songId?: number;
   artistId?: number;
   artist?: string;
   title?: string;
   revisionId?: number;
+  image?: string;
   tracks?: RawTrack[];
   defaultTrack?: number;
   popularTrack?: number;
   popularTrackGuitar?: number;
   popularTrackBass?: number;
   popularTrackDrum?: number;
+  /** False for a song that only has a chord sheet. */
+  hasPlayer?: boolean;
   tags?: string[];
   videos?: Array<{ videoId?: string; status?: string }>;
 }
@@ -52,21 +57,29 @@ function trackFamily(instrumentId: number | undefined, name: string): SongsterrT
 }
 
 /** A ref without a pinned revision resolves to whatever Songsterr serves today. */
-export function metaPath(ref: SongsterrRef): string {
+function metaPath(ref: SongsterrRef): string {
   return ref.revisionId
     ? `/api/meta/${ref.songId}/${ref.revisionId}`
     : `/api/meta/${ref.songId}`;
 }
 
-export function songsterrSongUrl(songId: number, trackIndex?: number): string {
-  const suffix = trackIndex === undefined ? "" : `t${trackIndex}`;
-  return `${SONGSTERR_ORIGIN}/a/wa/song?id=${songId}${suffix ? `&track=${trackIndex}` : ""}`;
+/** A song's page. Only the id counts: Songsterr redirects to the song's own name. */
+export function songsterrSongUrl(songId: number): string {
+  return `${SONGSTERR_ORIGIN}/a/wsa/song-tab-s${songId}`;
 }
 
-function toTrack(raw: RawTrack, index: number): SongsterrTrack {
-  const name = raw.name?.trim() || raw.instrument || `Track ${index + 1}`;
+/** Where to find what was asked for on Songsterr's own site: a song's page, or a search. */
+export function songsterrPageFor(input: string): string {
+  const raw = input.trim();
+  if (/^\d+$/.test(raw)) return songsterrSongUrl(Number(raw));
+  if (/songsterr\.com/i.test(raw)) return /^https?:/i.test(raw) ? raw : `https://${raw}`;
+  return `${SONGSTERR_ORIGIN}/?pattern=${encodeURIComponent(raw)}`;
+}
+
+function toTrack(raw: RawTrack, position: number): SongsterrTrack {
+  const name = raw.name?.trim() || raw.instrument || `Track ${position + 1}`;
   return {
-    index,
+    index: raw.partId ?? position,
     name,
     instrument: raw.instrument ?? "Unknown",
     instrumentId: raw.instrumentId ?? -1,
@@ -77,7 +90,7 @@ function toTrack(raw: RawTrack, index: number): SongsterrTrack {
   };
 }
 
-function toSong(raw: RawSong): SongsterrSong | null {
+export function toSong(raw: RawSong): SongsterrSong | null {
   if (!raw.songId || !raw.title) return null;
   return {
     songId: raw.songId,
@@ -85,6 +98,7 @@ function toSong(raw: RawSong): SongsterrSong | null {
     artist: raw.artist ?? "Unknown artist",
     artistId: raw.artistId,
     revisionId: raw.revisionId,
+    image: raw.image,
     tracks: (raw.tracks ?? []).map(toTrack),
     defaultTrack: raw.defaultTrack,
     popularTrack: raw.popularTrack,
@@ -107,44 +121,10 @@ function toSong(raw: RawSong): SongsterrSong | null {
   };
 }
 
-async function getJson<T>(path: string): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  let response: Response;
-  try {
-    response = await fetch(`${SONGSTERR_ORIGIN}${path}`, {
-      signal: controller.signal,
-      headers: { Accept: "application/json" },
-    });
-  } catch (err) {
-    throw new SongsterrError(
-      "UPSTREAM_FAILED",
-      "Could not reach Songsterr.",
-      err instanceof Error ? err.message : undefined,
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-
-  if (response.status === 404) {
-    throw new SongsterrError("NOT_FOUND", "That song is not on Songsterr.");
-  }
-  if (!response.ok) {
-    throw new SongsterrError(
-      "UPSTREAM_FAILED",
-      `Songsterr returned ${response.status}.`,
-    );
-  }
-
-  try {
-    return (await response.json()) as T;
-  } catch {
-    throw new SongsterrError("UPSTREAM_FAILED", "Songsterr returned invalid JSON.");
-  }
-}
-
-/** Search Songsterr's public catalogue for songs matching a free-text query. */
+/**
+ * Search Songsterr's catalogue for songs matching a free-text query, through the search
+ * it offers to other apps (https://www.songsterr.com/openapi.json).
+ */
 export async function searchSongsterr(
   query: string,
   options: { maxResults?: number } = {},
@@ -161,11 +141,12 @@ export async function searchSongsterr(
   }
 
   const size = Math.min(Math.max(options.maxResults ?? 10, 1), 25);
-  const raw = await getJson<RawSong[]>(
-    `/api/songs?pattern=${encodeURIComponent(q)}&size=${size}`,
+  const answer = await getSongsterrJson<{ records?: RawSong[] } | null>(
+    `/api/search?pattern=${encodeURIComponent(q)}&size=${size}`,
   );
 
-  return (Array.isArray(raw) ? raw : [])
+  return (answer?.records ?? [])
+    .filter((raw) => raw.hasPlayer !== false)
     .map(toSong)
     .filter((song): song is SongsterrSong => Boolean(song))
     .slice(0, size);
@@ -176,7 +157,7 @@ export async function resolveSongsterrSong(
   input: string,
 ): Promise<{ song: SongsterrSong; ref: SongsterrRef }> {
   const ref = parseSongsterrUrl(input);
-  const song = toSong(await getJson<RawSong>(metaPath(ref)));
+  const song = toSong(await getSongsterrJson<RawSong>(metaPath(ref)));
   if (!song) {
     throw new SongsterrError("NOT_FOUND", "Songsterr returned no song for that link.");
   }

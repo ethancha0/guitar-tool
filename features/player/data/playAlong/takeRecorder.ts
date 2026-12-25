@@ -32,6 +32,12 @@ export interface TakeAudio {
   markers: TakeMarker[];
   /** Round-trip delay the notes were scored with, seconds. */
   latencySec: number;
+  /**
+   * The song came through `toPlaybackAudio`, so `markers` say where it really was.
+   * Before December 2026 an mp3 was played as it is, and its jumps land up to 1.1 s
+   * from where they say. Those takes are only in time with the file itself.
+   */
+  exactSong?: true;
 }
 
 /** Kept from before playback starts, for a first note struck early. */
@@ -220,6 +226,7 @@ export class TakeRecorder {
         endCtx: c.endCtx!,
         markers: c.markers,
         latencySec: c.latencySec,
+        exactSong: true,
       });
     }
   }

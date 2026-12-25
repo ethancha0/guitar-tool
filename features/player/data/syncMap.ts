@@ -59,6 +59,15 @@ export class SyncMapError extends Error {
 const EPS = 1e-9;
 /** Keep the terminal sync point this far inside the media duration (seconds). */
 const TERMINAL_EPS = 0.005;
+/**
+ * A segment with this little of the recording for its length in the tab is no music: it
+ * is a part of the tab that the recording doesn't have, folded into a few milliseconds.
+ */
+const FOLDED_SLOPE = 0.2;
+/** The typical slope is measured over this much at a time: within a beat, swing bends it. */
+const SLOPE_SPAN_SEC = 4;
+/** A note this little before the recording starts still counts as its first moment. */
+const START_SLACK_SEC = 0.05;
 /** Two score times closer than this are the same vertex. */
 const SAME_TIME_SEC = 1e-3;
 /**
@@ -181,6 +190,38 @@ export class SyncMap {
 
   audioTimeToScoreTime(audioTime: number): number {
     return this.interp(audioTime, "audio");
+  }
+
+  /**
+   * Whether the recording has this moment of the tab. A recording can start later or
+   * stop earlier than the tab does, or leave out a part in the middle, like a TV-size
+   * opening. What it leaves out all maps to one moment, so nothing should sound or be
+   * scored there.
+   */
+  holds(scoreTime: number): boolean {
+    this.missing ??= this.missingSpans();
+    return this.missing.every(({ from, to }) => scoreTime <= from || scoreTime >= to);
+  }
+
+  private missing?: Array<{ from: number; to: number }>;
+
+  private missingSpans(): Array<{ from: number; to: number }> {
+    const pts = this.points;
+    const first = pts[0];
+    const start =
+      first.scoreTime -
+      (first.audioTime + START_SLACK_SEC) / this.slopeAtScoreTime(first.scoreTime);
+    const spans = [{ from: -Infinity, to: start }];
+    const folded = this.medianSlope() * FOLDED_SLOPE;
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      if (b.audioTime - a.audioTime >= (b.scoreTime - a.scoreTime) * folded) continue;
+      spans.push({
+        from: a.scoreTime + SAME_TIME_SEC,
+        to: i === pts.length - 1 ? Infinity : b.scoreTime - SAME_TIME_SEC,
+      });
+    }
+    return spans;
   }
 
   /** Local playback-rate ratio d(audioTime)/d(scoreTime) at a score position. */
@@ -379,8 +420,13 @@ export class SyncMap {
    * from the tab — becomes end-of-song drift. Appending an explicit terminal
    * point makes that branch degenerate for the whole musical part of the song.
    *
-   * The terminal audio time is extrapolated with the final local slope, so a
-   * long unnotated outro is left *outside* the mapping instead of stretching it.
+   * The terminal audio time is extrapolated with the typical slope, so a long
+   * unnotated outro is left *outside* the mapping instead of stretching it.
+   *
+   * When the recording stops before the tab does, the curve keeps its pace to the
+   * recording's end. The rest of the tab is folded into the last few milliseconds: it
+   * has to be mapped somewhere, because alphaTab only ends the song (and rewinds a
+   * loop) once its cursor gets there. `holds` tells the two apart.
    */
   withTerminalAnchor(scoreEndSec: number, audioDurationSec?: number): SyncMap {
     const last = this.points[this.points.length - 1];
@@ -391,33 +437,42 @@ export class SyncMap {
     // the recording's outro); using it would fling the terminal point seconds
     // past the end of the song.
     const slope = this.medianSlope();
+    const points = [...this.points];
     let audioEnd = last.audioTime + (scoreEndSec - last.scoreTime) * slope;
     if (
       audioDurationSec != null &&
       Number.isFinite(audioDurationSec) &&
-      audioDurationSec > last.audioTime + 1e-3
+      audioDurationSec > last.audioTime + 3e-3 &&
+      audioEnd > audioDurationSec - TERMINAL_EPS
     ) {
       // Stay strictly inside the media: alphaTab's tail branch divides by
       // (backingTrackDuration − lastSyncTime), which is 0/0 → NaN if our last
       // point sits exactly on the duration.
-      audioEnd = Math.min(audioEnd, audioDurationSec - TERMINAL_EPS);
+      audioEnd = Math.max(audioDurationSec - TERMINAL_EPS, last.audioTime + 2e-3);
+      const audioStop = audioEnd - TERMINAL_EPS;
+      if (audioStop > last.audioTime + 1e-3) {
+        points.push({
+          scoreTime: last.scoreTime + (audioStop - last.audioTime) / slope,
+          audioTime: audioStop,
+        });
+      }
     }
     if (audioEnd <= last.audioTime + 1e-3) return this;
 
-    return new SyncMap(
-      [...this.points, { scoreTime: scoreEndSec, audioTime: audioEnd }],
-      this.diagnostics,
-    );
+    points.push({ scoreTime: scoreEndSec, audioTime: audioEnd });
+    return new SyncMap(points, this.diagnostics);
   }
 
   /** Median local slope — a robust stand-in for the song's tempo ratio. */
   medianSlope(): number {
+    const pts = this.points;
     const slopes: number[] = [];
-    for (let i = 1; i < this.points.length; i++) {
-      const dx = this.points[i].scoreTime - this.points[i - 1].scoreTime;
-      if (dx > EPS) {
-        slopes.push((this.points[i].audioTime - this.points[i - 1].audioTime) / dx);
-      }
+    let to = 1;
+    for (let from = 0; from + 1 < pts.length; from++) {
+      while (to <= from) to++;
+      while (to + 1 < pts.length && pts[to].scoreTime - pts[from].scoreTime < SLOPE_SPAN_SEC) to++;
+      const dx = pts[to].scoreTime - pts[from].scoreTime;
+      if (dx > EPS) slopes.push((pts[to].audioTime - pts[from].audioTime) / dx);
     }
     if (slopes.length === 0) return 1;
     slopes.sort((a, b) => a - b);
@@ -776,6 +831,34 @@ export function compensateFlatSyncPoints(
  * bar downbeats rather than emitting tens of thousands of segments.
  */
 const MAX_BEAT_SYNC_POINTS = 4000;
+/** A point of the map this far off the straight line between two beats is no noise. */
+const BEND_SEC = 0.01;
+
+/**
+ * The map's own points between `times`, wherever a straight line from one time to the
+ * next would miss them: the late sixteenths of a song that swings, and the moment from
+ * which a recording leaves out part of the tab.
+ */
+function bendsBetween(map: SyncMap, times: readonly number[]): number[] {
+  const out: number[] = [];
+  let next = 0;
+  for (let k = 0; k + 1 < times.length; k++) {
+    const [from, to] = [times[k], times[k + 1]];
+    if (to - from <= SAME_TIME_SEC) continue;
+    const start = map.scoreTimeToAudioTime(from);
+    const slope = (map.scoreTimeToAudioTime(to) - start) / (to - from);
+    while (next < map.points.length && map.points[next].scoreTime <= from + SAME_TIME_SEC) next++;
+    const between: number[] = [];
+    let bends = false;
+    for (; next < map.points.length && map.points[next].scoreTime < to - SAME_TIME_SEC; next++) {
+      const p = map.points[next];
+      between.push(p.scoreTime);
+      bends ||= Math.abs(start + (p.scoreTime - from) * slope - p.audioTime) > BEND_SEC;
+    }
+    if (bends) out.push(...between);
+  }
+  return out;
+}
 
 /**
  * Emit one `FlatSyncPoint` per beat (plus bar downbeats and the score end),
@@ -786,7 +869,8 @@ const MAX_BEAT_SYNC_POINTS = 4000;
  * consecutive sync points, so everything between two downbeats is modelled as
  * one constant tempo — and at 170 BPM a 4/4 bar is 1.41 s, which is a long time
  * to assume nothing moves. Sampling every beat cuts that span to ~0.35 s and
- * lets the curve alphaTab follows actually track the DTW path it came from.
+ * lets the curve alphaTab follows actually track the DTW path it came from. Points of
+ * the map inside a beat go along only where they bend it (`bendsBetween`).
  *
  * Manual anchors must be sampled too: reading the curve only on either side of
  * a mid-bar anchor and never at the anchor itself means the correction never
@@ -804,7 +888,8 @@ export function toAlphaTabBarSyncPoints(
   const endSec = timeline.endSec;
   const sampleTimes = bars.map((b) => b.startSec);
   const beats = timeline.beatSec;
-  if (beats && beats.length > 0 && beats.length <= MAX_BEAT_SYNC_POINTS) {
+  const everyBeat = !!beats?.length && beats.length <= MAX_BEAT_SYNC_POINTS;
+  if (everyBeat) {
     for (const t of beats) {
       if (Number.isFinite(t)) sampleTimes.push(t);
     }
@@ -816,6 +901,10 @@ export function toAlphaTabBarSyncPoints(
     if (Number.isFinite(t)) sampleTimes.push(t);
   }
   sampleTimes.sort((a, b) => a - b);
+  if (everyBeat) {
+    sampleTimes.push(...bendsBetween(map, sampleTimes));
+    sampleTimes.sort((a, b) => a - b);
+  }
 
   const samples: SyncPoint[] = [];
   for (const t of sampleTimes) {

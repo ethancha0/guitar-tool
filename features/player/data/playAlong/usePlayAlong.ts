@@ -20,7 +20,7 @@ import {
 import { base64ToBytes } from "@/features/library/data/tabFile";
 import { pickBassTrackIndex } from "@/features/practice/data/buildChart";
 import { AudioClock } from "@/features/player/data/audioClock";
-import { getAudioContext } from "@/features/player/data/audioEngine";
+import { getAudioContext, useMediaVolumeSettable } from "@/features/player/data/audioEngine";
 import type { SyncMap } from "@/features/player/data/syncMap";
 import { extractTrackTab, type NoteMeta } from "@/features/player/data/trackSynth";
 import {
@@ -157,7 +157,9 @@ const WRAP_SEEK_MS = 2000;
 
 export function usePlayAlong(a: Args) {
   const [settings, setSettings] = useState<PlayAlongSettings>(DEFAULT_PLAY_ALONG_SETTINGS);
-  useEffect(() => setSettings(loadPlayAlongSettings()), []);
+  const settable = useMediaVolumeSettable();
+  // Again once it is known which delays count here; see `latencyClock`.
+  useEffect(() => setSettings(loadPlayAlongSettings()), [settable]);
 
   const [input] = useState(() => new BassInput());
   const [inputStatus, setInputStatus] = useState<InputStatus>("off");
@@ -501,7 +503,8 @@ export function usePlayAlong(a: Args) {
         if (cancelled) return;
         const out: ScoredNote[] = [];
         tab.notes.forEach((n, id) => {
-          if (!n.pos) return;
+          // What the recording leaves out can't be played along to.
+          if (!n.pos || !map.holds(n.scoreTime)) return;
           out.push({
             id,
             scoreTime: n.scoreTime,
