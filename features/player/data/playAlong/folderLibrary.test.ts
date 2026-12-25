@@ -379,16 +379,16 @@ describe("the folder going away", () => {
   });
 });
 
-describe("changing takes", () => {
-  const moved = async (...takes: Recording[]) => {
-    const w = world();
-    const s = w.open();
-    await w.choose(s.library);
-    for (const t of takes) await s.store.save("song", 0, t);
-    await s.library.sync();
-    return { ...w, ...s };
-  };
+const moved = async (...takes: Recording[]) => {
+  const w = world();
+  const s = w.open();
+  await w.choose(s.library);
+  for (const t of takes) await s.store.save("song", 0, t);
+  await s.library.sync();
+  return { ...w, ...s };
+};
 
+describe("changing takes", () => {
   it("renames the files too, and gives the clip again under its new name", async () => {
     const t = take(1, { video: clip() });
     const w = await moved(t);
@@ -474,5 +474,39 @@ describe("which folder", () => {
     await library.start();
     expect(await library.choose(async () => Promise.reject(err("AbortError")))).toBe(false);
     expect(library.getState()).toMatchObject({ status: "none", error: null });
+  });
+});
+
+describe("adding files", () => {
+  const fill = (text: string) => async (out: FileSystemWritableFileStream) => {
+    await out.write(new Blob([text]));
+    await out.close();
+  };
+
+  it("puts a finished video beside the song's takes, never over another file", async () => {
+    const w = await moved(take(1));
+    const song = { id: "song", title: "Focus Riff" };
+    expect(await w.library.addFile(song, "Take 1 edit", "mp4", fill("a"))).toEqual({ dir: "Focus Riff", name: "Take 1 edit.mp4" });
+    expect((await w.library.addFile(song, "Take 1 edit", "mp4", fill("bb"))).name).toBe("Take 1 edit 2.mp4");
+    const loose = w.library.getState().takes.filter((t) => t.loose);
+    expect(loose.map((t) => [t.name, t.songId, t.bytes]).sort((a, b) => Number(a[2]) - Number(b[2]))).toEqual([
+      ["Take 1 edit", "song", 1],
+      ["Take 1 edit 2", "song", 2],
+    ]);
+    // A song without takes gets a folder of its own; a folder that isn't a song's stays in use.
+    expect((await w.library.addFile({ id: "x", title: "New/Song" }, "IMG_1", "mov", fill("c"))).dir).toBe("New Song");
+    expect((await w.library.addFile({ id: "folder:Covers", title: "Covers" }, "b", "mov", fill("c"))).dir).toBe("Covers");
+  });
+
+  it("leaves nothing behind when it fails or is cancelled", async () => {
+    const w = await moved(take(1));
+    const before = w.root.tree();
+    await expect(
+      w.library.addFile({ id: "song", title: "Focus Riff" }, "half", "mp4", async () => {
+        throw new Error("no");
+      }),
+    ).rejects.toThrow("no");
+    expect(w.root.tree()).toEqual(before);
+    expect(w.library.getState().takes.some((t) => t.loose)).toBe(false);
   });
 });

@@ -432,6 +432,47 @@ body {
     background-color 260ms ease-out;
 }
 
+/* The editor's timeline when it is zoomed in: the thumb is as wide as what shows. */
+.timeline-scroll {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+  background: none;
+}
+
+.timeline-scroll:focus-visible {
+  outline: 3px solid rgb(var(--accent));
+  border-radius: 999px;
+}
+
+.timeline-scroll::-webkit-slider-runnable-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgb(var(--track) / 0.6);
+}
+
+.timeline-scroll::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: var(--thumb);
+  height: 10px;
+  border-radius: 999px;
+  background: rgb(var(--ink-muted));
+}
+
+.timeline-scroll::-moz-range-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgb(var(--track) / 0.6);
+}
+
+.timeline-scroll::-moz-range-thumb {
+  width: var(--thumb);
+  height: 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(var(--ink-muted));
+}
+
 /* Held: the thumb becomes a clear lens over the track. */
 .slider:active:not(:disabled)::-webkit-slider-thumb {
   scale: 1.32 1.42;

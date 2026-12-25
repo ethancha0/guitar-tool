@@ -481,6 +481,38 @@ export class FolderLibrary {
     this.publish();
   }
 
+  /**
+   * Makes a new file beside a song's takes, such as a finished video. `fill` writes
+   * it and closes it. A file that fails half way is removed. Returns where it is.
+   */
+  async addFile(
+    song: { id: string; title: string },
+    base: string,
+    ext: string,
+    fill: (out: FileSystemWritableFileStream) => Promise<void>,
+  ): Promise<{ dir: string; name: string }> {
+    const path = song.id.startsWith("folder:")
+      ? song.id.slice(7)
+      : (this.dirOf(song.id) ?? safeFileName(song.title, UNKNOWN_SONG));
+    const dir = await this.dir(path, true);
+    const names: string[] = [];
+    for await (const [name] of entriesOf(dir)) names.push(name);
+    const name = `${freeName(safeFileName(base, "Video"), names)}.${ext}`;
+    const h = await dir.getFileHandle(name, { create: true });
+    try {
+      await fill(await h.createWritable());
+      const f = await h.getFile();
+      const file = { dir: path, name, size: f.size, modified: f.lastModified };
+      this.loose.set(looseKey(pathOf(file)), file);
+    } catch (err) {
+      await dir.removeEntry(name).catch(() => undefined);
+      if (isAccess(err)) this.fail(err, "Your folder couldn’t be written to.");
+      throw err;
+    }
+    this.publish();
+    return { dir: path, name };
+  }
+
   // --- moving takes in -----------------------------------------------------
 
   /** Whether a take belongs in the folder, open or not. */

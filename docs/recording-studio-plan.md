@@ -8,15 +8,16 @@ and Editor. The library, viewer, editor with tone, Mac folder and phone screens 
 [recorder-plan.md](recorder-plan.md); read that first.
 
 **Status:** step 1 built on 2026-12-23, step 2 on 2026-12-24. **Next: the real bass
-check below.** Step 8 built on 2026-12-25, still to be tried on a real Mac. Steps 3
-to 7 not started. The goal, from the owner on 2026-12-24:
+check below.** Step 8, step 3 and most of step 4 built on 2026-12-25, still to be tried
+on a real Mac. Steps 5 to 7 not started. The goal, from the owner on 2026-12-24:
 stop needing GarageBand, for bass and guitar, picture and sound.
 
 ## What you get
 
 1. Record starts with one press. Setup shows only the first time.
 2. Bass is kept at the full quality the browser delivers, and saved as 24-bit.
-3. An editor: see the song and bass waves, trim, set volumes, line them up.
+3. An editor: see the song and bass waves, keep the good parts of a long recording,
+   trim, cut the middle out, set volumes, line them up.
 4. Save the mix, the bass, separate tracks, or a 1080p video.
 5. Always listening: clip any length from the last 5 seconds to 5 minutes.
 6. Clips with video.
@@ -32,9 +33,9 @@ stop needing GarageBand, for bass and guitar, picture and sound.
 | 2. Sound quality (built) | Medium | Medium | |
 | *Real bass check* | *About 10 minutes of playing* | | 2 |
 | 8. Mac folder and library (built) | Large | High | |
-| 3. Editor | Large | Medium | 2 |
+| 3. Editor (built) | Large | Medium | 2 |
 | 7. Tone for bass and guitar | Large | High | 2, the bass check; best right after 3 |
-| 4. Saving the mix and 1080p video | Large | High | 3 |
+| 4. Saving the mix and 1080p video (built, except Record video's own Save) | Large | High | 3 |
 | 5. Always listening and Clip (sound) | Large | High | 2; Edit button needs 3 |
 | 6. Clips with video | Medium | High | 4, 5 |
 
@@ -156,78 +157,92 @@ This answers three open questions: does the interface really deliver more than
 settings need tuning (still open in recorder-plan.md). It is also the raw sound the
 tone settings in step 7 get tuned on.
 
-## 3. Editor
+## 3. Editor (built)
 
-Opens from Edit on a take, full screen, as on the Editor board.
+Edit on any take or file in the library opens `/progress/recordings/edit?take=<key>`.
+The owner asked for four things past the first plan: several parts of one long
+recording, each saved as its own file; cutting out the middle; a tall 9:16 crop; fades.
+The Tone tab on the canvas is left out until step 7: Clean bass is on or off.
 
-- **New `recordingEdit.ts` (pure):** `RecordingEdit` = trim start and end, song
-  and bass volume in dB, song and bass mute, nudge in ms, Clean bass. Saved as
-  `Recording.edit`; missing means no edits. Older recordings need no conversion.
-- **New `songAudio.ts`:** the song as samples, decoded when the editor opens and
-  let go when it closes. A 4-minute stereo song is about 92 MB, so only one is
-  held.
-- **New `mixRender.ts`:** `mixTake(take, song, edit)` returns the finished stereo
-  sound. For takes at 100% speed. The preview uses the same volumes, trim and
-  nudge, so what you hear is what you save.
-- **New `components/recording/RecordingEditor.tsx`,** plus `WaveLane.tsx` drawn on
-  a canvas from `computePeaks` (`waveform.ts` in `features/player/data`). Whole
-  take and Close up views, bar and beat lines from the sync map, trim handles,
-  play, Reset changes.
-- **Line up for me.** Find each pluck's start in the take, compare with where the
-  written notes fall, and move the bass by the middle (median) difference. Needs
-  at least 8 matching notes, otherwise it says so. The timing between your notes
-  is untouched, and so are scores.
-- **Loudest point.** Measured on the real mix. Over -1 dBFS it warns; the saved
-  file is also limited there, so it never clips.
-- **Slowed takes.** The browser can only slow the song without changing its pitch
-  while playing it. So for these the song wave is drawn stretched, and the preview
-  plays as Recordings does now.
+| File (`features/studio/`) | What it does |
+| --- | --- |
+| `data/edit.ts` | The edit as numbers: parts with their cuts, volumes, nudge, fades, crop. Pure |
+| `data/mix.ts` | The finished sound in half-second blocks: joins, fades, a limit at -1 dBFS |
+| `data/songOnTake.ts` | The decoded song laid on the take's clock from its markers, slowed where it was |
+| `data/lineUp.ts`, `data/guide.ts` | Line up for me; bar lines and written notes on the take's clock |
+| `data/source.ts` | Opens a take (in memory) or any other file (read from disk as needed) |
+| `data/save.ts`, `data/useSaving.ts` | Writes MP4 and WAV; into the folder, or as downloads without one |
+| `data/useEditor.ts`, `data/useEditPlayer.ts` | Undo and keeping the edit; playing it |
+| `components/` | The page: `StudioEditor`, `Stage` (picture), `Timeline`, `EditorPanel` |
 
-**Tests:** edit limits and reset; mixing with volume, mute, trim and nudge at exact
-sample positions; line-up on made-up plucks shifted by a known amount; too few
-notes; an edit surviving a reload.
+Files come in through Add files on the Recordings page (`AddFiles.tsx`), a drop on that
+page, or Finder.
 
-**Prove first:** the decoded song and the playing song may start at slightly
-different points, because MP3 and M4A files have padding at the front. Make a
-click file in each format, compare both, and correct for any difference. If this
-is off, every mix is off.
+**Rules the code depends on:**
 
-**Done when:** with that click file, bass and song in the mix are within 5 ms of
-what the preview plays.
+- **Recordings are never written to.** An edit is kept in IndexedDB (`learn-bass-folder`,
+  `kv`, under `edit`), found by song, part and time recorded, so it survives a take's
+  move to the folder. It isn't in the take's `.json`: saving on every drag would rewrite
+  the owner's files. So it stays in this browser. A saved copy is a new file.
+- **Times are in seconds of the recording,** never of the finished clip. `toFileTime` and
+  `toSourceTime` convert.
+- **Picture and bass move together,** because they were filmed together. Moving the bass
+  later is reading the song further on.
+- **What plays is what is saved for a take:** both come from the same spans, gains, fades
+  and joins. Another file plays in its own element, which jumps at a cut, so a cut has a
+  short gap in the preview that the saved file doesn't.
+- **Inside the chosen part the preview plays the edit; outside, the untouched recording.**
+  Otherwise the good bits of a long session couldn't be found.
+- **A file's sound is read in order and dropped,** so an hour of video doesn't fill the
+  memory. Lanes in `mix.ts` may only be asked forward.
+- **A second marker within 0.25 s corrects the first; it isn't a jump.** The player marks
+  a guess when the song starts, then where it really was. Taken as a jump, the first beat
+  sounded twice.
+- **Cuts blend over 10 ms** at equal power. Cut out takes the whole bar when the playhead
+  is near a bar line, so the song keeps its beat.
 
-## 4. Saving the mix and 1080p video
+**Slowed takes are mixed directly,** by slowing the decoded song with `changeSpeed`
+(`slowDown.ts`), which cuts both channels at the same places and centres each piece in
+time. Before that, hits came 22 ms early at half speed. The plan had these play through.
+
+**Decoded song against the playing one,** measured in Chromium with a click file: the same
+to the millisecond for WAV, M4A, WebM, Ogg and for MP3 from the start. An MP3 with a LAME
+header plays 23 to 27 ms late after a jump. Not corrected in the code; Line up for me
+takes it out. YouTube imports are M4A.
+
+## 4. Saving the mix and 1080p video (built)
 
 | Save as | File |
 | --- | --- |
+| Video | MP4 with the mix, at the camera's own size, or 1080x1920 when tall |
 | Mix | One 24-bit stereo WAV |
 | Bass only | One 24-bit mono WAV |
 | Separate tracks | Two 24-bit WAVs of the same length, starting together, for GarageBand |
-| Video | 1080p MP4 with the mix |
 
-- **Camera:** done in step 8 (`cameraQuality.ts`): 1080p at 30 fps and 10 Mbit/s,
-  about 75 MB a minute.
-- **Video saving:** today it plays the take through once and compresses the
-  picture a second time. Instead, copy the camera's picture as it is and
-  add the mix as sound, using the `mediabunny` library (MPL-2.0; it reads and
-  writes MP4 in the browser). Faster than playing, and no second loss of quality.
-- **Trimmed video:** a copied picture can only start at a key frame, so a trimmed
-  start has to be compressed again.
-- **Slowed takes** still save by playing through once, for every option with the
-  song in it.
-- **If a browser can't do it,** keep today's `exportVideo` as the way back, at
-  1080p and 10 Mbit/s.
+A file the app didn't make has only Video and Sound only. Each ticked part becomes its own
+file in the song's folder, such as `2026-12-25 Take 5 Slap intro.mp4`, shown in the
+library like any other file. A cancelled or failed one is removed.
 
-**Prove first:** `mediabunny` reading a clip from Chrome's own recorder and copying
-its picture. Checked already on 2026-12-23 in Chrome 156 on this Mac: H.264 at
-1080p and AAC sound are both supported, and 6 s of 1080p compressed in 1.2 s. Not
-checked: the library itself.
+- **The picture is copied, with no loss, when it can be:** one stretch, no crop, no fade,
+  and starting on a key frame. Anything else is compressed again as H.264 at
+  `videoBits`, faster than playing it.
+- **The sound is AAC where the browser can make it, else Opus,** as in step 8.
+- **Not moved over yet:** Save a copy in the viewer, and Save video in the player, still
+  play the take through once (`videoExport.ts`).
 
-**Tests:** track lengths and starts match; file names; picking a way to save.
-**Done when:** in a saved video of a clap or a string slap, picture and sound are
-within 40 ms (about one frame), at the start and at the end of a 5-minute take.
+**Tested:** the pure parts (`features/studio/**/*.test.ts`) and adding files
+(`folderLibrary.test.ts`). In Chromium, with a flash and beep each second: picture and
+sound of saved clips together within a frame before and after a cut, tall, faded, and from
+a file filmed sideways; the saved mix within 1 ms of the original take after a cut; a
+take at 45% with the song's clicks evenly spaced; Line up for me on a made-up bass that
+was 89 ms late, then 0 ms; an hour-long file opened, trimmed and saved; cancel; undo; reload; no folder; a phone-sized
+dark screen.
 
-**Watch for:** the camera's own delay isn't measured today. If the clap test shows
-a steady gap, add a fixed correction.
+**Not checked:** Chrome on a real Mac, AAC and QuickTime, a real iPhone file (HEVC, HDR),
+Safari, a real bass with Line up for me, and how a slowed song sounds.
+
+**Watch for:** the camera's own delay isn't measured today. If a clap test shows a steady
+gap, add a fixed correction.
 
 ## 5. Always listening and Clip (sound)
 
@@ -258,8 +273,8 @@ song in every pass, by ear and in Close up.
 
 **Watch for:**
 
-- Clips with slowed parts can't be mixed directly (see step 3). They save by
-  playing through, and the song may skip for a moment at each jump.
+- Clips with jumps can be mixed directly: `songOnTake.ts` already takes several markers.
+  The song may skip for a moment at each jump.
 - Leaving it on for an hour must not grow memory. Check it.
 
 ## 6. Clips with video

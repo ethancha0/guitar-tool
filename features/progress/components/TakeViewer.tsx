@@ -3,9 +3,10 @@
 /** One take on the whole screen, with the song's other videos under it. */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ChevronLeft, Download, Pin, PinOff, Trash2, Video } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { ChevronLeft, Download, Pin, PinOff, Scissors, Trash2, Video } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/Button";
 import { PlayPauseSymbol } from "@/components/ui/PlayPauseSymbol";
 import { Slider } from "@/components/ui/Slider";
 import { SwitchRow } from "@/components/ui/Switch";
@@ -21,7 +22,7 @@ import { LooseMedia } from "./LooseMedia";
 import { sessionDate } from "./ProgressChart";
 import { TakePicture } from "./TakePicture";
 import { Details } from "./TakePreview";
-import { barsText, speedText } from "./takeText";
+import { barsText, editorHref, speedText } from "./takeText";
 
 const BARS = 160;
 const SPEEDS = [0.5, 0.75, 1];
@@ -105,6 +106,13 @@ function Header({ title, detail, children }: { title: React.ReactNode; detail: s
   );
 }
 
+const EditLink = ({ meta }: { meta: RecordingMeta }) => (
+  <Link href={editorHref(meta)} className={buttonVariants({ variant: "secondary" })}>
+    <Scissors className="h-4 w-4" strokeWidth={2.25} />
+    Edit
+  </Link>
+);
+
 const VIDEO = "min-h-0 w-full flex-1 basis-[240px] md:basis-[420px] max-h-[calc(100dvh-330px)] rounded-lg";
 
 function TakeView({ meta, songTitle, folderName, onClose }: ViewerProps) {
@@ -147,6 +155,7 @@ function TakeView({ meta, songTitle, folderName, onClose }: ViewerProps) {
         }
         detail={detail}
       >
+        <EditLink meta={meta} />
         <Button
           variant="secondary"
           size="icon"
@@ -348,7 +357,9 @@ function LooseView({ meta, songTitle, folderName, onClose }: ViewerProps) {
       <Header
         title={<h3 className="truncate text-[17px] font-semibold">{meta.name}</h3>}
         detail={[songTitle, sessionDate(meta.recordedAt, true)].join(" · ")}
-      />
+      >
+        <EditLink meta={meta} />
+      </Header>
       {error && (
         <p role="alert" className="rounded-md bg-accent-wash px-4 py-2.5 text-sm leading-5 text-accent">
           {error}

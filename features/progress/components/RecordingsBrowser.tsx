@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Check, Folder, LayoutGrid, List, Pin, Search } from "lucide-react";
+import { Check, Folder, LayoutGrid, List, Pin, Plus, Search } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -23,6 +23,7 @@ import { findTake, isKind, matchesSearch, sortTakes, type TakeKind, type TakeSor
 import { canShareFiles } from "../data/shareTakes";
 import { useLooseLengths } from "../data/thumbs";
 import { useRecordingList } from "../data/useRecordingList";
+import { ACCEPT, AddFiles } from "./AddFiles";
 import { FolderCard } from "./FolderCard";
 import { sessionDate } from "./ProgressChart";
 import { SharePanel } from "./SharePanel";
@@ -68,6 +69,8 @@ export function RecordingsBrowser() {
   const [sharing, setSharing] = useState<ReadonlySet<string> | null>(null);
   const [canShare, setCanShare] = useState(false);
   const wide = useMedia(SIDE_BY_SIDE);
+  const [adding, setAdding] = useState<readonly File[] | null>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
   useEffect(() => setCanShare(canShareFiles()), []);
 
   useEffect(() => folderLibrary()?.knowTitles(songs), [songs]);
@@ -136,6 +139,13 @@ export function RecordingsBrowser() {
 
   if (loading) return <Frame>{<p className="text-ink-muted">Loading…</p>}</Frame>;
 
+  // Any song can get files, not only those with takes.
+  const addTo = [...new Set([...songs.map((s) => s.id), ...songList.map((s) => s.value)])]
+    .map((id) => ({ value: id, label: titleOf(id) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const canAdd = folder.status === "ready" && addTo.length > 0;
+  const dropping = (e: React.DragEvent) => canAdd && !adding && !openKey && e.dataTransfer.types.includes("Files");
+
   const tapped = (t: RecordingMeta) => {
     if (sharing) {
       const next = new Set(sharing);
@@ -147,7 +157,36 @@ export function RecordingsBrowser() {
 
   return (
     <Frame
+      onDragOver={(e) => dropping(e) && e.preventDefault()}
+      onDrop={(e) => {
+        if (!dropping(e)) return;
+        e.preventDefault();
+        setAdding([...e.dataTransfer.files]);
+      }}
       place={<Place folder={folder} takes={takes} />}
+      add={
+        canAdd && (
+          <>
+            <Button variant="secondary" onClick={() => filePicker.current?.click()}>
+              <Plus className="h-4 w-4" strokeWidth={2.25} />
+              Add files
+            </Button>
+            <input
+              ref={filePicker}
+              type="file"
+              multiple
+              accept={ACCEPT}
+              hidden
+              onChange={(e) => {
+                const files = [...(e.target.files ?? [])];
+                // The same file can be picked again.
+                e.target.value = "";
+                if (files.length) setAdding(files);
+              }}
+            />
+          </>
+        )
+      }
       search={
         takes.length > 0 && (
           <label className="relative block w-full md:w-[340px]">
@@ -327,6 +366,7 @@ export function RecordingsBrowser() {
           onDone={() => setSharing(null)}
         />
       )}
+      {adding && <AddFiles files={adding} songs={addTo} startSong={songId || picked?.songId || ALL_SONGS} onClose={() => setAdding(null)} />}
       {viewing && (
         <TakeViewer
           meta={viewing}
@@ -344,13 +384,27 @@ export function RecordingsBrowser() {
   );
 }
 
-function Frame({ place, search, children }: { place?: React.ReactNode; search?: React.ReactNode; children: React.ReactNode }) {
+function Frame({
+  place,
+  search,
+  add,
+  children,
+  ...drop
+}: {
+  place?: React.ReactNode;
+  search?: React.ReactNode;
+  add?: React.ReactNode;
+  children: React.ReactNode;
+} & Pick<React.HTMLAttributes<HTMLDivElement>, "onDragOver" | "onDrop">) {
   return (
-    <div className="flex flex-col gap-6">
-      {(place || search) && (
+    <div className="flex flex-col gap-6" {...drop}>
+      {(place || search || add) && (
         <div className="-mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
           {place}
-          {search}
+          <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
+            {add}
+            {search}
+          </div>
         </div>
       )}
       {children}

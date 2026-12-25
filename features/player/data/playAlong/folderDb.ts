@@ -49,3 +49,9 @@ export const saveThumb = async (key: string, thumb: Thumb): Promise<void> => {
 export const removeThumb = async (key: string): Promise<void> => {
   await run<unknown>("thumbs", "readwrite", (s) => s.delete(key));
 };
+
+/** The editor's settings for a take or file, whatever shape it gives them. */
+export const loadSavedEdit = (key: string) => run<unknown>("kv", "readonly", (s) => s.get(`edit\u0000${key}`));
+export const saveSavedEdit = async (key: string, edit: unknown): Promise<void> => {
+  await run<unknown>("kv", "readwrite", (s) => (edit ? s.put(edit, `edit\u0000${key}`) : s.delete(`edit\u0000${key}`)));
+};

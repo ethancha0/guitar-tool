@@ -2,8 +2,9 @@
 
 /** The take picked on the Recordings page: watch it, pin it, and where it is kept. */
 
-import { Maximize2, Pin, PinOff } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import Link from "next/link";
+import { Maximize2, Pin, PinOff, Scissors } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/Button";
 import { PlayPauseSymbol } from "@/components/ui/PlayPauseSymbol";
 import { Slider } from "@/components/ui/Slider";
 import { TakeVideo } from "@/features/player/components/playAlong/RecordingsPanel";
@@ -14,7 +15,7 @@ import { useOpenTake } from "../data/useOpenTake";
 import { LooseMedia } from "./LooseMedia";
 import { sessionDate } from "./ProgressChart";
 import { TakePicture } from "./TakePicture";
-import { barsText } from "./takeText";
+import { barsText, editorHref } from "./takeText";
 
 export function TakePreview({
   meta,
@@ -34,10 +35,16 @@ export function TakePreview({
         <p className="text-sm leading-5 text-ink-muted">
           {[songTitle, barsText(meta), sessionDate(meta.recordedAt, true)].filter(Boolean).join(" · ")}
         </p>
-        <Button onClick={onOpen} className="mt-3.5 w-full">
-          <Maximize2 className="h-4 w-4" strokeWidth={2.25} />
-          Open
-        </Button>
+        <div className="mt-3.5 flex gap-2">
+          <Button onClick={onOpen} className="flex-1">
+            <Maximize2 className="h-4 w-4" strokeWidth={2.25} />
+            Open
+          </Button>
+          <Link href={editorHref(meta)} className={buttonVariants({ variant: "secondary", className: "flex-1" })}>
+            <Scissors className="h-4 w-4" strokeWidth={2.25} />
+            Edit
+          </Link>
+        </div>
         <Details meta={meta} folderName={folderName} />
       </div>
     </aside>

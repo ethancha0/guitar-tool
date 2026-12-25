@@ -9,3 +9,5 @@ export function barsText({ barRange: b }: Pick<RecordingMeta, "barRange">): stri
 export function speedText({ rate }: Pick<RecordingMeta, "rate">): string | null {
   return rate !== null && rate !== 1 ? `${Math.round(rate * 100)}%` : null;
 }
+
+export const editorHref = (t: RecordingMeta) => `/progress/recordings/edit?take=${encodeURIComponent(t.key)}`;
