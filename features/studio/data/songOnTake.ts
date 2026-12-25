@@ -28,16 +28,36 @@ const SONG_SEARCH_SEC = 0.01;
 /** Heard either side of a jump, so it doesn't click. */
 const EDGE_SEC = 0.004;
 
-export function songPieces(take: Pick<TakeAudio, "markers" | "startCtx" | "latencySec">, lengthSec: number): SongPiece[] {
+/** What saying where the song was needs from a take. */
+export type SongTimes = Pick<TakeAudio, "markers" | "startCtx" | "latencySec" | "jumps">;
+
+export function songPieces(take: SongTimes, lengthSec: number): SongPiece[] {
   const out: SongPiece[] = [];
   let marked = -Infinity;
+  /** A session's clip: the song is paused here. A take ends at a pause, its last note over the song. */
+  let paused = false;
   for (const m of take.markers) {
-    if (!m.running) continue;
+    if (!m.running) {
+      const last = out[out.length - 1];
+      if (!take.jumps || !last || paused) continue;
+      paused = true;
+      const at = m.ctxTime - take.startCtx + take.latencySec;
+      if (at <= last.from) out.pop();
+      else last.to = Math.min(last.to, at);
+      continue;
+    }
     // What was played at `ctxTime` reached the samples one input delay later.
     const at = m.ctxTime - take.startCtx + take.latencySec;
     const last = out[out.length - 1];
     const soon = at - marked < CORRECTION_SEC;
     marked = at;
+    if (take.jumps && (paused || !last)) {
+      if (at >= lengthSec) break;
+      paused = false;
+      const from = Math.max(0, at, last?.to ?? 0);
+      out.push({ from, to: lengthSec, media: m.mediaTime + (from - at) * m.rate, rate: m.rate });
+      continue;
+    }
     if (!last) {
       // The song is heard leading in to the first note, though it hadn't started yet.
       out.push({ from: 0, to: lengthSec, media: m.mediaTime - at * m.rate, rate: m.rate });
@@ -63,7 +83,7 @@ export function songPieces(take: Pick<TakeAudio, "markers" | "startCtx" | "laten
 
 /** The song as heard during the take, `length` samples long. `song` has the take's sample rate. */
 export function songOnTake(
-  take: Pick<TakeAudio, "markers" | "startCtx" | "latencySec" | "sampleRate">,
+  take: SongTimes & Pick<TakeAudio, "sampleRate">,
   song: readonly Float32Array[],
   length: number,
 ): Float32Array[] {
@@ -71,7 +91,7 @@ export function songOnTake(
   const stereo = song.slice(0, 2);
   const out = stereo.map(() => new Float32Array(length));
   const pieces = songPieces(take, length / sr);
-  pieces.forEach((p, k) => {
+  pieces.forEach((p) => {
     const from = Math.round(p.from * sr);
     const to = Math.min(length, Math.round(p.to * sr));
     const media = Math.round(p.media * sr);
@@ -89,8 +109,8 @@ export function songOnTake(
       out[c].set(y, from);
       if (!edge) return;
       for (let i = 0; i < edge; i++) {
-        if (k > 0) out[c][from + i] *= i / edge;
-        if (k < pieces.length - 1) out[c][to - 1 - i] *= i / edge;
+        if (p.from > 0) out[c][from + i] *= i / edge;
+        if (p.to < length / sr) out[c][to - 1 - i] *= i / edge;
       }
     });
   });

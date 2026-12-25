@@ -16,10 +16,10 @@ import { Button, engagedKey } from "@/components/ui/Button";
 import { AnimatePresence } from "motion/react";
 import { SongBar } from "@/components/layout/SongBar";
 import { PlayPauseSymbol } from "@/components/ui/PlayPauseSymbol";
-import { Select } from "@/components/ui/Select";
 import { SymbolSwap } from "@/components/ui/SymbolSwap";
 import { Slider } from "@/components/ui/Slider";
 import { cn } from "@/lib/cn";
+import { download } from "@/lib/download";
 import { useIsDark } from "@/lib/useIsDark";
 import { useIsMobile } from "@/lib/useMediaQuery";
 import { base64ToBytes } from "@/features/library/data/tabFile";
@@ -71,6 +71,14 @@ import {
 import { buildPlaybackSyncMap } from "@/features/player/data/buildSyncMap";
 import { decodeAudio } from "@/features/player/data/waveform";
 import { toPlaybackAudio, withAudioType } from "@/features/player/data/playbackAudio";
+import { useNoBassSwitch } from "@/features/player/data/useNoBass";
+import {
+  ALPHATAB_ASSETS,
+  loadAlphaTab,
+  MOBILE_NOTATION_SCALE,
+  MOBILE_STRETCH_FORCE,
+  paperSettings,
+} from "@/features/player/data/alphaTabSetup";
 import { extractScoreTimeline } from "@/features/player/data/scoreTimeline";
 import { OffsetSyncGenerator } from "@/features/player/data/syncGenerator";
 import {
@@ -131,6 +139,9 @@ import { useTakeAnalyses } from "@/features/player/data/playAlong/useTakeAnalyse
 import { soundTip } from "@/features/player/data/playAlong/soundTip";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+import { cutHref, PartMenu } from "@/features/cuts/components/PartMenu";
+import { barsInSong, recordingOnSong, type CutPlayback } from "@/features/cuts/data/cutPlayback";
+import { useCutsDoc } from "@/features/cuts/data/cutsStore";
 import { usePlayhead } from "@/features/player/data/playAlong/usePlayhead";
 import { takeRate } from "@/features/player/data/playAlong/takeRecorder";
 import {
@@ -143,6 +154,8 @@ import { usePracticeTime } from "@/features/progress/data/practiceLog";
 import { usePlayAlong } from "@/features/player/data/playAlong/usePlayAlong";
 import { useTakePlayer, type ListenMode } from "@/features/player/data/playAlong/useTakePlayer";
 import type { TakeNote } from "@/features/player/data/playAlong/takes";
+import { SessionBar, SessionSaved } from "@/features/sessions/components/SessionControls";
+import { useSessionRecorder } from "@/features/sessions/data/useSessionRecorder";
 import { LoopBars, LoopControl } from "./LoopControl";
 import { useTouchBarSelect } from "./useTouchBarSelect";
 import { SpeedStepper } from "./SpeedStepper";
@@ -159,32 +172,12 @@ const TabDamageNotice = dynamic(() =>
 /** Gates the console debug handles only; the panel has its own opt-in. */
 const IS_DEV = process.env.NODE_ENV !== "production";
 
-// alphaTab's worker/worklet scripts must be same-origin, so its runtime assets
-// (script, worker, worklet, music font) are copied to `public/alphatab` and
-// served locally. See README.
-const ALPHATAB_ASSETS = "/alphatab";
-
 const OFFSET_CLAMP_MS = 5000;
 const PERSIST_DEBOUNCE_MS = 400;
-/**
- * alphaTab draws at CSS-pixel scale, so on a phone a staff sized for a 1000px
- * sheet leaves fret numbers around 7px tall. Enlarging the notation (and
- * letting alphaTab reflow fewer bars per system) is what makes the tab
- * readable at arm's length — see the Songsterr mobile layout.
- */
-const MOBILE_NOTATION_SCALE = 1.35;
 // alphaTab's space under each line of music, and with room for the counting
 // line ("1 & 2 &") that `CountingOverlay` draws there.
 const SYSTEM_PADDING_DEFAULT = 10;
 const SYSTEM_PADDING_WITH_COUNTS = 24;
-/**
- * alphaTab's Gourlay spacing springs are tuned for a wide sheet, so on a phone
- * a bar of eighth notes stretches across the whole width and a system holds one
- * bar. Weakening the springs packs the notes tighter *without* shrinking the
- * glyphs, which is how Songsterr fits two bars per row at a comparable size.
- */
-const MOBILE_STRETCH_FORCE = 0.55;
-
 /** True for keys that belong to a field or an open dialog, not to the player. */
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -269,8 +262,13 @@ function LoadingScoreOverlay({
 interface AlphaTabPlayerProps {
   /** Song id, used to load the backing track and remember per-song settings. */
   songId: string;
-  /** Base64-encoded Guitar Pro / PowerTab file bytes. */
+  /** Base64-encoded Guitar Pro / PowerTab file bytes: the cut's own, with `cut`. */
   tabData: string;
+  /**
+   * Play this cut of the song instead (docs/song-cuts.md). Another cut, or a changed one,
+   * needs a player of its own.
+   */
+  cut?: CutPlayback;
   /**
    * Reports score metadata the masthead shows (tuning, metre). Only alphaTab
    * knows these, and they arrive asynchronously as the score loads.
@@ -307,6 +305,7 @@ export interface ScoreMeta {
 export function AlphaTabPlayer({
   songId,
   tabData,
+  cut,
   onScoreMeta,
   heading,
   songInfo,
@@ -322,6 +321,8 @@ export function AlphaTabPlayer({
   const backingAudioRef = useRef<HTMLAudioElement>(null);
   /** Where the recording's own file is, for takes made before its jumps were exact. */
   const songFileUrl = useRef<string | null>(null);
+  /** On a cut, the whole song as it is played, for recordings. */
+  const wholeSongUrl = useRef<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const apiRef = useRef<any>(null);
   // The loaded alphaTab module, kept for its enums after setup.
@@ -412,7 +413,7 @@ export function AlphaTabPlayer({
   const [mixerOpen, setMixerOpen] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   // Development, `NEXT_PUBLIC_SYNC_DIAGNOSTICS=1`, or `?diag=1` in this browser.
-  const diagEnabled = useSyncDiagnosticsEnabled();
+  const diagEnabled = useSyncDiagnosticsEnabled() && !cut;
   const [hasBacking, setHasBacking] = useState(false);
   const [backingVol, setBackingVol] = useState(0.85);
   const [backingMuted, setBackingMuted] = useState(false);
@@ -479,6 +480,13 @@ export function AlphaTabPlayer({
     },
     [songId],
   );
+
+  /** The levels are the song's; a cut brings its own sync, which is never saved. */
+  const cutSync = cut?.sync;
+  const readSync = useCallback((): AudioSyncSettings | undefined => {
+    const sync = getAudioSync(songId);
+    return cutSync ? { ...sync, syncMap: cutSync, offsetMs: 0, dtwStatus: undefined } : sync;
+  }, [songId, cutSync]);
 
   const { syncMap, syncSource, syncWarning, anchors } = useMemo(() => {
     return buildPlaybackSyncMap({
@@ -556,35 +564,9 @@ export function AlphaTabPlayer({
 
     (async () => {
       try {
-        const alphaTab = await import("@coderline/alphatab");
+        const alphaTab = await loadAlphaTab();
         if (disposed || !hostRef.current) return;
         alphaTabRef.current = alphaTab;
-
-        // Turbopack rewrites `import.meta.url` inside alphaTab's ESM build so it
-        // fails to recognise itself as a browser module, then falls back to a
-        // classic worker that `importScripts()` an ES module and silently hangs.
-        // Force the module-worker code path and point its worker/worklet lookups
-        // at the copies we serve from `public/alphatab`.
-        const NativeURL = window.URL;
-        const env = alphaTab.Environment as unknown as { webPlatform: number };
-        env.webPlatform = alphaTab.WebPlatform.BrowserModule;
-        Object.defineProperty(alphaTab.Environment, "alphaTabUrl", {
-          configurable: true,
-          get() {
-            return function alphaTabUrl(relative: string, base: string) {
-              if (
-                typeof relative === "string" &&
-                /alphaTab\.(worker|worklet)/.test(relative)
-              ) {
-                return new NativeURL(
-                  `${ALPHATAB_ASSETS}/${relative.replace(/^\.?\//, "")}`,
-                  window.location.origin,
-                );
-              }
-              return new NativeURL(relative, base);
-            };
-          },
-        });
 
         api = new alphaTab.AlphaTabApi(hostRef.current, {
           core: {
@@ -890,6 +872,7 @@ export function AlphaTabPlayer({
   }
 
   // Load the imported mp3 backing track + persisted per-song settings.
+  const cutAudio = cut?.audio;
   useEffect(() => {
     let url: string | undefined;
     let cancelled = false;
@@ -898,7 +881,7 @@ export function AlphaTabPlayer({
 
     setSyncSettingsLoaded(false);
     setDecodedDurationSec(0);
-    const sync = getAudioSync(songId);
+    const sync = readSync();
     const storedDurationKnown = (sync?.syncMap?.audioDurationSec ?? 0) > 0;
     if (sync) {
       setOffsetMs(sync.offsetMs ?? 0);
@@ -918,7 +901,7 @@ export function AlphaTabPlayer({
     }
     setSyncSettingsLoaded(true);
 
-    getBackingAudio(songId).then(async (stored) => {
+    (cutAudio ? Promise.resolve(cutAudio) : getBackingAudio(songId)).then(async (stored) => {
       if (cancelled) return;
       if (!stored || !backingAudioRef.current) {
         // No recording stored (e.g. a legacy import) — nothing to wait for.
@@ -929,7 +912,7 @@ export function AlphaTabPlayer({
       const audio = backingAudioRef.current;
       if (cancelled || !audio) return;
       url = URL.createObjectURL(playback.blob);
-      songFileUrl.current = URL.createObjectURL(withAudioType(stored));
+      if (!cutAudio) songFileUrl.current = URL.createObjectURL(withAudioType(stored));
       audio.src = url;
       setPreservesPitch(audio);
       audio.load();
@@ -974,6 +957,15 @@ export function AlphaTabPlayer({
       metaTimer = setTimeout(readDuration, 4000);
     });
 
+    if (cutAudio) {
+      void getBackingAudio(songId).then(async (song) => {
+        const played = song && !cancelled && (await toPlaybackAudio(song));
+        if (!played || cancelled) return;
+        songFileUrl.current = URL.createObjectURL(withAudioType(song));
+        wholeSongUrl.current = URL.createObjectURL(played.blob);
+      });
+    }
+
     return () => {
       cancelled = true;
       if (metaTimer) clearTimeout(metaTimer);
@@ -981,8 +973,10 @@ export function AlphaTabPlayer({
       if (url) URL.revokeObjectURL(url);
       if (songFileUrl.current) URL.revokeObjectURL(songFileUrl.current);
       songFileUrl.current = null;
+      if (wholeSongUrl.current) URL.revokeObjectURL(wholeSongUrl.current);
+      wholeSongUrl.current = null;
     };
-  }, [songId]);
+  }, [songId, cutAudio, readSync]);
 
   // The sync-debug page writes anchors and DTW maps to the same store. Arriving
   // back here by navigation remounts the player, which re-reads them — but a
@@ -996,7 +990,7 @@ export function AlphaTabPlayer({
   useEffect(() => {
     const reload = () => {
       if (selfWritingSyncRef.current) return;
-      const sync = getAudioSync(songId);
+      const sync = readSync();
       setOffsetMs(sync?.offsetMs ?? 0);
       setStoredSyncMap(sync?.syncMap ?? null);
       setDtwStatus(sync?.dtwStatus);
@@ -1012,18 +1006,19 @@ export function AlphaTabPlayer({
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(AUDIO_SYNC_EVENT, reload);
     };
-  }, [songId]);
+  }, [readSync]);
 
   // Make sure an opened song ends up with a real mapping: the account's, or a
   // run that never happened. Once per song, and nothing here cancels it; see
   // `recoverAlignment` for why that matters.
   const syncRecoveryRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!syncSettingsLoaded || !hasBacking || !tabData) return;
+    // A cut goes by the song's map, and this tab isn't the song's.
+    if (cutSync || !syncSettingsLoaded || !hasBacking || !tabData) return;
     if (syncRecoveryRef.current === songId) return;
     syncRecoveryRef.current = songId;
     void recoverAlignment(songId, () => base64ToBytes(tabData));
-  }, [songId, tabData, hasBacking, syncSettingsLoaded]);
+  }, [songId, tabData, hasBacking, syncSettingsLoaded, cutSync]);
 
   // Alignment progress reaches the UI through the same message channel as the
   // manual controls, so whichever acted last is what the panel shows.
@@ -1515,6 +1510,8 @@ export function AlphaTabPlayer({
   const [recordOptionsOpen, setRecordOptionsOpen] = useState(false);
   /** Record was pressed and the input wouldn't open. */
   const [recordFailed, setRecordFailed] = useState(false);
+  /** A session was asked for: everything is recorded until it is stopped. See docs/sessions.md. */
+  const [sessionOn, setSessionOn] = useState(false);
   const tuningMidi = useMemo(() => {
     const staff = apiRef.current?.score?.tracks?.[selectedTrack]?.staves?.[0];
     const t: number[] = staff?.tuning ?? [];
@@ -1543,6 +1540,7 @@ export function AlphaTabPlayer({
     enabled: playAlongOn,
     recording: recordArmed,
     songId,
+    onSong: cut && ((rec) => recordingOnSong(rec, cut)),
     cameraRef,
     prepare: setupOpen,
     tabData,
@@ -1572,7 +1570,15 @@ export function AlphaTabPlayer({
   usePracticeTime({ key: `song:${songId}`, input: pa.input, inputLive: pa.inputStatus === "live", playing });
 
   // Reviewing a take: hearing back what was just played.
-  const takePlayer = useTakePlayer(backingAudioRef, synthTone, songFileUrl);
+  const takePlayer = useTakePlayer(backingAudioRef, synthTone, songFileUrl, cut && wholeSongUrl);
+  const noBass = useNoBassSwitch({
+    songId,
+    audioRef: backingAudioRef,
+    isPlaying: () => backingAudioRef.current?.paused === false,
+    pause: () => apiRef.current?.pause(),
+    resume: () => apiRef.current?.play(),
+    instead: cut?.noBass,
+  });
   const [reviewId, setReviewId] = useState<number | null>(null);
   const [reviewNote, setReviewNote] = useState<TakeNote | null>(null);
   const [listenMode, setListenMode] = useState<ListenMode>("bass");
@@ -1605,6 +1611,7 @@ export function AlphaTabPlayer({
   const takeAnalyses = useTakeAnalyses(pa.takes);
   const reviewPlayhead = usePlayhead(takePlayer.position, takePlayer.sounding !== null);
   const router = useRouter();
+  const { cuts } = useCutsDoc(songId).doc;
   // The take that ended the coach's current attempt, and how it sounded.
   const attemptTake = pa.attempt ? pa.takes.find((t) => t.attemptId === pa.attempt!.id) : undefined;
   const attemptAnalysis = attemptTake ? takeAnalyses.get(attemptTake.id) : undefined;
@@ -1638,7 +1645,7 @@ export function AlphaTabPlayer({
           songId,
           bpm: heard ?? first.meta.bpm * rate,
           speedPercent: Math.round(rate * 100),
-          bars: take.bars,
+          bars: cut ? barsInSong(cut.songBars, take.bars) : take.bars,
           title: songInfo?.title ?? heading.title,
         }),
       );
@@ -1668,8 +1675,9 @@ export function AlphaTabPlayer({
 
   const coachContext = useMemo<CoachContext>(
     () => ({
-      songId,
-      song: { title: songInfo?.title ?? heading.title, artist: songInfo?.artist ?? "" },
+      // Its bars are numbered differently, so the song's history would mislead.
+      songId: cut ? `${songId} ${cut.id}` : songId,
+      song: { title: (songInfo?.title ?? heading.title) + (cut ? ` (a shorter cut, “${cut.name}”)` : ""), artist: songInfo?.artist ?? "" },
       track: pa.trackInfo,
       sync: syncMap?.diagnostics
         ? { method: syncMap.diagnostics.method, suspectRegions: syncMap.diagnostics.suspectRegions }
@@ -1680,7 +1688,7 @@ export function AlphaTabPlayer({
     }),
     // deviceKey reads the live device; the settings object changes when it does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [songId, songInfo?.title, songInfo?.artist, heading.title, pa.trackInfo, syncMap, pa.settings],
+    [songId, cut?.id, cut?.name, songInfo?.title, songInfo?.artist, heading.title, pa.trackInfo, syncMap, pa.settings],
   );
 
   /** A coach button: only ever runs on the player's click. */
@@ -1713,11 +1721,11 @@ export function AlphaTabPlayer({
   // Release the input once play along and Record are off and the setup and
   // Record's menu are closed. A moment later, so a take that just stopped gets its last note.
   useEffect(() => {
-    if (playAlongOn || setupOpen || recordArmed || recordOptionsOpen || pa.inputStatus !== "live") return;
+    if (playAlongOn || setupOpen || recordArmed || recordOptionsOpen || sessionOn || pa.inputStatus !== "live") return;
     const t = setTimeout(() => void pa.closeInput(), 1500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playAlongOn, setupOpen, recordArmed, recordOptionsOpen, pa.inputStatus]);
+  }, [playAlongOn, setupOpen, recordArmed, recordOptionsOpen, sessionOn, pa.inputStatus]);
   // Record's menu shows the input's level, so it opens the input. Not before
   // setup, which is where the browser's permission is asked for.
   useEffect(() => {
@@ -1729,17 +1737,48 @@ export function AlphaTabPlayer({
   // is open so you can line yourself up. It stays on a moment after, so the
   // take that just stopped gets its last frames.
   const videoOn = pa.settings.recordVideo;
-  const cameraWanted = recordArmed || recordOptionsOpen;
+  const cameraWanted = recordArmed || recordOptionsOpen || sessionOn;
   const [cameraLinger, setCameraLinger] = useState(false);
+  /** Turned up when a session asks for a camera that went away. */
+  const [cameraTries, setCameraTries] = useState(0);
   useEffect(() => {
     if (cameraWanted) return setCameraLinger(true);
     const t = setTimeout(() => setCameraLinger(false), 1500);
     return () => clearTimeout(t);
   }, [cameraWanted]);
-  const camera = useCamera(videoOn && (cameraWanted || cameraLinger), pa.settings.videoQuality);
+  const camera = useCamera(videoOn && (cameraWanted || cameraLinger), pa.settings.videoQuality, cameraTries);
   cameraRef.current = camera.stream;
 
-  useWakeLock(playing || countingIn || recordArmed);
+  // It begins once the input is open, and goes on when the input is lost.
+  const [sessionBegun, setSessionBegun] = useState(false);
+  const stopSession = useCallback(() => setSessionOn(false), []);
+  useEffect(() => {
+    if (!sessionOn) return setSessionBegun(false);
+    if (sessionBegun || pa.unknownInput) return;
+    if (pa.inputStatus === "live") {
+      if (pa.settings.recordInputs.length === 0) pa.rememberInput();
+      setSessionBegun(true);
+    } else if (pa.inputStatus === "error") {
+      setSessionOn(false);
+      setRecordFailed(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionOn, sessionBegun, pa.inputStatus, pa.unknownInput]);
+  // It is of one song.
+  useEffect(() => stopSession, [songId, stopSession]);
+  const session = useSessionRecorder({
+    on: sessionOn && sessionBegun,
+    inputOk: !pa.unknownInput,
+    input: pa.input,
+    audioRef: backingAudioRef,
+    camera: camera.stream,
+    latencySec: pa.latencySec,
+    song: { id: songId, title: takeTitle, track: selectedTrack, places: cut?.places },
+    onStopped: stopSession,
+  });
+  const markSession = session.mark;
+
+  useWakeLock(playing || countingIn || recordArmed || sessionOn);
 
   /** Record was pressed and playback hasn't been started for it yet. */
   const recordStartPending = useRef(false);
@@ -1762,6 +1801,15 @@ export function AlphaTabPlayer({
     setRecordOptionsOpen(false);
     recordStartPending.current = true;
     setRecordArmed(true);
+    if (pa.inputStatus !== "live" && pa.inputStatus !== "starting") void pa.openInput();
+  };
+
+  const beginSession = () => {
+    unlockAudio();
+    setRecordFailed(false);
+    setRecordOptionsOpen(false);
+    session.dismiss();
+    setSessionOn(true);
     if (pa.inputStatus !== "live" && pa.inputStatus !== "starting") void pa.openInput();
   };
 
@@ -1794,7 +1842,8 @@ export function AlphaTabPlayer({
       }
       return stopRecording();
     }
-    if (controlsDisabled || !hasBacking) return;
+    // It is being recorded already.
+    if (controlsDisabled || !hasBacking || sessionOn) return;
     // One press once it has been set up. The first time, setup comes first.
     if (recordNeedsSetup) openRecordSetup();
     else beginRecording();
@@ -1886,6 +1935,12 @@ export function AlphaTabPlayer({
       setSetupPurpose("play-along");
       setSetupOpen(true);
     }
+  }
+
+  /** From the part menu, whose parts are the whole song's. */
+  function openWholeSong(index: number) {
+    setPreferredTrackIndex(songId, index);
+    router.push(`/player/${encodeURIComponent(songId)}`);
   }
 
   function selectTrack(index: number) {
@@ -2010,6 +2065,11 @@ export function AlphaTabPlayer({
           e.preventDefault();
           adjustSpeed("faster");
           return;
+        case "KeyM":
+          if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+          // Nothing to do without a session.
+          markSession();
+          return;
         default:
           return;
       }
@@ -2017,7 +2077,7 @@ export function AlphaTabPlayer({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [controlsDisabled, togglePlay, stop, adjustSpeed]);
+  }, [controlsDisabled, togglePlay, stop, adjustSpeed, markSession]);
 
   const overlayVisible =
     status === "error" ||
@@ -2049,25 +2109,10 @@ export function AlphaTabPlayer({
   const seekProgress =
     durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
 
-  // alphaTab prints with the on-screen colours, so a dark sheet would come out
-  // as pale ink on white paper.
   function printScore() {
     const alphaTab = alphaTabRef.current;
     if (!alphaTab) return;
-    const onPaper = resolveScoreColors(scoreAppearance, false);
-    const color = (hex: string) => alphaTab.model.Color.fromJson(hex);
-    apiRef.current?.print(undefined, {
-      display: {
-        resources: {
-          mainGlyphColor: color(onPaper.inkColor),
-          secondaryGlyphColor: color(onPaper.inkColor),
-          scoreInfoColor: color(onPaper.inkColor),
-          staffLineColor: color(onPaper.staffLineColor),
-          barSeparatorColor: color(onPaper.staffLineColor),
-          barNumberColor: color(onPaper.barNumberColor),
-        },
-      },
-    });
+    apiRef.current?.print(undefined, paperSettings(alphaTab, resolveScoreColors(scoreAppearance, false)));
   }
 
   const seekTo = (input: HTMLInputElement) => {
@@ -2116,15 +2161,15 @@ export function AlphaTabPlayer({
             songId={songId}
             {...heading}
             view="score"
+            cutId={cut?.id}
             leading={
               trackNames.length > 0 && (
-                <Select
-                  variant="glass"
-                  aria-label="Part"
-                  value={selectedTrack}
-                  onChange={selectTrack}
-                  options={trackNames.map((label, value) => ({ value, label }))}
-                  className="hidden md:inline-flex [&>button]:h-12"
+                <PartMenu
+                  trackNames={trackNames}
+                  cuts={cuts}
+                  shown={cut ? { cutId: cut.id } : { track: selectedTrack }}
+                  onTrack={cut ? openWholeSong : selectTrack}
+                  onCut={(id) => router.push(cutHref(songId, id))}
                 />
               )
             }
@@ -2266,14 +2311,21 @@ export function AlphaTabPlayer({
               playAlongOn && "top-[calc(env(safe-area-inset-top)+148px)]",
             )}
           >
-            <AlignmentStatus
-              songId={songId}
-              syncSource={syncSource}
-              waiting={overlayVisible}
-              onRetry={() => void handleDtwAlign()}
-            />
+            {!cut ? (
+              <AlignmentStatus
+                songId={songId}
+                syncSource={syncSource}
+                waiting={overlayVisible}
+                onRetry={() => void handleDtwAlign()}
+              />
+            ) : cut.guessed && !overlayVisible ? (
+              <p role="status" className="glass max-w-md rounded-xl px-4 py-2.5 text-sm">
+                This song isn’t lined up with its recording yet, so the cut can be off. Open the whole song to line it up.
+              </p>
+            ) : null}
             {/* Without a sign of damage, only a doubtful sync makes it worth asking. */}
             {damage &&
+              !cut &&
               songInfo &&
               (lookingForTab || (!overlayVisible && (damage !== "unknown" || syncInDoubt))) && (
                 <TabDamageNotice
@@ -2307,12 +2359,31 @@ export function AlphaTabPlayer({
         {/* A glass capsule over the score; on a phone two rows, scrubber first,
             with the buttons under the thumb. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 px-2 md:bottom-5 md:px-5">
-          {recordArmed && !recordOptionsOpen && pa.inputStatus === "live" && (
+          {(recordArmed || sessionOn) && !recordOptionsOpen && pa.inputStatus === "live" && (
             <div className="mx-auto max-w-[1040px]">
               <TooLoudWarning input={pa.input} />
             </div>
           )}
-          {(recordOptionsOpen || recordFailed || (recordArmed && pa.unknownInput)) && (
+          {/* On the left: Play Along's sheets come up on the right. */}
+          {sessionOn && (session.running || !pa.unknownInput) && (
+            <div className="mx-auto mb-3 flex max-w-[1040px]">
+              <SessionBar
+                session={session}
+                waiting={!session.running}
+                inputError={session.running && pa.inputStatus === "error" ? (pa.inputError?.message ?? "The input isn’t working.") : null}
+                cameraError={videoOn ? camera.error : null}
+                onReconnect={() => void pa.openInput()}
+                onCamera={() => setCameraTries((n) => n + 1)}
+                onStop={stopSession}
+              />
+            </div>
+          )}
+          {session.ended && !sessionOn && !recordArmed && !recordOptionsOpen && !recordFailed && (
+            <div className="mx-auto mb-3 flex max-w-[1040px]">
+              <SessionSaved ended={session.ended} onClose={session.dismiss} />
+            </div>
+          )}
+          {(recordOptionsOpen || recordFailed || ((recordArmed || sessionOn) && pa.unknownInput)) && (
             <div className="mx-auto mb-3 flex max-w-[1040px] justify-end">
               {recordOptionsOpen ? (
                 <RecordOptions
@@ -2322,6 +2393,7 @@ export function AlphaTabPlayer({
                   camera={camera}
                   onVideo={() => pa.updateSettings({ recordVideo: !videoOn })}
                   onChangeInput={openRecordSetup}
+                  onSession={beginSession}
                   onClose={() => setRecordOptionsOpen(false)}
                 />
               ) : recordFailed ? (
@@ -2336,11 +2408,15 @@ export function AlphaTabPlayer({
               ) : (
                 <RecordNotice
                   title={`This would record from ${pa.unknownInput}`}
-                  detail="That isn’t the input you set up. If your interface is unplugged, plug it in and press Record again."
+                  detail={
+                    session.running
+                      ? "That isn’t the input you set up. Your session is waiting: plug your interface in and choose it again."
+                      : "That isn’t the input you set up. If your interface is unplugged, plug it in and press Record again."
+                  }
                   action="Record anyway"
                   onAction={pa.acceptInput}
                   onChangeInput={openRecordSetup}
-                  onClose={toggleRecord}
+                  onClose={session.running ? () => void pa.closeInput() : sessionOn ? stopSession : toggleRecord}
                 />
               )}
             </div>
@@ -2423,14 +2499,16 @@ export function AlphaTabPlayer({
                         : "Record your bass with the song"
                 }
                 title={
-                  !hasBacking
-                    ? "Record needs the song’s recording"
-                    : recState === "error"
-                      ? (pa.inputError?.message ?? "Record")
-                      : "Record"
+                  sessionOn
+                    ? "The whole session is recording"
+                    : !hasBacking
+                      ? "Record needs the song’s recording"
+                      : recState === "error"
+                        ? (pa.inputError?.message ?? "Record")
+                        : "Record"
                 }
                 aria-pressed={recordArmed}
-                disabled={!recordArmed && (controlsDisabled || !hasBacking)}
+                disabled={!recordArmed && (controlsDisabled || !hasBacking || sessionOn)}
                 className={cn(
                   "px-3 md:-mr-1.5",
                   recordArmed && "bg-accent text-paper hover:bg-accent/90",
@@ -2462,7 +2540,7 @@ export function AlphaTabPlayer({
                 aria-label="Recording options"
                 title="Recording options"
                 aria-expanded={recordOptionsOpen}
-                disabled={recordArmed || controlsDisabled || !hasBacking}
+                disabled={recordArmed || sessionOn || controlsDisabled || !hasBacking}
                 className={cn("hidden w-8 md:inline-flex", recordOptionsOpen && "bg-ink/[0.09]")}
                 onClick={() => {
                   unlockAudio();
@@ -2569,6 +2647,8 @@ export function AlphaTabPlayer({
             countInEnabled={countInEnabled}
             diagOpen={diagEnabled && diagOpen}
             hidden={reviewing !== null}
+            // On a phone it would cover the session's bar, or what says it was saved.
+            className={sessionOn ? "max-md:mb-[4.5rem]" : session.ended ? "max-md:mb-40" : undefined}
             coach={coachContext}
             sound={attemptSound}
             soundPending={pa.attempt !== null && !attemptAnalysis}
@@ -2620,6 +2700,8 @@ export function AlphaTabPlayer({
             onAutoAlign={handleAutoAlign}
             autoAligning={autoAligning}
             hasBacking={hasBacking}
+            canMoveTab={!cut}
+            noBass={noBass.available && hasBacking ? noBass : undefined}
             backing={backingVol}
             backingMuted={backingMuted}
             onBacking={setBackingVol}
@@ -2645,7 +2727,7 @@ export function AlphaTabPlayer({
                 setMixerOpen(false);
                 setRecordingsOpen(true);
               },
-              onOptions: hasBacking
+              onOptions: hasBacking && !sessionOn
                 ? () => {
                     unlockAudio();
                     setMixerOpen(false);
@@ -2686,11 +2768,12 @@ export function AlphaTabPlayer({
       </AnimatePresence>
 
       {/* Recording on camera: a small picture to stay in frame. */}
-      {recordArmed && !pa.unknownInput && camera.stream && (
+      {(recordArmed || sessionOn) && !pa.unknownInput && camera.stream && (
         <div
           className={cn(
-            "pointer-events-none fixed bottom-28 right-4 z-30 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule",
-            panelOpen && "md:right-[372px]",
+            "pointer-events-none fixed z-30 overflow-hidden rounded-lg shadow-lg ring-1 ring-rule",
+            sessionOn ? "bottom-[15.5rem] left-4 md:bottom-44" : "bottom-28 right-4",
+            panelOpen && !sessionOn && "md:right-[372px]",
           )}
         >
           <LivePreview stream={camera.stream} className="rounded-none" wide="w-40 md:w-56" tall="h-44" />
@@ -2733,8 +2816,9 @@ export function AlphaTabPlayer({
         onStart={() => {
           setSetupOpen(false);
           pa.rememberInput();
-          if (setupPurpose === "record") beginRecording();
-          else setPlayAlongOn(true);
+          if (setupPurpose !== "record") setPlayAlongOn(true);
+          // A session waiting for its input goes on by itself.
+          else if (!sessionOn) beginRecording();
         }}
       />
 

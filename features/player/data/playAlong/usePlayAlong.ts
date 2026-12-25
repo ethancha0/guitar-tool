@@ -99,6 +99,8 @@ interface Args {
   enabled: boolean;
   /** Recordings are kept on this device per song and part. */
   songId?: string;
+  /** Turns a recording over a cut into one of the song, before it is kept. */
+  onSong?: (rec: Recording) => Recording;
   /** The camera, when Record video is on: each recording gets a clip. */
   cameraRef?: { readonly current: MediaStream | null };
   /**
@@ -431,7 +433,9 @@ export function usePlayAlong(a: Args) {
    */
   const keepRecording = useCallback(
     async (pass: number, sound: TakeAudio, scored: Take | null, video?: Promise<VideoClip | null>) => {
-      recordingCountRef.current += 1;
+      // Clips saved from a session, in another tab, take numbers too.
+      const known = takeStore()?.lastNumber(partRef.current.songId ?? "", partRef.current.track) ?? 0;
+      recordingCountRef.current = Math.max(recordingCountRef.current, known) + 1;
       const id = --recordingIdRef.current;
       const number = recordingCountRef.current;
       const notesNow = notesRef.current;
@@ -440,7 +444,8 @@ export function usePlayAlong(a: Args) {
       const clip = video ? await video : null;
       // The song or part changed while the camera was stopping.
       if (partRef.current.songId !== part.songId || partRef.current.track !== part.track) return;
-      const rec = makeRecording(id, number, pass, sound, notesNow, scored);
+      const made = makeRecording(id, number, pass, sound, notesNow, scored);
+      const rec = args.current.onSong?.(made) ?? made;
       rec.recordedAt = recordedAt;
       if (clip) {
         rec.video = { blob: clip.blob, mimeType: clip.mimeType, startSec: videoStartSec(clip, sound) };

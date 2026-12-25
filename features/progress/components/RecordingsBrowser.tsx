@@ -17,6 +17,7 @@ import { folderLibrary, useFolder } from "@/features/player/data/playAlong/folde
 import type { FolderState } from "@/features/player/data/playAlong/folderLibrary";
 import { formatBytes, groupBySong, type RecordingMeta } from "@/features/player/data/playAlong/recordingIndex";
 import { formatSec, recordingName } from "@/features/player/data/playAlong/recordings";
+import { SessionList } from "@/features/sessions/components/SessionList";
 import { cn } from "@/lib/cn";
 import { thisDevice } from "@/lib/device";
 import { findTake, isKind, matchesSearch, sortTakes, type TakeKind, type TakeSort } from "../data/recordingSearch";
@@ -210,6 +211,8 @@ export function RecordingsBrowser() {
           The takes in this browser couldn’t be read. Reload to try again.
         </p>
       )}
+
+      <SessionList songId={songId} titleOf={(id) => titles.get(id) ?? ""} />
 
       {!takes.length ? (
         // A folder that isn’t open may well hold some.

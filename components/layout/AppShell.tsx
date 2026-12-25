@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { TopBar } from "./TopBar";
 
 /** Routes that take the whole window and draw their own `SongBar`. */
-const IMMERSIVE = ["/player/", "/practice/", "/progress/recordings/edit"];
+const IMMERSIVE = ["/player/", "/practice/", "/cuts/", "/progress/recordings/edit", "/progress/recordings/session"];
 
 /** Pages with columns of their own, which use more of a large screen. */
 const WIDE = ["/progress/recordings"];

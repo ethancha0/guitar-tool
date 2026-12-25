@@ -1,10 +1,12 @@
 "use client";
 
+import { moveSongCuts } from "@/features/cuts/data/cutsStore";
 import {
   deleteBackingAudio,
   getBackingAudio,
   putBackingAudio,
 } from "@/features/player/data/audioStore";
+import { moveNoBass } from "@/features/player/data/noBass";
 import { queueAlignment } from "@/features/player/data/alignmentQueue";
 import {
   addImportedSong,
@@ -85,6 +87,12 @@ export async function saveSongToAccount(songId: string): Promise<string> {
   }
   const track = getPreferredTrackIndex(songId);
   if (track !== undefined) setPreferredTrackIndex(id, track);
+
+  moveSongCuts(songId, id);
+  // From one place in this browser to another. It is never uploaded.
+  await moveNoBass(songId, id).catch((err) =>
+    console.error("[saveSongToAccount] could not move the no-bass track", err),
+  );
 
   removeImportedSong(songId);
   await deleteBackingAudio(songId).catch((err) =>

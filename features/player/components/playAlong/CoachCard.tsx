@@ -64,6 +64,7 @@ export function CoachCard({
   countInEnabled,
   diagOpen,
   hidden,
+  className,
   coach,
   onOpenSetup,
   onAction,
@@ -82,6 +83,7 @@ export function CoachCard({
   diagOpen: boolean;
   /** Out of the way while notes on the score are being tapped; the chat is kept. */
   hidden: boolean;
+  className?: string;
   coach: CoachContext;
   onOpenSetup: () => void;
   onAction: (a: CoachAction) => void;
@@ -221,6 +223,7 @@ export function CoachCard({
         "pointer-events-none absolute inset-x-2 bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+124px)] z-30 flex justify-end",
         "md:inset-x-auto md:bottom-[104px] md:right-5 md:w-[380px]",
         diagOpen && "md:right-[340px]",
+        className,
       )}
     >
       {collapsed ? (

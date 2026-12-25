@@ -143,7 +143,7 @@ export function useRecordingPlayer(o: {
     const kind = samples === rec.samples ? "raw" : "clean";
     download(
       new Blob([encodeWav([file.samples], rec.sampleRate)], { type: "audio/wav" }),
-      `${fileBase(rec)} (${kind})${barsText(rec)}${file.aligned ? "" : " (slowed)"}.wav`,
+      `${fileBase(rec)} (${kind})${barsText(rec)}${file.aligned || rec.jumps ? "" : " (slowed)"}.wav`,
     );
   }
 

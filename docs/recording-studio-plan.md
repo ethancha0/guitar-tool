@@ -9,7 +9,7 @@ and Editor. The library, viewer, editor with tone, Mac folder and phone screens 
 
 **Status:** step 1 built on 2026-12-23, step 2 on 2026-12-24. **Next: the real bass
 check below.** Step 8, step 3 and most of step 4 built on 2026-12-25, still to be tried
-on a real Mac. Steps 5 to 7 not started. The goal, from the owner on 2026-12-24:
+on a real Mac. Steps 5 and 6 became whole sessions, built the same day. Step 7 not started. The goal, from the owner on 2026-12-24:
 stop needing GarageBand, for bass and guitar, picture and sound.
 
 ## What you get
@@ -19,7 +19,7 @@ stop needing GarageBand, for bass and guitar, picture and sound.
 3. An editor: see the song and bass waves, keep the good parts of a long recording,
    trim, cut the middle out, set volumes, line them up.
 4. Save the mix, the bass, separate tracks, or a 1080p video.
-5. Always listening: clip any length from the last 5 seconds to 5 minutes.
+5. Whole sessions: record everything you play, up to 3 hours, and pick clips from it after.
 6. Clips with video.
 7. Tone settings for bass and guitar, like the ones used in GarageBand now.
 8. Recordings kept as normal files in a folder on the Mac, with a library to find
@@ -36,8 +36,7 @@ stop needing GarageBand, for bass and guitar, picture and sound.
 | 3. Editor (built) | Large | Medium | 2 |
 | 7. Tone for bass and guitar | Large | High | 2, the bass check; best right after 3 |
 | 4. Saving the mix and 1080p video (built, except Record video's own Save) | Large | High | 3 |
-| 5. Always listening and Clip (sound) | Large | High | 2; Edit button needs 3 |
-| 6. Clips with video | Medium | High | 4, 5 |
+| 5 and 6. Whole sessions, and clips with video (built) | Large | High | 3, 4 |
 
 Each step works on its own and is its own commit, with its tests and docs.
 
@@ -54,8 +53,6 @@ one's pull request will show its changes too.
 - **Samples are 32-bit float in the app** (`Float32Array`), 24-bit in saved WAVs.
   The browser already hands us float; 16-bit is our own rounding. About 11.5 MB a
   minute at 48 kHz, up from 5.8.
-- **Always listening keeps 5 minutes.** One constant, `KEEP_SEC`, easy to change.
-  About 58 MB for the bass. Off by default, and nothing is saved until Save clip.
 - **A normal take still never spans a jump.** Only clips can, and they carry the
   list of jumps with them.
 - **Clips are not scored.** They're for keeping a good moment; Play Along scores.
@@ -247,53 +244,9 @@ Safari, a real bass with Line up for me, and how a slowed song sounds.
 **Watch for:** the camera's own delay isn't measured today. If a clap test shows a steady
 gap, add a fixed correction.
 
-## 5. Always listening and Clip (sound)
+## 5 and 6. Whole sessions, and clips from them (built)
 
-- **New `rollingTake.ts` (pure):** keeps the last `KEEP_SEC` of bass, reusing
-  `SampleLog` from `takeRecorder.ts`, and every play, pause, seek, loop and speed
-  change in that time. Unlike a take, a jump doesn't end it.
-- **New `useListening.ts`:** feeds it from the one open input, and keeps that input
-  open while Always listening is on. It only listens to the player; the existing
-  take effects in `usePlayAlong.ts` don't change.
-- **Jumps.** New pure `songSegments(clip)`: which part of the song goes under which
-  part of the clip, with gaps where it was paused. `recordings.ts` (`songAt`),
-  `useTakePlayer.ts` and `mixRender.ts` use it. A normal take is one segment.
-- **Clip panel** (`ClipPanel.tsx`), as on the Clip board: song and bass waves, a
-  handle from 0:05 to 5:00, buttons for 30 sec, 1 min and 2 min, Save clip, Edit.
-  Buttons longer than what's been kept so far are off. The wave is frozen while
-  the panel is open, so the handle doesn't move under you.
-- **Saved clips** land in Recordings as normal ones, marked "Clip". Older sound
-  outside the clip is not saved.
-- **It empties** when you change song or part, turn it off, or leave the page.
-- **Always visible:** "Listening, 2:14 kept" at the top while it's on.
-
-**Tests:** old sound is dropped at 5 minutes; a clip across a loop, a seek, a pause
-and a speed change puts the song in the right place each time; a clip longer than
-what's kept; input unplugged and back.
-
-**Done when:** loop 4 bars five times, clip 2 minutes, and the bass sits on the
-song in every pass, by ear and in Close up.
-
-**Watch for:**
-
-- Clips with jumps can be mixed directly: `songOnTake.ts` already takes several markers.
-  The song may skip for a moment at each jump.
-- Leaving it on for an hour must not grow memory. Check it.
-
-## 6. Clips with video
-
-- **New `rollingVideo.ts`:** compress the camera as it runs (WebCodecs), with a key
-  frame every 2 s, and drop what's older than 5 minutes. Save clip packs what's
-  left into an MP4 without compressing again.
-- **Why not the current recorder:** its files can't have their start cut off, so
-  keeping "the last 5 minutes" would mean keeping up to 10.
-- **Memory:** about 375 MB for 5 minutes at 10 Mbit/s. If that's too much on the
-  real machine, keep 2 minutes of video and 5 of sound, and say so in the panel.
-- **Other browsers:** where this isn't supported, clips are sound only and the
-  panel says so.
-
-**Done when:** 30 minutes of listening with the camera on, with no stutter in the
-song or the score, then a 5-minute clip that stays in sync to the end.
+Instead of keeping only the last 5 minutes: [sessions.md](sessions.md).
 
 ## 7. Tone for bass and guitar
 

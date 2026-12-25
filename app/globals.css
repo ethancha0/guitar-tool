@@ -38,6 +38,10 @@
   --mark-yellow: 138 97 0;
   --mark-pink: 168 28 120;
 
+  /* Blocks of a song's sections (the cuts page). Each brings its own hue. */
+  --section-l: 0.88;
+  --section-c: 0.075;
+
   /* Practice heatmap: one hue, more ink for longer. Checked as an ordered ramp
      against --paper in both themes; see docs/practice-history.md. */
   --heat-1: 132 185 243;
@@ -96,6 +100,9 @@
   --mark-mint: 111 224 184;
   --mark-yellow: 255 212 94;
   --mark-pink: 255 134 203;
+
+  --section-l: 0.42;
+  --section-c: 0.075;
 
   --heat-1: 23 87 172;
   --heat-2: 51 140 237;

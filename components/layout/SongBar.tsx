@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Music, Scissors } from "lucide-react";
 import { buttonVariants } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 
@@ -25,6 +25,7 @@ export function SongBar({
   subtitle,
   mobileSubtitle,
   view,
+  cutId,
   leading,
   actions,
 }: {
@@ -32,13 +33,17 @@ export function SongBar({
   title: string;
   subtitle: string;
   mobileSubtitle?: string;
-  view: View;
+  /** Which of the switch's two pages this is. None on the cuts page, so neither is lit. */
+  view?: View;
+  /** The cut in the player, so the cuts page opens on it. */
+  cutId?: string;
   leading?: React.ReactNode;
   /** Icon buttons, drawn together in one glass capsule. */
   actions?: React.ReactNode;
 }) {
+  const cutsHref = `/cuts/${encodeURIComponent(songId)}${cutId ? `?cut=${encodeURIComponent(cutId)}` : ""}`;
   return (
-    <header className="relative z-20 grid shrink-0 grid-cols-[48px_minmax(0,1fr)_48px] items-center gap-3 px-3 pb-2 pt-[calc(env(safe-area-inset-top)+10px)] md:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] md:px-5 md:pt-3">
+    <header className="relative z-20 grid shrink-0 grid-cols-[48px_minmax(0,1fr)_48px] items-center gap-3 px-3 pb-2 pt-[calc(env(safe-area-inset-top)+10px)] md:grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] md:px-5 md:pt-3">
       <div className="flex min-w-0 items-center gap-2.5">
         <Link
           href="/library"
@@ -69,11 +74,29 @@ export function SongBar({
         </p>
       </div>
 
+      {/* On a phone there is room for one: the cuts, or the way back from them. */}
+      <Link
+        href={view ? cutsHref : `/player/${encodeURIComponent(songId)}`}
+        aria-label={view ? "Cuts of this song" : "Whole song"}
+        className={buttonVariants({ variant: "glass", size: "icon", className: "h-12 w-12 md:hidden" })}
+      >
+        {view ? <Scissors className="h-5 w-5" strokeWidth={2} /> : <Music className="h-5 w-5" strokeWidth={2} />}
+      </Link>
+
       <div className="hidden items-center justify-end gap-2.5 md:flex">
         {actions && (
           <div className="glass flex h-12 items-center rounded-full px-0.5">
             {actions}
           </div>
+        )}
+        {view && (
+          <Link
+            href={cutsHref}
+            title={cutId ? "Edit this cut" : "Make a shorter version of this song"}
+            className={buttonVariants({ variant: "glass", className: "h-12 px-[18px] text-sm font-semibold" })}
+          >
+            {cutId ? "Edit cut" : "Cuts"}
+          </Link>
         )}
         <Link
           href={`/coach?song=${encodeURIComponent(songId)}`}
@@ -92,8 +115,8 @@ export function SongBar({
  * Segmented control between the two pages. The thumb slides on the click rather
  * than waiting for the next page, which can take a moment to load.
  */
-function ViewSwitch({ songId, view }: { songId: string; view: View }) {
-  const [shown, setShown] = useState<View>(view);
+function ViewSwitch({ songId, view }: { songId: string; view?: View }) {
+  const [shown, setShown] = useState(view);
 
   return (
     <nav
@@ -105,6 +128,7 @@ function ViewSwitch({ songId, view }: { songId: string; view: View }) {
         className={cn(
           "absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-ink/10 transition-[translate] duration-500 [transition-timing-function:var(--spring-snappy)] motion-reduce:transition-none dark:bg-ink/[0.17]",
           shown === "practice" && "[translate:100%_0]",
+          !shown && "invisible",
         )}
       />
       {VIEWS.map(({ id, label, path }) => (

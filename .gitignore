@@ -12,3 +12,5 @@ next-env.d.ts
 /align/.cache
 # Trained on recordings that may not be shared (see docs/ai-coach-plan.md)
 /public/local-models
+# Tools and models the audio scripts install for themselves
+/scripts/mac-audio/.venv-*
