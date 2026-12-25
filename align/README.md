@@ -388,12 +388,12 @@ A song with no map runs straight from one anchor to the next instead
 | `diagnostics.refineBeatsLeftOut` | beats of the tab that the recording leaves out in the middle, as a TV-size opening does. In `points` they share 5 ms of the recording, and the player jumps over them |
 | `diagnostics.suspectRegions` | score-time spans that may be in the wrong place: they would match better some beats away (only on a map with more than 10% of those), or they lie between two jumps and match less than 0.17 by themselves |
 
-`align.py` **refuses** to emit a mapping when `refineMatch` is under 0.14, or
+`align.py` **refuses** to emit a mapping when `refineMatch` is under 0.16, or
 `refineElsewhereShare` over 0.25: a different song, or a very different version of it. It
 returns `status:"failed"` with `reason:"mismatch"`. The player keeps the previous map, or
 links to `/sync-debug/[songId]` for lining the song up by hand if there is none. Between
-0.14 and 0.17, and with suspect regions, the map is `low-confidence`. Of 234 pairings the
-right ones measured 0.189 or more, the wrong ones 0.111 or less.
+0.16 and 0.17, and with suspect regions, the map is `low-confidence`. Right pairings
+measured 0.189 or more, wrong ones 0.133 or less.
 
 ## Compare against the current method
 

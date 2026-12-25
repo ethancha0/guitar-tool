@@ -11,6 +11,7 @@ part of the app, and none of it holds a song.
 | `slakh.py` | How does the aligner do on 20 songs it was never tried on, with right and wrong tabs? |
 | `cut_song.py` | With part of the recording missing, are the notes on screen at least the ones played? |
 | `decoders.mjs`, `iphone-path.mjs` | Do the aligner and the player hear a file start together? What does `currentTime` mean when the song goes through the audio context? |
-| `*.test.ts` | Two devices, the GitHub job's scripts, Songsterr's repeats: `npx vitest run --config scripts/sync-review/vitest.config.mts` |
+| `*.test.ts` | The GitHub job's scripts, Songsterr's repeats: `npx vitest run --config scripts/sync-review/vitest.config.mts` |
 
-Seven of the tests fail on purpose. They say what should happen, and show faults that are still there.
+Two of the tests in `github-job.test.ts` fail on purpose. They say what should happen, and show red flag 7, which
+is still there. The ones with two devices became `features/player/data/twoDevices.test.ts`.

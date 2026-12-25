@@ -38,8 +38,8 @@ async function report(row: Row, error: object, between: (row: Row) => void) {
 }
 
 it("control: a failure is noted next to the map the song has", async () => {
-  const row = await report({ tab_path: "a", sync_map: { points: [1, 2] } }, { message: "No.", tabPath: "a" }, () => {});
-  expect(row.sync_map).toMatchObject({ points: [1, 2], lastRun: { message: "No." } });
+  const row = await report({ tab_path: "a", sync_map: { points: [1, 2] } }, { message: "No.", alignerVersion: 4, tabPath: "a" }, () => {});
+  expect(row.sync_map).toMatchObject({ points: [1, 2], lastRun: { message: "No.", alignerVersion: 4 } });
 });
 
 it("doesn't put the old tab's map back when the song gets another tab meanwhile", async () => {

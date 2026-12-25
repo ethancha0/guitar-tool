@@ -1,8 +1,10 @@
 # Review of the sync rebuild
 
 An independent check of [sync-handoff.md](sync-handoff.md), by a chat that didn't build it.
-2026-12-25, on `2cf7f55`. The app's code is unchanged. The tools are in
-[scripts/sync-review](../scripts/sync-review/README.md).
+2026-12-25, on `2cf7f55`. The tools are in [scripts/sync-review](../scripts/sync-review/README.md).
+
+**Red flags 1 to 5 were fixed afterwards, on the branch of this review.** What is said about them below
+is how they were found.
 
 **In short:** the lining up and the playback are as good as claimed, also on two real songs and 20
 made ones that nobody tuned it on. Claim 6 is wrong: with a song open on two devices, places set by
@@ -60,6 +62,8 @@ late at 75% and 27 at 50%. Only another way of slowing the song down can mend it
 
 ## Red flags, worst first
 
+1 to 5 are fixed. Also the last part of 7: setting a place no longer wipes a failure.
+
 | | What goes wrong | How often | Seen? | Smallest fix |
 | --- | --- | --- | --- | --- |
 | 1 | **Places set by hand are lost.** Phone and laptop both have the song open. You line up a place on the laptop, then one on the phone. The phone saves its whole copy, so the laptop's place is gone, on the laptop too once it is opened again. A newer map is put back to the old one in the same way | Whenever one device still has the song open from before | Yes, in a test with the real stores | `pushSyncMap`: always read the account first, not only while a run is out, keep the newer map, and merge the places. Removing a place needs a mark of its own |
@@ -84,12 +88,12 @@ whether the notes are right. `bench.py` hides nothing I could find.
 | | What the player gains | What it costs | How to tell that it worked |
 | --- | --- | --- | --- |
 | 1 Play the song through the audio context, decoded | Count-ins, jumps and the first beat of each loop exact, instead of up to 83 ms out. No guesses per machine | The largest: a time stretcher that sounds good, memory on phones, playing with the phone locked. Try it at full speed first, where no stretcher is needed | The lab's "a click as it starts or jumps" under 10 ms |
-| 2 Fix red flags 1, 3, 4, 5, 7 | Work by hand is safe, and bad maps are admitted | Small: a few dozen lines, no change to the aligner's sums. The new limit needs a new `ALIGNER_VERSION` only if it comes after the merge | The seven failing tests in `scripts/sync-review` pass |
+| 2 Fix red flags 1 to 5 (done) and 7 | Work by hand is safe, and bad maps are admitted | Small: a few dozen lines, no change to the aligner's sums. The new limit needs a new `ALIGNER_VERSION` only if it comes after the merge | `twoDevices.test.ts` passes, and the two failing tests in `scripts/sync-review` |
 | 3 Measure on your own laptop and phone | Shows if the numbers hold outside this cloud machine | An hour with you there: a page that plays clicks and records them through the microphone | Its numbers next to the lab's |
 | 4 A warning when a cut recording may show another time round | No confusion about bar numbers on TV sizes | Small to make, but it must not cry wolf: marking weak bars failed before | song A cut to TV size warns, the whole songs don't |
 | 5 Line up a repeat the tab lacks | Live and extended versions | Medium, in the aligner's hardest part | A new case in `stress.py` |
 
 ## What I would do
 
-Fix red flags 1 to 5 on the branch, merge, deploy the worker, and import one song from YouTube and one
+Merge, deploy the worker, and import one song from YouTube and one
 from Songsterr. Red flags 6 to 8 can wait. Improvement 1 is worth a trial of its own.

@@ -20,6 +20,7 @@ import { useAccount } from "@/lib/supabase/useAccount";
 type Status =
   | { kind: "running"; first: boolean }
   | { kind: "approximate"; reason: string; action: "retry" | "by-hand" | null }
+  | { kind: "refused" }
   | { kind: "low-confidence" }
   | { kind: "other-key"; semitones: number }
   | { kind: "left-out" };
@@ -116,6 +117,10 @@ export function AlignmentStatus({
               : "This song isn't aligned yet.")),
       action: byHand ? "by-hand" : canRun ? "retry" : null,
     };
+  } else if (syncSource === "dtw" && dtwReason === "mismatch" && !((places ?? 0) > 1)) {
+    // A newer check found that they don't fit, but the map from an older one is still
+    // what plays. Whoever has lined up places since has seen to it.
+    status = { kind: "refused" };
   } else if (syncSource === "dtw" && mapStatus === "low-confidence") {
     status = { kind: "low-confidence" };
   } else if (syncSource === "dtw" && semitones) {
@@ -143,6 +148,16 @@ export function AlignmentStatus({
             {status.first ? "Lining the tab up" : "Improving sync"} with the
             recording. Keep playing; it switches over when it&rsquo;s ready.
           </span>
+        </>
+      ) : status.kind === "refused" ? (
+        <>
+          <span className="min-w-0">
+            <span className="font-semibold text-accent">The timing may be wrong.</span>{" "}
+            <span className="text-ink-muted">
+              The tab and the recording don&rsquo;t seem to match.
+            </span>
+          </span>
+          <ByHandLink songId={songId}>Line up by hand</ByHandLink>
         </>
       ) : status.kind === "low-confidence" ? (
         <>

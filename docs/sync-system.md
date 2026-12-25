@@ -94,15 +94,20 @@ that shows them.
 | What | Where |
 | --- | --- |
 | The map, as `StoredSyncMap` (`songStore.ts`) | `songs.sync_map` in the account, and `localStorage` `learn-bass.audio-sync` under the song's id |
-| The last failed run: `lastRun` {state, message, reason, at, url} | In `songs.sync_map`, next to the map |
-| What this device knows of the run: `dtwStatus`, `dtwMessage`, `dtwReason`, `dtwQueuedAt`, `realignedFor`, `tab` | `learn-bass.audio-sync` only |
+| The last failed run: `lastRun` {state, message, reason, alignerVersion, at, url} | In `songs.sync_map`, next to the map |
+| What this device knows of the run: `dtwStatus`, `dtwMessage`, `dtwReason`, `dtwQueuedAt`, `realignedFor`, `tab`, and `accountPlaces`: the places the account had when it was last read | `learn-bass.audio-sync` only |
 | Tab and recording as imported | Bucket `song-files`. On the device: the recording in IndexedDB `learn-bass`, store `backing-audio`, and songs that aren't in the account in `localStorage` `learn-bass.imported-songs` |
 | Takes | IndexedDB `learn-bass-recordings`. `exactSong` marks those recorded to the WAV copy |
 
 In a map, `points` is what the aligner made and `anchors` are the places set by hand. They
-are kept apart, so a new run doesn't lose them. A second device with the song open can
-([review](sync-review.md)). `createdAt` is when it was solved, `updatedAt`
-when it was last edited. The newer of the two decides between two copies (`syncMapStamp`).
+are kept apart, so a new run doesn't lose them. `createdAt` is when it was solved, `updatedAt`
+when it was last edited. On opening a song, the copy that was edited last is taken
+(`syncMapStamp`).
+
+**Saving** (`pushSyncMap`) reads the account first. It keeps the map that was solved last, and
+changes only the places that were set, moved or removed on this device since `accountPlaces`
+(`mergePlaces`). So two devices can have a song open at once (`twoDevices.test.ts`). Without a
+connection nothing is saved, and the next edit or the next opening does it.
 
 ## The life of an alignment
 
@@ -118,7 +123,7 @@ when it was last edited. The newer of the two decides between two copies (`syncM
 | Outcome | `dtwStatus`, `dtwReason` | Tried again |
 | --- | --- | --- |
 | A map | `ready` | When `ALIGNER_VERSION` goes up |
-| Refused: the tab and the recording don't match | `failed`, `mismatch` | When `ALIGNER_VERSION` goes up, or by hand |
+| Refused: the tab and the recording don't match | `failed`, `mismatch`. With an older map `ready`, `mismatch`: it plays on, and the player says that it may be wrong | When `ALIGNER_VERSION` goes up, or by hand. Other devices believe `lastRun` and don't ask again |
 | Cut off: connection lost, time ran out | `failed`, `interrupted` | On the next open |
 | Never started: signed out, no token on the server | Not a failure. Only `dtwMessage` | On the next open |
 
@@ -193,8 +198,10 @@ const when = at.ctxTime + (map.scoreTimeToAudioTime(tabTime) - at.mediaTime) / a
 - **Takes** carry marks (`TakeMarker`): at this context time, that recording time was heard.
   Played back, the song is started where the marks say. Takes without `exactSong` were
   recorded to the mp3 itself, so they are played with the mp3 itself.
-- **The delay saved by calibration** is the input's alone. Its clicks play through an
-  `<audio>` element and are timed by an `AudioClock`, like the song.
+- **The delay saved by calibration** is what lies between the song's clock and a pluck on it.
+  Its clicks take the song's own path (`playLikeASong`) and are timed by an `AudioClock`, so on
+  an iPhone it holds the output's delay too. Drills and the coach play their clicks the same way.
+  `latencyClock` drops delays that were measured differently.
 
 ## Imports
 

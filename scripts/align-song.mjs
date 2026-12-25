@@ -195,7 +195,7 @@ try {
   if (doc.status === "failed" || !Array.isArray(doc.points) || doc.points.length < 2) {
     throw Object.assign(
       new Error(doc.message ?? "Alignment produced no usable mapping."),
-      { reason: doc.reason },
+      { reason: doc.reason, alignerVersion: doc.alignerVersion },
     );
   }
 
@@ -227,7 +227,12 @@ try {
   if (process.env.ALIGN_ERROR_FILE) {
     await writeFile(
       process.env.ALIGN_ERROR_FILE,
-      JSON.stringify({ message: err.message, reason: err.reason, tabPath: row?.tab_path }),
+      JSON.stringify({
+        message: err.message,
+        reason: err.reason,
+        alignerVersion: err.alignerVersion,
+        tabPath: row?.tab_path,
+      }),
     ).catch(() => {});
   }
   process.exitCode = 1;

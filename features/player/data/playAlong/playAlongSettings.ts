@@ -4,6 +4,7 @@
  * testable without a browser.
  */
 
+import { mediaVolumeIsSettable } from "@/features/player/data/audioEngine";
 import { DEFAULT_VIDEO_QUALITY, VIDEO_QUALITIES, type VideoQuality } from "./cameraQuality";
 import { DEFAULT_TIMING_WINDOW, TIMING_WINDOWS, type TimingWindow } from "./playAlongSession";
 import { DEFAULT_STOP_MODE, STOP_MODES, type StopMode } from "./stability";
@@ -68,9 +69,9 @@ export interface PlayAlongSettings {
    */
   latencyMs: Record<string, number>;
   /**
-   * Which clock the delays were measured with. Ones from before
-   * {@link LATENCY_CLOCK} include about 50 ms that the clock no longer adds, so
-   * they are dropped and the player is asked to measure again.
+   * Which clock the delays were measured with. Ones from another than
+   * {@link latencyClock} are off by a delay that scoring no longer has, so they
+   * are dropped and the player is asked to measure again.
    */
   latencyClock: number;
   /** Recordings play back with Clean bass on. */
@@ -85,7 +86,12 @@ export interface PlayAlongSettings {
   recordInputs: string[];
 }
 
-const LATENCY_CLOCK = 2;
+/**
+ * 2: the clock no longer adds about 50 ms.
+ * 3: on an iPhone, the clicks go through the audio context as songs do there. Elsewhere
+ * nothing changed, so what was measured there still counts.
+ */
+const latencyClock = () => (mediaVolumeIsSettable() ? 2 : 3);
 const CHANNEL_VERSION = 2;
 
 export const DEFAULT_PLAY_ALONG_SETTINGS: PlayAlongSettings = {
@@ -98,7 +104,9 @@ export const DEFAULT_PLAY_ALONG_SETTINGS: PlayAlongSettings = {
   quickTips: true,
   profile: EMPTY_PROFILE,
   latencyMs: {},
-  latencyClock: LATENCY_CLOCK,
+  get latencyClock() {
+    return latencyClock();
+  },
   cleanBass: true,
   recordingSongLevel: 0.55,
   recordVideo: false,
@@ -114,7 +122,7 @@ export function sanitizePlayAlongSettings(
 ): PlayAlongSettings {
   const latencyMs: Record<string, number> = {};
   if (
-    value?.latencyClock === LATENCY_CLOCK &&
+    value?.latencyClock === latencyClock() &&
     value.latencyMs &&
     typeof value.latencyMs === "object"
   ) {
@@ -148,7 +156,7 @@ export function sanitizePlayAlongSettings(
         : DEFAULT_PLAY_ALONG_SETTINGS.quickTips,
     profile: sanitizeProfile(value?.profile),
     latencyMs,
-    latencyClock: LATENCY_CLOCK,
+    latencyClock: latencyClock(),
     cleanBass:
       typeof value?.cleanBass === "boolean" ? value.cleanBass : DEFAULT_PLAY_ALONG_SETTINGS.cleanBass,
     recordingSongLevel:

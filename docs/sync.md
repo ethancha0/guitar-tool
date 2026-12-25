@@ -70,9 +70,6 @@ seven still lined up, two of them with about 4% of the beats out.
 | Swing is one delay for the whole song. A song that swings in parts, or in triplets, isn't followed | 5.5 |
 | An uploaded Guitar Pro file where two or more endings close the repeat plays them in the wrong order, because alphaTab does. Songsterr imports get around it (`closeEndingsOnce` in `gp7.ts`) | not planned |
 | For a third of a second after a start or a jump, synth and clicks go by how long the last ones took to be heard, which varies. That is up to 110 ms out, and the first beat of every loop falls in it | not planned |
-| With a song open on two devices, saving a place by hand on one wipes the places the other set, and can put an old map back | [review](sync-review.md), 1 |
-| A song that is refused is tried again on every new device. If it still has an older map, nothing says that it was refused | [review](sync-review.md), 3 and 5 |
-| On an iPhone, calibrating probably leaves scoring late, because the clicks don't go the way the song does. Seen in Chromium, not on an iPhone | [review](sync-review.md), 2 |
 
 Not checked: Safari, Firefox, iPhones, real Bluetooth, live songs, Songsterr, YouTube downloads.
 
@@ -105,8 +102,14 @@ Not checked: Safari, Firefox, iPhones, real Bluetooth, live songs, Songsterr, Yo
 - **Seconds in one tab mean nothing in another.** A song can get a new tab on any device,
   also while a run is out. So sync settings and saves name the tab they are for.
 - **A wrong map is worse than none.** Under `MATCH_LIMIT` (`align.py`) there is none. Right
-  songs match 0.19 or more, wrong ones up to 0.133, close to the limit of 0.14. Only beats with something of the tab
-  to hear count: a bass can rest for half a song. Before changing that, run `stress.py`.
+  songs match 0.189 or more, wrong ones up to 0.133, and the limit is 0.16. Only beats with
+  something of the tab to hear count: a bass can rest for half a song. Before changing that,
+  run `stress.py`.
+- **Save places through `pushSyncMap`,** which first reads what the account has. Another device
+  may have the song open, and writing this one's copy over it loses the places set there.
+- **Send any clicks that a player is timed against through `playLikeASong`.** On an iPhone the
+  song goes through the audio context and is heard later than its element says. A delay
+  measured on the other path is wrong for the song. Checked in Chromium, not on an iPhone.
 
 ## Dead ends
 

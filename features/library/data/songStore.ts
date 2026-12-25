@@ -5,7 +5,7 @@ import type { SynthSound } from "@/features/player/data/synthTone";
 import type { Song } from "../types/song";
 import { songs as seedSongs, getSongById as getSeedSongById } from "./songs";
 import {
-  fetchSyncMapFromAccount,
+  fetchAlignmentFromAccount,
   isReplacementTab,
   saveSyncMapToAccount,
   useSupabaseSongs,
@@ -584,6 +584,11 @@ export interface AudioSyncSettings {
   /** Nonlinear score↔audio mapping (from DTW or manual anchors); preferred. */
   syncMap?: StoredSyncMap;
   /**
+   * The places the account had when this device last read or wrote it. What differs from
+   * them in `syncMap` was done here since, and is all this device may change there.
+   */
+  accountPlaces?: SyncAnchor[];
+  /**
    * Import-time DTW readiness. New imports hold the player until this leaves
    * `pending`; manual retries do not need to block an already usable song.
    *
@@ -663,6 +668,7 @@ function keepSyncOf(songId: string, tab: string): void {
 /** What the settings of a song say before anything was lined up. */
 export const NO_ALIGNMENT = {
   syncMap: undefined,
+  accountPlaces: undefined,
   offsetMs: 0,
   dtwStatus: undefined,
   dtwMessage: undefined,
@@ -702,6 +708,13 @@ export function patchAudioSync(
   // copy anywhere.
   if (patch.syncMap) {
     patch = { ...patch, syncMap: { ...patch.syncMap, updatedAt: Date.now() } };
+    // From before `accountPlaces`: with a solved map, the places here were saved too.
+    const before = getAudioSync(songId);
+    if (before?.syncMap && !before.accountPlaces && isSolvedMap(before.syncMap)) {
+      patch.accountPlaces = before.syncMap.anchors ?? [];
+    }
+  } else if ("syncMap" in patch) {
+    patch = { ...patch, accountPlaces: undefined };
   }
   writeAudioSync(songId, patch);
   // `in` rather than a truthiness test: clearing the map is a change to push
@@ -713,43 +726,88 @@ export function patchAudioSync(
   }
 }
 
-async function pushSyncMap(songId: string): Promise<void> {
-  const { tab, dtwQueuedAt: askedAt } = getAudioSync(songId) ?? {};
-  // The map of a run that is out may have landed in the account since, unseen here. It
-  // gets the places lined up on this device, instead of being written over.
-  if (askedAt !== undefined) {
-    const theirs = await fetchSyncMapFromAccount(songId, tab).catch(() => null);
-    const mine = getAudioSync(songId)?.syncMap;
-    const madeHere = mine && isSolvedMap(mine) ? mine.createdAt : 0;
-    if (
-      mine &&
-      theirs &&
-      isSolvedMap(theirs) &&
-      theirs.createdAt > Math.max(askedAt, madeHere)
-    ) {
-      applyRemoteSyncMap(songId, {
-        ...theirs,
-        anchors: mine.anchors,
-        updatedAt: mine.updatedAt,
-      });
-    }
-  }
-  const map = getAudioSync(songId)?.syncMap;
+const samePlace = (a: SyncAnchor, b: SyncAnchor) => Math.abs(a.scoreTime - b.scoreTime) < 0.005;
+const has = (places: readonly SyncAnchor[], a: SyncAnchor) =>
+  places.some((b) => samePlace(a, b) && a.audioTime === b.audioTime);
+
+/**
+ * The places the account has, with what was set, moved or removed here since it had
+ * `before`. Another device may have changed others meanwhile, and those stay as they are.
+ */
+export function mergePlaces(
+  before: readonly SyncAnchor[] = [],
+  mine: readonly SyncAnchor[] = [],
+  theirs: readonly SyncAnchor[] = [],
+): SyncAnchor[] | undefined {
+  const set = mine.filter((a) => !has(before, a));
+  const removed = before.filter((a) => !mine.some((b) => samePlace(a, b)));
+  const changed = [...set, ...removed];
+  const merged = [...theirs.filter((a) => !changed.some((b) => samePlace(a, b))), ...set];
+  return merged.length ? merged.sort((a, b) => a.scoreTime - b.scoreTime) : undefined;
+}
+
+/** Places were changed on this device that the account doesn't have yet. */
+export function hasUnsavedPlaces(songId: string): boolean {
+  const { syncMap, accountPlaces } = getAudioSync(songId) ?? {};
+  if (!accountPlaces) return false;
+  const mine = syncMap?.anchors ?? [];
+  return mine.length !== accountPlaces.length || !mine.every((a) => has(accountPlaces, a));
+}
+
+const pushes = new Map<string, Promise<void>>();
+
+/** Saves this device's map and places to the account. One at a time, in order. */
+export function pushSyncMap(songId: string): Promise<void> {
+  const next = (pushes.get(songId) ?? Promise.resolve()).catch(() => {}).then(() => push(songId));
+  pushes.set(songId, next);
+  return next;
+}
+
+async function push(songId: string): Promise<void> {
+  const { tab, syncMap } = getAudioSync(songId) ?? {};
+  // Discarded on purpose, or the song has a new tab.
+  if (!syncMap) return saveSyncMapToAccount(songId, null, tab);
+
+  // Another device or a run may have changed the account since, unseen here. Without
+  // knowing, nothing is saved: the next push or the next open does it.
+  const { known, map: theirs, lastRun } = await fetchAlignmentFromAccount(songId, tab);
+  const now = getAudioSync(songId);
+  const mine = now?.syncMap;
+  if (!known || !mine || now.tab !== tab) return;
+
+  const newer =
+    theirs && isSolvedMap(theirs) && (!isSolvedMap(mine) || theirs.createdAt > mine.createdAt);
+  // An account with nothing at all doesn't say that each place was removed.
+  const anchors = theirs ? mergePlaces(now.accountPlaces, mine.anchors, theirs.anchors) : mine.anchors;
+  const map: StoredSyncMap = { ...(newer ? theirs : mine), anchors, updatedAt: mine.updatedAt };
+  const accountPlaces = theirs?.anchors ?? [];
+  if (newer) applyRemoteSyncMap(songId, map, accountPlaces);
+  else writeAudioSync(songId, { syncMap: map, accountPlaces });
+
   // Places lined up by hand are saved without a solved map too: a run on CI reads them
-  // from there.
-  const keep = isSolvedMap(map) || !!map?.anchors?.length;
-  await saveSyncMapToAccount(songId, (keep && map) || null, tab);
+  // from there. A map solved since a run failed is the better answer.
+  const keep = isSolvedMap(map) || !!anchors?.length;
+  const failure = lastRun && !(isSolvedMap(map) && map.createdAt > lastRun.at) ? lastRun : null;
+  await saveSyncMapToAccount(songId, keep ? map : null, tab, failure);
+  const after = getAudioSync(songId);
+  if (after?.syncMap && after.tab === tab) writeAudioSync(songId, { accountPlaces: anchors ?? [] });
 }
 
 /**
  * Installs a mapping fetched from the account onto this device. Unlike
  * `patchAudioSync` this does not push back to the account — the map came from
  * there, and echoing it would be a pointless round-trip on every open.
+ * `accountPlaces` is for a map that also holds places the account doesn't have yet.
  */
-export function applyRemoteSyncMap(songId: string, map: StoredSyncMap): void {
+export function applyRemoteSyncMap(
+  songId: string,
+  map: StoredSyncMap,
+  accountPlaces: SyncAnchor[] = map.anchors ?? [],
+): void {
   const askedAt = getAudioSync(songId)?.dtwQueuedAt ?? 0;
   writeAudioSync(songId, {
     syncMap: map,
+    accountPlaces,
     offsetMs: 0,
     // One place lined up by hand is no map yet, so what was said about the song holds.
     ...(isPlayableMap(map) && {

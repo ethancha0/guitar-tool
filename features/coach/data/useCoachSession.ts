@@ -20,7 +20,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AudioClock } from "@/features/player/data/audioClock";
-import { getAudioContext, unlockAudio } from "@/features/player/data/audioEngine";
+import { getAudioContext, playLikeASong, unlockAudio } from "@/features/player/data/audioEngine";
 import type { BassInput } from "@/features/player/data/playAlong/bassInput";
 import type { TrackTab } from "@/features/player/data/trackSynth";
 import { makeClickTrack } from "@/features/drills/data/drills";
@@ -579,6 +579,7 @@ export function useCoachSession(deps: CoachSessionDeps) {
     const url = URL.createObjectURL(new Blob([sound.bytes as BlobPart], { type: "audio/wav" }));
     const audio = new Audio(url);
     audio.preload = "auto";
+    playLikeASong(audio);
     const clock = new AudioClock(audio, { context: ctx, settle: true });
     const c = { audio, clock, firstBeatSec: sound.firstBeatSec, url, raf: 0, done: false, music: song?.run ?? null, top };
     clickRef.current = c;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_PLAY_ALONG_SETTINGS,
   loadPlayAlongSettings,
@@ -76,6 +76,24 @@ describe("play along settings", () => {
 
   it("drops delays measured with the old clock, so they get measured again", () => {
     expect(sanitizePlayAlongSettings({ latencyMs: { abc: 90 } }).latencyMs).toEqual({});
+  });
+
+  // On an iPhone the clicks once took another way to the speaker than the song.
+  it("on an iPhone, drops delays from before the clicks went the way of the song", async () => {
+    const audio = {
+      set volume(_: number) {},
+      get volume() {
+        return 1;
+      },
+    };
+    vi.stubGlobal("document", { createElement: () => audio });
+    vi.resetModules();
+    const phone = await import("./playAlongSettings");
+    expect(phone.sanitizePlayAlongSettings({ latencyMs: { abc: 90 }, latencyClock: 2 }).latencyMs).toEqual({});
+    // The first one measured there, on top of the defaults, is kept.
+    const saved = phone.sanitizePlayAlongSettings({ ...phone.DEFAULT_PLAY_ALONG_SETTINGS, latencyMs: { abc: 90 } });
+    expect(phone.sanitizePlayAlongSettings(JSON.parse(JSON.stringify(saved))).latencyMs).toEqual({ abc: 90 });
+    vi.unstubAllGlobals();
   });
 
   it("keeps good values and clamps latency", () => {

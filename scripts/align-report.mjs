@@ -6,13 +6,13 @@
  *
  *   node scripts/align-report.mjs <songId>
  *
- * Writes `sync_map.lastRun = { state: "failed", message, reason, at, url }` and keeps
- * the rest of `sync_map`: a song that already has a map goes on playing on it.
+ * Writes `sync_map.lastRun = { state: "failed", message, reason, alignerVersion, at, url }` and
+ * keeps the rest of `sync_map`: a song that already has a map goes on playing on it.
  * A song without one gets `points: []`, which every reader treats as no map.
  *
  * Environment: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and optionally
- * ALIGN_ERROR_FILE (what align-song.mjs wrote: `{ message, reason, tabPath }`),
- * ALIGN_STARTED ("true" when that script was the step that failed) and RUN_URL.
+ * ALIGN_ERROR_FILE (what align-song.mjs wrote: `{ message, reason, alignerVersion,
+ * tabPath }`), ALIGN_STARTED ("true" when that script was the step that failed) and RUN_URL.
  */
 
 import { readFile } from "node:fs/promises";
@@ -28,7 +28,7 @@ if (!songId || !url || !key) {
 const written = process.env.ALIGN_ERROR_FILE
   ? await readFile(process.env.ALIGN_ERROR_FILE, "utf8").catch(() => "")
   : "";
-const { message, reason, tabPath } = written
+const { message, reason, alignerVersion, tabPath } = written
   ? JSON.parse(written)
   : {
       // Nothing written means that it was stopped, or never got that far.
@@ -61,6 +61,7 @@ try {
           state: "failed",
           message: message.slice(0, 500),
           reason,
+          alignerVersion,
           at: Date.now(),
           url: process.env.RUN_URL || undefined,
         },

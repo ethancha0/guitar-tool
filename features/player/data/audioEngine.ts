@@ -137,6 +137,17 @@ export function captureMediaElement(audio: HTMLMediaElement): GainNode | null {
   }
 }
 
+/**
+ * For clicks that a delay is measured or a player is scored with: send them the way the
+ * player sends songs here. A song that goes through the context is heard later than the
+ * element says, so a delay measured on one way is wrong for the other.
+ */
+export function playLikeASong(audio: HTMLMediaElement): void {
+  if (!mediaVolumeIsSettable() && getAudioContext()?.state === "running") {
+    captureMediaElement(audio);
+  }
+}
+
 /** Its sound goes through the shared context, so it is in step with what else plays there. */
 export function playsThroughContext(audio: HTMLMediaElement): boolean {
   return captured.has(audio);
