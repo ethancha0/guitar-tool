@@ -57,11 +57,14 @@ class Node {
 
 export class FakeContext {
   currentTime = 100;
+  /** How much later than its time on this clock a sound is heard. */
+  outputLatency = 0;
   state = "running";
   destination = new Node(this);
   sampleRate = 8000;
   private oscillators: Node[] = [];
   private samples: Node[] = [];
+  private silent: Node[] = [];
   resume = () => Promise.resolve();
   createGain = () => new Node(this);
   createBiquadFilter = () => new Node(this);
@@ -71,6 +74,12 @@ export class FakeContext {
     this.oscillators.push(osc);
     return osc;
   };
+  createConstantSource = () => {
+    const source = Object.assign(new Node(this), { offset: new Param() });
+    this.silent.push(source);
+    return source;
+  };
+  createMediaElementSource = () => new Node(this);
   createWaveShaper = () => new Node(this);
   createBuffer = (_channels: number, length: number) => {
     const data = new Float32Array(length);
@@ -87,7 +96,7 @@ export class FakeContext {
     for (let i = 0; i < Math.round(sec * 1000); i++) {
       this.currentTime += 0.001;
       vi.advanceTimersByTime(1);
-      for (const o of [...this.oscillators, ...this.samples]) {
+      for (const o of [...this.oscillators, ...this.samples, ...this.silent]) {
         if (o.until > this.currentTime || !o.onended) continue;
         const ended = o.onended;
         o.onended = null;
@@ -118,11 +127,17 @@ export class FakeContext {
   }
 }
 
-/** An element whose sound starts `lag` seconds after it says it is playing. */
+/**
+ * An element whose sound starts `lag` seconds after it says it is playing. Until then its
+ * position creeps on by `creep` at most.
+ */
 export class FakeAudio extends EventTarget {
   paused = true;
   playbackRate = 1;
+  preservesPitch = true;
+  creep = 0;
   private from = 0;
+  private startedAt = 0;
   private movesAt = 0;
 
   constructor(
@@ -134,7 +149,8 @@ export class FakeAudio extends EventTarget {
 
   get currentTime(): number {
     if (this.paused) return this.from;
-    return this.from + Math.max(0, this.ctx.currentTime - this.movesAt) * this.playbackRate;
+    const crept = Math.min(this.creep, this.ctx.currentTime - this.startedAt);
+    return this.from + Math.max(0, crept, (this.ctx.currentTime - this.movesAt) * this.playbackRate);
   }
 
   /** When (context time) the recording's `mediaTime` is heard. */
@@ -146,6 +162,7 @@ export class FakeAudio extends EventTarget {
   start(at: number, events = ["play", "playing"]): void {
     this.from = at;
     this.paused = false;
+    this.startedAt = this.ctx.currentTime;
     this.movesAt = this.ctx.currentTime + this.lag;
     for (const e of events) this.dispatchEvent(new Event(e));
   }

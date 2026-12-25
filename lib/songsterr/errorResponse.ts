@@ -4,6 +4,7 @@ import { SongsterrError } from "./types";
 const STATUS_BY_CODE = {
   VALIDATION: 400,
   NOT_FOUND: 404,
+  REFUSED: 502,
   UPSTREAM_FAILED: 502,
 } as const;
 

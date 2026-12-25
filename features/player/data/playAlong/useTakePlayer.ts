@@ -16,11 +16,12 @@ import {
   mediaVolumeIsSettable,
   unlockAudio,
 } from "@/features/player/data/audioEngine";
-import { AudioClock, mediaTimeAtCtx, type Anchor } from "@/features/player/data/audioClock";
+import { AudioClock, heardAheadSec, mediaTimeAtCtx, type Anchor } from "@/features/player/data/audioClock";
 import { DEFAULT_SYNTH_TONE, type SettledSound, type SynthTone } from "@/features/player/data/synthTone";
 import { TrackSynth } from "@/features/player/data/trackSynth";
 import { noteClip, wholeClip, type Take, type TakeNote } from "./takes";
 import { recordingClip } from "./recordings";
+import { slowDown } from "./slowDown";
 
 export type ListenMode = "bass" | "song" | "written";
 
@@ -44,6 +45,7 @@ const JOIN_SEC = 0.05;
 
 interface Loaded {
   takeId: number;
+  speed: number;
   buffer: AudioBuffer;
   boost: number;
 }
@@ -55,6 +57,8 @@ export interface PlayOptions {
   clean?: Float32Array | null;
   /** Start on the clean version (when there is one) rather than the raw. */
   cleanOn?: boolean;
+  /** 0.5 for half speed, at the same pitch. */
+  speed?: number;
   /** Everything this playback sounds also goes here (Save video records it). */
   tap?: AudioNode;
 }
@@ -62,16 +66,13 @@ export interface PlayOptions {
 /** Switching between raw and clean while playing. */
 const CROSSFADE_SEC = 0.03;
 
-function load(ctx: AudioContext, take: Take): Loaded {
-  const buffer = ctx.createBuffer(1, take.samples.length, take.sampleRate);
-  const out = buffer.getChannelData(0);
+function load(ctx: AudioContext, take: Take, speed: number): Loaded {
+  const samples = slowDown(take.samples, take.sampleRate, speed);
+  const buffer = ctx.createBuffer(1, samples.length, take.sampleRate);
+  buffer.getChannelData(0).set(samples);
   let peak = 0;
-  for (let i = 0; i < out.length; i++) {
-    const v = take.samples[i] / 32768;
-    out[i] = v;
-    if (Math.abs(v) > peak) peak = Math.abs(v);
-  }
-  return { takeId: take.id, buffer, boost: peak > 0 ? Math.min(MAX_BOOST, TARGET_PEAK / peak) : 1 };
+  for (const v of take.samples) if (Math.abs(v) > peak) peak = Math.abs(v);
+  return { takeId: take.id, speed, buffer, boost: peak > 0 ? Math.min(MAX_BOOST, TARGET_PEAK / peak) : 1 };
 }
 
 function canCapture(el: HTMLMediaElement): boolean {
@@ -89,6 +90,8 @@ export function useTakePlayer(
   recordingRef: RefObject<HTMLAudioElement | null>,
   /** How "as written" sounds; the plain defaults without one. */
   written?: { settled: SettledSound; tone: SynthTone },
+  /** The song's file itself, for takes that aren't `exactSong`. */
+  songFile?: RefObject<string | null>,
 ) {
   const writtenRef = useRef(written);
   writtenRef.current = written;
@@ -103,9 +106,9 @@ export function useTakePlayer(
   /** Each request outdates the ones before it, including any still waiting. */
   const request = useRef(0);
   /** Where the sounding bass is in its take, for a playhead. */
-  const at = useRef<{ ctx: AudioContext; when: number; from: number; end: number } | null>(null);
+  const at = useRef<{ ctx: AudioContext; when: number; from: number; end: number; speed: number } | null>(null);
   const songLevel = useRef(SONG_LEVEL);
-  const cleanLoaded = useRef<{ takeId: number; source: Float32Array; buffer: AudioBuffer } | null>(null);
+  const cleanLoaded = useRef<{ takeId: number; speed: number; source: Float32Array; buffer: AudioBuffer } | null>(null);
   /** The two paths of the sounding recording, to crossfade between. */
   const mix = useRef<{ ctx: AudioContext; raw: GainNode; clean: GainNode | null; boost: number } | null>(null);
 
@@ -168,7 +171,7 @@ export function useTakePlayer(
   const position = useCallback((): number | null => {
     const a = at.current;
     if (!a) return null;
-    return Math.min(a.end, a.from + Math.max(0, a.ctx.currentTime - a.when));
+    return Math.min(a.end, a.from + Math.max(0, a.ctx.currentTime - a.when) * a.speed);
   }, []);
 
   useEffect(
@@ -185,14 +188,11 @@ export function useTakePlayer(
     [],
   );
 
-  /**
-   * Starts the song at `mediaTime` and tells where it really is once that is
-   * certain; null if it won't play. Call it straight from the click.
-   */
   /** The song's own element, made on first use; null without a recording. */
   const songElement = useCallback(
-    (ctx: AudioContext): HTMLAudioElement | null => {
-      const src = recordingRef.current?.currentSrc || recordingRef.current?.src;
+    (ctx: AudioContext, take: Take): HTMLAudioElement | null => {
+      const played = recordingRef.current?.currentSrc || recordingRef.current?.src;
+      const src = (!take.exactSong && songFile?.current) || played;
       if (!src) return null;
       let el = song.current;
       if (!el) {
@@ -200,21 +200,26 @@ export function useTakePlayer(
         el.preload = "auto";
         setPreservesPitch(el);
         song.current = el;
-        songClock.current = new AudioClock(el, {
+        const clock = new AudioClock(el, {
           context: ctx,
           settle: true,
-          onAnchor: (at, refined) => refined && onSongMeasured.current?.(at),
+          onAnchor: (at, refined) => refined && onSongMeasured.current?.(clock.forSounds(at)),
         });
+        songClock.current = clock;
       }
       if (el.src !== src) el.src = src;
       return el;
     },
-    [recordingRef],
+    [recordingRef, songFile],
   );
 
+  /**
+   * Starts the song at `mediaTime` and tells where it really is once that is
+   * certain; null if it won't play. Call it straight from the click.
+   */
   const startSong = useCallback(
-    (ctx: AudioContext, mediaTime: number, rate: number): Promise<Readonly<Anchor> | null> => {
-      const el = songElement(ctx);
+    (ctx: AudioContext, take: Take, mediaTime: number, rate: number): Promise<Readonly<Anchor> | null> => {
+      const el = songElement(ctx, take);
       if (!el) return Promise.resolve(null);
       applySongLevel(el);
       const a = el;
@@ -268,16 +273,18 @@ export function useTakePlayer(
         return;
       }
 
-      if (loaded.current?.takeId !== take.id) loaded.current = load(ctx, take);
+      const speed = what === "all" ? (opts.speed ?? 1) : 1;
+      if (loaded.current?.takeId !== take.id || loaded.current.speed !== speed) loaded.current = load(ctx, take, speed);
       const { buffer, boost } = loaded.current;
       let cleanBuffer: AudioBuffer | null = null;
       if (opts.clean && opts.clean.length === take.samples.length) {
         const c = cleanLoaded.current;
-        if (c && c.takeId === take.id && c.source === opts.clean) cleanBuffer = c.buffer;
+        if (c && c.takeId === take.id && c.speed === speed && c.source === opts.clean) cleanBuffer = c.buffer;
         else {
-          cleanBuffer = ctx.createBuffer(1, opts.clean.length, take.sampleRate);
-          cleanBuffer.getChannelData(0).set(opts.clean);
-          cleanLoaded.current = { takeId: take.id, source: opts.clean, buffer: cleanBuffer };
+          const samples = slowDown(opts.clean, take.sampleRate, speed);
+          cleanBuffer = ctx.createBuffer(1, samples.length, take.sampleRate);
+          cleanBuffer.getChannelData(0).set(samples);
+          cleanLoaded.current = { takeId: take.id, speed, source: opts.clean, buffer: cleanBuffer };
         }
       }
       const cleanOn = cleanBuffer !== null && opts.cleanOn === true;
@@ -299,7 +306,7 @@ export function useTakePlayer(
       let from = clip.from;
       if (mode === "song" && tap) {
         // Bring the song into the graph so it can be recorded.
-        const el = songElement(ctx);
+        const el = songElement(ctx, take);
         // A song from another site without CORS would go silent in the graph,
         // here and for good after; it stays out of the file instead.
         if (el && !songGain.current && canCapture(el)) {
@@ -309,21 +316,25 @@ export function useTakePlayer(
         if (songGain.current) link(songGain.current);
       }
       if (mode === "song") {
-        const at = await startSong(ctx, clip.mediaFrom - SONG_LEAD_SEC * clip.rate, clip.rate);
+        const rate = clip.rate * speed;
+        const at = await startSong(ctx, take, clip.mediaFrom - SONG_LEAD_SEC * rate, rate);
         if (request.current !== mine) return;
         if (at) {
           // Join the song where it really is, not where it was asked to be:
           // normally still short of the clip, so the bass waits for it.
           when = ctx.currentTime + JOIN_SEC;
-          const late = (mediaTimeAtCtx(at, when) - clip.mediaFrom) / clip.rate;
+          // An older take was marked with where a slowed song said it was, not with what was heard.
+          const mediaFrom = clip.mediaFrom + (take.exactSong || !song.current ? 0 : heardAheadSec(song.current, clip.rate));
+          const late = (mediaTimeAtCtx(at, when) - mediaFrom) / rate;
           if (late < 0) when -= late;
-          else from += late;
+          else from += late * speed;
         } else {
           song.current?.pause();
           when = ctx.currentTime + 0.03;
         }
       }
-      const duration = clip.from + clip.duration - from;
+      /** As it will sound, so longer when slowed. */
+      const duration = (clip.from + clip.duration - from) / speed;
       if (duration <= 0) return ended();
 
       // Fades in and out on `gain`; raw and clean each have their own level
@@ -341,14 +352,14 @@ export function useTakePlayer(
         source.buffer = b;
         g.gain.value = level;
         source.connect(g).connect(gain);
-        source.start(when, from, duration);
+        source.start(when, from / speed, duration);
         return { source, g };
       };
       const raw = path(buffer, cleanOn ? 0 : boost);
       const clean = cleanBuffer ? path(cleanBuffer, cleanOn ? 1 : 0) : null;
       const sources = clean ? [raw.source, clean.source] : [raw.source];
       mix.current = { ctx, raw: raw.g, clean: clean?.g ?? null, boost };
-      at.current = { ctx, when, from, end: from + duration };
+      at.current = { ctx, when, from, end: from + duration * speed, speed };
       raw.source.onended = ended;
       stopNow.current = () => {
         raw.source.onended = null;

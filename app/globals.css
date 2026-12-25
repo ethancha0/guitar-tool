@@ -42,6 +42,13 @@
   --section-l: 0.88;
   --section-c: 0.075;
 
+  /* Practice heatmap: one hue, more ink for longer. Checked as an ordered ramp
+     against --paper in both themes; see docs/practice-history.md. */
+  --heat-1: 132 185 243;
+  --heat-2: 51 140 237;
+  --heat-3: 27 100 190;
+  --heat-4: 14 61 126;
+
   --shadow-float: 0 12px 40px rgb(0 0 0 / 0.12), 0 1px 3px rgb(0 0 0 / 0.08);
 
   /* Glass: the material of anything that floats over content. */
@@ -96,6 +103,11 @@
 
   --section-l: 0.42;
   --section-c: 0.075;
+
+  --heat-1: 23 87 172;
+  --heat-2: 51 140 237;
+  --heat-3: 132 185 243;
+  --heat-4: 204 227 253;
 
   --shadow-float: 0 16px 48px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.07);
 
@@ -425,6 +437,47 @@ body {
   transition:
     scale 520ms var(--spring-bouncy),
     background-color 260ms ease-out;
+}
+
+/* The editor's timeline when it is zoomed in: the thumb is as wide as what shows. */
+.timeline-scroll {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+  background: none;
+}
+
+.timeline-scroll:focus-visible {
+  outline: 3px solid rgb(var(--accent));
+  border-radius: 999px;
+}
+
+.timeline-scroll::-webkit-slider-runnable-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgb(var(--track) / 0.6);
+}
+
+.timeline-scroll::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: var(--thumb);
+  height: 10px;
+  border-radius: 999px;
+  background: rgb(var(--ink-muted));
+}
+
+.timeline-scroll::-moz-range-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgb(var(--track) / 0.6);
+}
+
+.timeline-scroll::-moz-range-thumb {
+  width: var(--thumb);
+  height: 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(var(--ink-muted));
 }
 
 /* Held: the thumb becomes a clear lens over the track. */

@@ -210,7 +210,7 @@
         },
         "refineMatch": {
           "type": "number",
-          "description": "How well the tab and the recording match along the map: the correlation between the rendered score and the recording, averaged over the beats, less what the map's jumps cost (refine.py). Under MATCH_LIMIT (0.13) there is no map, under SURE_MATCH (0.16) it is low-confidence. So it is when a part of the map between two jumps matches less than that by itself."
+          "description": "How well the tab and the recording match along the map: the correlation between the rendered score and the recording, averaged over the beats where the tab has something to hear, less what the map's jumps cost (refine.py). Under MATCH_LIMIT (0.14) there is no map, under SURE_MATCH (0.17) it is low-confidence. So it is when a part of the map between two jumps matches less than that by itself."
         },
         "refineEvidenceMedian": {
           "type": "number",
@@ -243,6 +243,10 @@
         },
         "refineBeats": {
           "type": "integer"
+        },
+        "refineBeatsSilent": {
+          "type": "integer",
+          "description": "How many of those have nothing of the tab to hear within 4 beats, as where a bass rests. They don't count in refineMatch."
         },
         "refineRounds": {
           "type": "integer",

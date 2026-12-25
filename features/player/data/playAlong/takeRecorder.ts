@@ -22,7 +22,8 @@ export interface TakeMarker {
 /** One stretch of playing, as sound. */
 export interface TakeAudio {
   sampleRate: number;
-  samples: Int16Array;
+  /** As the browser delivered them: rounding to 16 bits would only add noise. */
+  samples: Float32Array;
   /** Context time of the first sample. */
   startCtx: number;
   /** Context time the playing stopped; the samples run a little past it. */
@@ -31,6 +32,12 @@ export interface TakeAudio {
   markers: TakeMarker[];
   /** Round-trip delay the notes were scored with, seconds. */
   latencySec: number;
+  /**
+   * The song came through `toPlaybackAudio`, so `markers` say where it really was.
+   * Before December 2026 an mp3 was played as it is, and its jumps land up to 1.1 s
+   * from where they say. Those takes are only in time with the file itself.
+   */
+  exactSong?: true;
 }
 
 /** Kept from before playback starts, for a first note struck early. */
@@ -44,9 +51,9 @@ export const MIN_TAKE_SEC = 1;
 /** Block times land on the sample grid only to within rounding. */
 const JITTER_SAMPLES = 2;
 
-/** An append-only run of 16-bit samples on the context clock. */
+/** An append-only run of samples on the context clock. */
 class SampleLog {
-  private blocks: Int16Array[] = [];
+  private blocks: Float32Array[] = [];
   /** Context time of the first sample still held. */
   start = 0;
   length = 0;
@@ -66,7 +73,7 @@ class SampleLog {
   private put(n: number, at: (i: number) => number): void {
     for (let i = 0; i < n; ) {
       const offset = this.length % this.sr;
-      if (offset === 0) this.blocks.push(new Int16Array(this.sr));
+      if (offset === 0) this.blocks.push(new Float32Array(this.sr));
       const block = this.blocks[this.blocks.length - 1];
       const take = Math.min(n - i, this.sr - offset);
       for (let k = 0; k < take; k++) block[offset + k] = at(i + k);
@@ -76,10 +83,7 @@ class SampleLog {
   }
 
   append(samples: Float32Array): void {
-    this.put(samples.length, (i) => {
-      const s = Math.max(-1, Math.min(1, samples[i]));
-      return Math.round(s * 32767);
-    });
+    this.put(samples.length, (i) => samples[i]);
   }
 
   appendSilence(n: number): void {
@@ -95,10 +99,10 @@ class SampleLog {
     }
   }
 
-  slice(from: number, to: number): { samples: Int16Array; start: number } {
+  slice(from: number, to: number): { samples: Float32Array; start: number } {
     const a = Math.max(0, Math.min(this.length, Math.round((from - this.start) * this.sr)));
     const b = Math.max(a, Math.min(this.length, Math.round((to - this.start) * this.sr)));
-    const out = new Int16Array(b - a);
+    const out = new Float32Array(b - a);
     for (let i = a; i < b; ) {
       const block = this.blocks[Math.floor(i / this.sr)];
       const offset = i % this.sr;
@@ -156,7 +160,8 @@ export class TakeRecorder {
     log.trimBefore(oldest);
   }
 
-  private get busy(): boolean {
+  /** In a take, or waiting for the tail of one. */
+  get busy(): boolean {
     return this.active !== null || this.closing.length > 0;
   }
 
@@ -221,6 +226,7 @@ export class TakeRecorder {
         endCtx: c.endCtx!,
         markers: c.markers,
         latencySec: c.latencySec,
+        exactSong: true,
       });
     }
   }
@@ -277,13 +283,13 @@ export function takeRate(take: Pick<TakeAudio, "markers">): number | null {
  * the song, with the input delay taken out, so it lines up with the recording
  * in any editor. At another speed it cannot, and is saved as played.
  */
-export function takeForFile(take: TakeAudio): { pcm: Int16Array; aligned: boolean } {
-  if (takeRate(take) !== 1) return { pcm: take.samples, aligned: false };
+export function takeForFile(take: TakeAudio): { samples: Float32Array; aligned: boolean } {
+  if (takeRate(take) !== 1) return { samples: take.samples, aligned: false };
   const zero = takeTimeAt(take, 0);
-  if (zero === null) return { pcm: take.samples, aligned: false };
+  if (zero === null) return { samples: take.samples, aligned: false };
   const shift = Math.round(zero * take.sampleRate);
-  if (shift >= 0) return { pcm: take.samples.subarray(shift), aligned: true };
-  const pcm = new Int16Array(take.samples.length - shift);
-  pcm.set(take.samples, -shift);
-  return { pcm, aligned: true };
+  if (shift >= 0) return { samples: take.samples.subarray(shift), aligned: true };
+  const samples = new Float32Array(take.samples.length - shift);
+  samples.set(take.samples, -shift);
+  return { samples, aligned: true };
 }

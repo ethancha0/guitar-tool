@@ -139,6 +139,28 @@ create policy "Users can delete their practice sessions"
   to authenticated
   using (user_id = (select auth.uid()));
 
+-- Minutes practised per day, for the heatmap (features/progress/data/practiceLog.ts).
+-- One row per device, replaced whole as the day goes on, so two devices add up.
+-- `day` is the player's own date. `seconds` maps "song:<id>", "drill:<id>" or
+-- "coach" to seconds.
+create table if not exists public.practice_days (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  device_id text not null,
+  day date not null,
+  seconds jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, device_id, day)
+);
+
+alter table public.practice_days enable row level security;
+
+drop policy if exists "Users manage their practice days" on public.practice_days;
+create policy "Users manage their practice days"
+  on public.practice_days for all
+  to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
 -- The voice coach (docs/ai-coach.md): sessions, takes and weak-spot notes.
 -- Only numbers and words are stored; raw audio and video never leave the device.
 -- tab_id is text with no foreign key, like practice_sessions.song_id.

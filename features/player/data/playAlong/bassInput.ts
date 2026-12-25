@@ -8,8 +8,9 @@
  * mangle a plucked string), and nothing is routed to the speakers.
  */
 
-import { getAudioContext } from "@/features/player/data/audioEngine";
+import { getAudioContext, mediaVolumeIsSettable } from "@/features/player/data/audioEngine";
 import { PluckDetector, type PitchReading, type PluckEvent } from "./pluckDetector";
+import { AVERAGE, ChannelPicker, LOUDEST, TOO_LOUD } from "./inputLevel";
 import type { InputChannel } from "./playAlongSettings";
 
 export type InputErrorKind =
@@ -42,7 +43,12 @@ export interface StartOptions {
   minFreq?: number;
 }
 
+/** How long "too loud" stays up, so it can be read. */
+const TOO_LOUD_SHOWN_MS = 4000;
+
 const WORKLET_URL = "/worklets/bass-capture.js";
+/** The most of the input's delay that browsers are taken to leave out: 18 to 25 ms measured. */
+const UNREPORTED_INPUT_SEC = 0.03;
 const loadedContexts = new WeakSet<BaseAudioContext>();
 
 /** Plain-language message for an error from `getUserMedia`. */
@@ -96,6 +102,19 @@ export class BassInput {
   /** Browser's own estimate of input latency, seconds. */
   private inputLatencySec = 0;
 
+  private channel: InputChannel = "auto";
+  /** What the worklet was last told to send. */
+  private sending = AVERAGE;
+  private picker = new ChannelPicker();
+  /** Takes in progress; "auto" keeps its input while any is. */
+  private readonly holders = new Set<() => boolean>();
+  private loudAt = -Infinity;
+
+  /** The input ran out of room in the last few seconds. */
+  get tooLoud(): boolean {
+    return performance.now() - this.loudAt < TOO_LOUD_SHOWN_MS;
+  }
+
   /** Peak level, 0..1. */
   get level(): number {
     return this.detector?.level ?? 0;
@@ -120,13 +139,15 @@ export class BassInput {
   }
 
   /**
-   * The browser's estimate of round-trip delay, seconds. Used until a
-   * calibration has been saved for the device.
+   * A guess at how late the bass arrives, seconds, until a calibration has been saved
+   * for the device. The song's position is what is heard, so the output's delay is no
+   * part of it (it is where the song goes through the context), but browsers leave out
+   * some of the input's own, and on wired speakers the one makes up for the other.
    */
   get estimatedLatencySec(): number {
     const ctx = this.ctx;
     const out = ctx ? (ctx.outputLatency || ctx.baseLatency || 0) : 0;
-    return out + this.inputLatencySec;
+    return (mediaVolumeIsSettable() ? Math.min(out, UNREPORTED_INPUT_SEC) : out) + this.inputLatencySec;
   }
 
   /** A pluck whose note was named (or a legato change of note). */
@@ -237,7 +258,8 @@ export class BassInput {
       outputChannelCount: [1],
     });
     this.setChannel(opts.channel);
-    this.node.port.onmessage = (e: MessageEvent<{ time: number; samples: Float32Array }>) => {
+    this.node.port.onmessage = (e: MessageEvent<{ time: number; samples: Float32Array; peaks: number[] }>) => {
+      this.watchLevels(e.data.peaks, e.data.samples.length / ctx.sampleRate);
       for (const fn of this.sampleListeners) fn(e.data.samples, e.data.time);
       const events = this.detector?.process(e.data.samples, e.data.time) ?? [];
       for (const ev of events) for (const fn of this.pluckListeners) fn(ev);
@@ -263,7 +285,29 @@ export class BassInput {
   }
 
   setChannel(channel: InputChannel): void {
-    this.node?.port.postMessage({ channel: channel === "left" ? 0 : channel === "right" ? 1 : -1 });
+    this.channel = channel;
+    this.picker = new ChannelPicker();
+    this.send(channel === "auto" ? LOUDEST : channel === "left" ? 0 : channel === "right" ? 1 : AVERAGE);
+  }
+
+  /** While `busy` says so, a take is being kept and "auto" doesn't change input. */
+  holdChannelWhile(busy: () => boolean): () => void {
+    this.holders.add(busy);
+    return () => this.holders.delete(busy);
+  }
+
+  private send(channel: number): void {
+    this.sending = channel;
+    this.node?.port.postMessage({ channel });
+  }
+
+  private watchLevels(peaks: readonly number[], blockSec: number): void {
+    // Joined inputs are measured apart: one too loud is hidden in the average.
+    const used = this.sending >= 0 && this.sending < peaks.length ? peaks[this.sending] : Math.max(...peaks);
+    if (used >= TOO_LOUD) this.loudAt = performance.now();
+    if (this.channel !== "auto") return;
+    const choice = this.picker.push(peaks, blockSec, [...this.holders].some((busy) => busy()));
+    if (choice !== this.sending) this.send(choice);
   }
 
   async stop(): Promise<void> {
@@ -287,5 +331,6 @@ export class BassInput {
     this.node = null;
     this.sink = null;
     this.detector = null;
+    this.loudAt = -Infinity;
   }
 }

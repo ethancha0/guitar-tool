@@ -4,11 +4,11 @@ import { fromRow, matches, mergeSessions, sanitizeSession, sessionFromAnalysis }
 
 function take() {
   const sr = 8000;
-  const samples = new Int16Array(sr * 7);
+  const samples = new Float32Array(sr * 7);
   const notes = Array.from({ length: 10 }, (_, i) => ({ id: i, dueSec: 0.5 + i * 0.5, lengthSec: 0.5, offsetMs: i === 3 ? 90 : 0 }));
   for (const n of notes) {
     const at = Math.round((n.dueSec + n.offsetMs / 1000) * sr);
-    for (let i = 0; i < 0.45 * sr; i++) samples[at + i] = Math.round(16000 * Math.exp(-i / sr / 1.5) * Math.sin((2 * Math.PI * 82 * i) / sr));
+    for (let i = 0; i < 0.45 * sr; i++) samples[at + i] = 0.488 * Math.exp(-i / sr / 1.5) * Math.sin((2 * Math.PI * 82 * i) / sr);
   }
   return analyzeTake({ samples, sampleRate: sr, notes });
 }

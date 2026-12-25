@@ -98,9 +98,14 @@ Redeploy so the functions pick up the new env vars.
 
 ## When YouTube refuses
 
-Look at `/health` first. If `ytDlp` is more than a month old, that is the likely reason,
-and the fix is [a newer yt-dlp](#keeping-yt-dlp-current). An `OUTDATED` error says the
-same. The log has yt-dlp's own words for every failure, and its warnings.
+If even the search fails, YouTube is probably not the reason. Searches went on working from
+a machine whose every video was refused, and with a yt-dlp four months old. Check that
+`/health` answers, and the app's `YOUTUBE_WORKER_URL` and `YOUTUBE_WORKER_TOKEN`.
+
+When only downloads fail, look at `/health` first. If `ytDlp` is more than a month old, that
+is the likely reason, and the fix is [a newer yt-dlp](#keeping-yt-dlp-current). An
+`OUTDATED` error says the same. The log has yt-dlp's own words for every failure, and its
+warnings.
 
 yt-dlp also needs a JavaScript runtime for YouTube, because the site hands out its audio
 only to something that runs its code. The worker gives it Node, from version 22 on. In

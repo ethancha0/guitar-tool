@@ -43,7 +43,7 @@ function rig(clicks: number[], opts: { from?: number; drop?: [number, number] } 
 function clickError(take: TakeAudio, at: number): number {
   let best = Infinity;
   take.samples.forEach((s, i) => {
-    if (s > 10000) best = Math.min(best, Math.abs(i / SR - at));
+    if (s > 0.3) best = Math.min(best, Math.abs(i / SR - at));
   });
   return best;
 }
@@ -69,6 +69,8 @@ describe("TakeRecorder", () => {
     rec.finish(end, latency, (t) => (take = t));
     until(end + TAIL_SEC + 0.1);
     expect(take).not.toBeNull();
+    // Without it the take would be played back with the mp3 itself, not its exact copy.
+    expect(take!.exactSong).toBe(true);
     for (const m of notes) expect(clickError(take!, takeTimeAt(take!, m)!)).toBeLessThan(0.005);
   });
 
@@ -193,13 +195,13 @@ describe("takeForFile", () => {
     until(106);
     return out!;
   };
-  const click = (pcm: Int16Array) => pcm.findIndex((s) => s > 10000) / SR;
+  const click = (x: Float32Array) => x.findIndex((s) => s > 0.3) / SR;
 
   it("lines a full-speed take up with 0:00 of the song", () => {
     // Struck 1 s into the take: at 1 s, and at 31 s, of the song.
     expect(takeForFile(take(0)).aligned).toBe(true);
-    expect(click(takeForFile(take(0)).pcm)).toBeCloseTo(1, 2);
-    expect(click(takeForFile(take(30)).pcm)).toBeCloseTo(31, 2);
+    expect(click(takeForFile(take(0)).samples)).toBeCloseTo(1, 2);
+    expect(click(takeForFile(take(30)).samples)).toBeCloseTo(31, 2);
   });
 
   it("writes a playable WAV", () => {
@@ -209,6 +211,19 @@ describe("takeForFile", () => {
     expect(dv.getUint32(24, true)).toBe(SR);
     expect(dv.getInt16(48, true)).toBe(-100);
   });
+});
+
+it("keeps the samples exactly as they came in", () => {
+  const rec = new TakeRecorder(1000);
+  const quiet = Float32Array.from({ length: 5000 }, (_, i) => 1e-6 * Math.sin(i));
+  rec.push(quiet.subarray(0, 500), 9.5);
+  rec.begin({ ctxTime: 10, mediaTime: 0, rate: 1, running: true });
+  rec.push(quiet.subarray(500), 10);
+  let take: TakeAudio | undefined;
+  rec.finish(13, 0, (t) => (take = t));
+  rec.flush();
+  expect(take!.samples).toEqual(quiet.slice(0, take!.samples.length));
+  expect(take!.samples.length).toBeGreaterThan(4000);
 });
 
 it("a refined marker corrects the last one from its start", () => {

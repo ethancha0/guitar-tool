@@ -14,10 +14,11 @@
  * right now, to the millisecond" without going through alphaTab at all.
  */
 
+import { playsThroughContext } from "./audioEngine";
 import type { SyncMap } from "./syncMap";
 
 export interface Anchor {
-  /** `<audio>.currentTime` (seconds) captured at `ctxTime`. */
+  /** Where in the recording (seconds) what is heard at `ctxTime` comes from. */
   mediaTime: number;
   /** `AudioContext.currentTime` (seconds) at capture. */
   ctxTime: number;
@@ -53,14 +54,35 @@ export function mediaTimeAtCtx(
 }
 
 /**
+ * How much further on in the song the sound is than the element says, in seconds of
+ * the song. Chromium, slowing a song down with its pitch kept, plays 15 to 34 ms past
+ * `currentTime` (seven songs and noise, 50% to 99%, Chromium 159), which is 50 ms of
+ * waiting at half speed. At full speed, faster, or with the pitch let go, it is right.
+ * Other browsers haven't been measured.
+ */
+const SLOWED_AHEAD_SEC = 0.024;
+
+export function heardAheadSec(audio: HTMLMediaElement, rate = audio.playbackRate): number {
+  const chromium = typeof navigator !== "undefined" && /Chrom(e|ium)\//.test(navigator.userAgent);
+  return chromium && rate < 1 && audio.preservesPitch !== false ? SLOWED_AHEAD_SEC : 0;
+}
+
+/**
  * When the element says it is playing, its sound is not moving yet: the position
- * stands still for about 50 ms (30 to 80 measured in Chromium), so a reading
- * taken then runs that far ahead for the rest of the play. It is steady within
- * 150 ms. These bound when the position is measured again, seconds after the event.
+ * stands still for about 50 ms (30 to 80 measured in Chromium, and as much longer as
+ * the output takes, like Bluetooth's), so a reading taken then runs that far ahead for
+ * the rest of the play. It is measured again over `SETTLE_SEC`, `SETTLE_FROM_SEC` after
+ * the event or once it has moved at the recording's pace for that long.
  */
 const SETTLE_FROM_SEC = 0.15;
-const SETTLE_TO_SEC = 0.35;
+const SETTLE_SEC = 0.2;
 const SETTLE_POLL_MS = 12;
+/** Then the earlier and the later readings agree this well. One of them scatters by 5 ms. */
+const STEADY_SEC = 0.012;
+/** A position that is never steady is taken as it is after this long. */
+const SETTLE_LIMIT_SEC = 2;
+/** From "play" to the first sound, on top of the output's delay, until a play has been timed. */
+const START_LAG_GUESS_SEC = 0.02;
 /** A start that takes longer than this to be heard is a stall, not what to expect next time. */
 const MAX_START_LAG_SEC = 0.3;
 /** How many starts back to look for what to expect of the next one. */
@@ -180,9 +202,9 @@ export class AudioClock {
     let mediaTime = el.currentTime;
     if (this.settles && start && !el.paused && mediaTime < start.from + CREEP_SEC * rate) {
       const { play, jump } = this.lags;
-      const lag = (start.jump ? middle(jump) : null) ?? middle(play) ?? 0;
+      const lag = (start.jump ? middle(jump) : null) ?? middle(play) ?? START_LAG_GUESS_SEC + this.soundDelaySec;
       mediaTime = Math.min(mediaTime, start.from + (now - start.at - lag) * rate);
-    }
+    } else if (!start && !el.paused) mediaTime += heardAheadSec(el);
     this.anchor = { mediaTime, ctxTime: now, rate, running: !el.paused };
     this.onAnchor?.(this.anchor, false);
   }
@@ -200,23 +222,30 @@ export class AudioClock {
     if (this.el.paused) return;
     const from = this.ctx.currentTime;
     const rate = this.el.playbackRate;
-    const readings: number[] = [];
+    let readings: Array<{ at: number; value: number }> = [];
     this.settleTimer = setInterval(() => {
       const elapsed = this.ctx.currentTime - from;
-      if (elapsed >= SETTLE_FROM_SEC) readings.push(this.el.currentTime - elapsed * rate);
-      if (elapsed < SETTLE_TO_SEC) return;
+      if (elapsed < SETTLE_FROM_SEC) return;
+      readings = readings.filter((r) => r.at >= elapsed - SETTLE_SEC);
+      readings.push({ at: elapsed, value: this.el.currentTime - elapsed * rate });
+      if (elapsed < SETTLE_FROM_SEC + SETTLE_SEC) return;
+      const values = readings.map((r) => r.value);
+      const half = values.length >> 1;
+      const drift = half ? middle(values.slice(-half))! - middle(values.slice(0, half))! : 0;
+      if (Math.abs(drift) > STEADY_SEC && elapsed < SETTLE_LIMIT_SEC) return;
       clearInterval(this.settleTimer!);
       this.settleTimer = null;
-      const at = middle(readings)!;
+      const at = middle(values)!;
       const { start } = this;
       this.start = null;
       if (start) {
         const lag = from + (start.from - at) / rate - start.at;
         const lags = start.jump ? this.lags.jump : this.lags.play;
-        if (lag > -0.01 && lag < MAX_START_LAG_SEC) lags.push(Math.max(0, lag));
+        if (lag > -0.01 && lag < MAX_START_LAG_SEC + (this.ctx.outputLatency || 0)) lags.push(Math.max(0, lag));
         if (lags.length > LAGS_KEPT) lags.shift();
       }
-      this.anchor = { mediaTime: at + elapsed * rate, ctxTime: from + elapsed, rate, running: true };
+      const mediaTime = at + elapsed * rate + heardAheadSec(this.el, rate);
+      this.anchor = { mediaTime, ctxTime: from + elapsed, rate, running: true };
       this.onAnchor?.(this.anchor, true);
     }, SETTLE_POLL_MS);
   }
@@ -224,6 +253,22 @@ export class AudioClock {
   /** The position measurement in force. */
   get position(): Readonly<Anchor> {
     return this.anchor;
+  }
+
+  /**
+   * How much later than the recording a sound started on the context is heard. The
+   * element says what the speakers play now, and a sound takes the output's delay to get
+   * there: 30 to 40 ms in Chromium, far more over Bluetooth. When both go through the
+   * context they are held up alike.
+   */
+  get soundDelaySec(): number {
+    if (this.source !== null || playsThroughContext(this.el)) return 0;
+    return this.ctx.outputLatency || 0;
+  }
+
+  /** The position for scheduling sounds that are to be heard with the recording. */
+  forSounds(at: Readonly<Anchor> = this.anchor): Anchor {
+    return { ...at, ctxTime: at.ctxTime - this.soundDelaySec };
   }
 
   /** Recording time this play started from, or last jumped to. Nothing before it is heard. */

@@ -137,6 +137,11 @@ export function captureMediaElement(audio: HTMLMediaElement): GainNode | null {
   }
 }
 
+/** Its sound goes through the shared context, so it is in step with what else plays there. */
+export function playsThroughContext(audio: HTMLMediaElement): boolean {
+  return captured.has(audio);
+}
+
 /** Live `AudioContext.state` for the diagnostics readout ("none" before use). */
 export function useAudioContextState(): string {
   const [state, setState] = useState(() => context?.state ?? "none");

@@ -267,6 +267,17 @@ describe("TrackSynth with the recording", () => {
     }
   });
 
+  it("starts each note early by what the output takes, so it is heard with the recording", () => {
+    ctx.outputLatency = 0.2;
+    const { audio, heard } = play([20, 20.5, 21], 0.26);
+    audio.start(10);
+    ctx.run(1);
+    audio.pause();
+    audio.start(20);
+    ctx.run(2);
+    expect(heard().map((h) => [h.note, h.late])).toEqual([[20, -200], [20.5, -200], [21, -200]]);
+  });
+
   it("knows the start delay by the second play, so even the first note is on time", () => {
     const { audio, heard } = play([10, 20, 20.2]);
     audio.start(11);
@@ -285,6 +296,22 @@ describe("TrackSynth with the recording", () => {
     ctx.run(1);
     expect(heard().map((h) => h.note)).toEqual([10.1, 10.32, 10.36, 10.5]);
     expect(heard().at(-1)!.late).toBe(0);
+  });
+
+  // Of a song slowed down, and at the first play, the correction is the largest.
+  it("misses no note when the position is corrected", () => {
+    vi.stubGlobal("navigator", { userAgent: "Chrome/159.0.0.0" });
+    const times = Array.from({ length: 20 }, (_, i) => 10.02 + i * 0.03);
+    for (const lag of [0.01, 0.05, 0.1]) {
+      ctx = new FakeContext();
+      const { audio, heard, detach } = play(times, lag);
+      audio.playbackRate = 0.5;
+      audio.start(10);
+      ctx.run(2);
+      expect(heard().map((h) => h.note), `heard after ${lag} s`).toEqual(times);
+      detach();
+    }
+    vi.unstubAllGlobals();
   });
 
   it("lets a loop's first note ring when the browser says playing again after the jump", () => {

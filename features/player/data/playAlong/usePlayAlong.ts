@@ -52,7 +52,9 @@ import { TakeRecorder, type TakeAudio } from "./takeRecorder";
 import { makeTake, MAX_TAKES, type Take } from "./takes";
 import { addRecording, makeRecording, type Recording } from "./recordings";
 import { inputName, isKnownInput, rememberInput } from "./recordSetup";
-import { askToPersist, deviceRecordingStore } from "./recordingStore";
+import { folderLibrary, useFolder } from "./folder";
+import { askToPersist } from "./recordingStore";
+import { takeStore } from "./takeStore";
 import { VideoTakeRecorder, videoStartSec, type VideoClip } from "./videoTake";
 import {
   diagnoseStop,
@@ -356,8 +358,16 @@ export function usePlayAlong(a: Args) {
     setRecordings([]);
     setRecordingsDropped(0);
     setRecordingSaveFailed(false);
-    recordingCountRef.current = 0;
-    const store = deviceRecordingStore();
+    const store = takeStore();
+    // Known at once, so a take made while the saved ones load gets its own number.
+    recordingCountRef.current = (a.songId && store?.lastNumber(a.songId, a.selectedTrack)) || 0;
+  }, [a.songId, a.tabData, a.selectedTrack]);
+
+  const { status: folderStatus } = useFolder();
+  /** Opening the folder part way through brings its takes. */
+  const folderShut = folderStatus === "ask" || folderStatus === "missing";
+  useEffect(() => {
+    const store = takeStore();
     if (!store || !a.songId) return;
     let cancelled = false;
     store
@@ -366,11 +376,11 @@ export function usePlayAlong(a: Args) {
         if (cancelled || !saved.length) return;
         recordingCountRef.current = Math.max(recordingCountRef.current, lastNumber);
         // Any made while loading stay in front.
-        const made = new Set(recordingsRef.current.map((r) => r.number));
+        const made = new Set(recordingsRef.current.map((r) => r.recordedAt));
         const list = [
           ...recordingsRef.current,
-          ...saved.filter((r) => !made.has(r.number)).map((r) => ({ ...r, id: --recordingIdRef.current })),
-        ];
+          ...saved.filter((r) => !made.has(r.recordedAt)).map((r) => ({ ...r, id: --recordingIdRef.current })),
+        ].sort((x, y) => (y.recordedAt ?? 0) - (x.recordedAt ?? 0));
         recordingsRef.current = list;
         setRecordings(list);
       })
@@ -378,16 +388,34 @@ export function usePlayAlong(a: Args) {
     return () => {
       cancelled = true;
     };
-  }, [a.songId, a.tabData, a.selectedTrack]);
+  }, [a.songId, a.tabData, a.selectedTrack, folderShut]);
 
-  const storeRecordingChange = useCallback((added: Recording | null, removed: readonly Recording[]) => {
-    const store = deviceRecordingStore();
+  /** `over` are past the limit; `removed` are ones the player deleted. */
+  const storeRecordingChange = useCallback((
+    added: Recording | null,
+    { removed = [], over = [] }: { removed?: readonly Recording[]; over?: readonly Recording[] } = {},
+  ) => {
+    const store = takeStore();
     const { songId, track } = partRef.current;
     if (!store || !songId) return;
     if (added) askToPersist();
     const jobs = [
-      ...(added ? [store.save(songId, track, added)] : []),
-      ...removed.map((r) => store.remove(songId, track, r.number)),
+      ...(added
+        ? [
+            store.save(songId, track, added).then((clip) => {
+              if (!clip) return;
+              const list = recordingsRef.current.map((r) =>
+                r.id === added.id && r.video ? { ...r, video: { ...r.video, blob: clip } } : r,
+              );
+              recordingsRef.current = list;
+              setRecordings(list);
+            }),
+          ]
+        : []),
+      ...removed.map((r) => store.remove(songId, track, r)),
+      ...(over.length
+        ? [store.drop(songId, track, over).then((n) => void (n && setRecordingsDropped((d) => d + n)))]
+        : []),
     ];
     Promise.all(jobs).catch((err) => {
       console.warn("[recordings] could not save on this device", err);
@@ -406,19 +434,20 @@ export function usePlayAlong(a: Args) {
       const number = recordingCountRef.current;
       const notesNow = notesRef.current;
       const part = partRef.current;
+      const recordedAt = Date.now();
       const clip = video ? await video : null;
       // The song or part changed while the camera was stopping.
       if (partRef.current.songId !== part.songId || partRef.current.track !== part.track) return;
       const rec = makeRecording(id, number, pass, sound, notesNow, scored);
+      rec.recordedAt = recordedAt;
       if (clip) {
         rec.video = { blob: clip.blob, mimeType: clip.mimeType, startSec: videoStartSec(clip, sound) };
       }
       const before = recordingsRef.current;
-      const { list, dropped } = addRecording(before, rec);
+      const { list } = addRecording(before, rec);
       recordingsRef.current = list;
       setRecordings(list);
-      if (dropped) setRecordingsDropped((d) => d + dropped);
-      storeRecordingChange(rec, before.filter((r) => !list.includes(r)));
+      storeRecordingChange(rec, { over: before.filter((r) => !list.includes(r)) });
     },
     [storeRecordingChange],
   );
@@ -429,7 +458,7 @@ export function usePlayAlong(a: Args) {
       const list = recordingsRef.current.filter((r) => r.id !== id);
       recordingsRef.current = list;
       setRecordings(list);
-      storeRecordingChange(null, gone);
+      storeRecordingChange(null, { removed: gone });
     },
     [storeRecordingChange],
   );
@@ -443,10 +472,17 @@ export function usePlayAlong(a: Args) {
       const list = recordingsRef.current.map((r) => (r.id === id ? next : r));
       recordingsRef.current = list;
       setRecordings(list);
-      storeRecordingChange(next, []);
+      storeRecordingChange(next);
     },
     [storeRecordingChange],
   );
+
+  // Moving a video to the player's folder waits until they stop.
+  useEffect(() => {
+    if (!recording) return;
+    folderLibrary()?.hold(true);
+    return () => folderLibrary()?.hold(false);
+  }, [recording]);
 
   // A new press of Record starts counting passes again.
   useEffect(() => {
@@ -901,6 +937,7 @@ export function usePlayAlong(a: Args) {
     const checking = () => settingsRef.current.checkNotes;
     const offs = [
       input.onSamples((samples, time) => recorder.push(samples, time)),
+      input.holdChannelWhile(() => recorder.busy),
       // Timing only: every attack counts, judged the instant it is heard.
       input.onOnset((time) => {
         if (!audio.paused && !checking()) judge(time, null);
@@ -975,8 +1012,10 @@ export function usePlayAlong(a: Args) {
     audio.addEventListener("ended", endTake);
     if (!audio.paused) startTake();
     const off = input.onSamples((samples, time) => recorder.push(samples, time));
+    const letGo = input.holdChannelWhile(() => recorder.busy);
     return () => {
       off();
+      letGo();
       endTake();
       recorder.flush();
       armRef.current = null;
@@ -1135,14 +1174,15 @@ export function usePlayAlong(a: Args) {
 
 /** Level and pitch at ~20 Hz for meters and the tuner, without re-rendering the player. */
 export function useInputMeter(input: BassInput, active: boolean) {
-  const [meter, setMeter] = useState<{ level: number; reading: PitchReading | null }>({
+  const [meter, setMeter] = useState<{ level: number; reading: PitchReading | null; tooLoud: boolean }>({
     level: 0,
     reading: null,
+    tooLoud: false,
   });
   useEffect(() => {
     if (!active) return;
     const id = window.setInterval(
-      () => setMeter({ level: input.level, reading: input.reading }),
+      () => setMeter({ level: input.level, reading: input.reading, tooLoud: input.tooLoud }),
       50,
     );
     return () => window.clearInterval(id);

@@ -151,6 +151,8 @@ const TICK_MS = 50;
  * again, and came out a hair before it.
  */
 const REPEAT_SEC = 0.1;
+/** A click this late still sounds. A better reading of the position can put one still to come up to 90 ms behind it. */
+const LATE_SEC = 0.09;
 
 export class SongMetronome {
   private readonly out: GainNode;
@@ -211,12 +213,12 @@ export class SongMetronome {
       context: this.ctx,
       settle: true,
       onAnchor: (a) => {
-        this.anchor = { ...a };
+        this.anchor = clock.forSounds(a);
         this.reschedule();
       },
     });
     this.clock = clock;
-    this.anchor = { ...clock.position };
+    this.anchor = clock.forSounds();
     this.reschedule();
     return () => {
       if (this.clock === clock) this.detach();
@@ -274,7 +276,8 @@ export class SongMetronome {
       return;
     }
     const now = a.mediaTime + Math.max(0, this.ctx.currentTime - a.ctxTime) * a.rate;
-    this.next = firstAtOrAfter(this.audioTimes, now - 0.005);
+    const from = Math.max(now - LATE_SEC * a.rate, this.clock?.startedAt ?? 0);
+    this.next = firstAtOrAfter(this.audioTimes, from - 0.005);
     if (this.timer === null) this.timer = setInterval(() => this.pump(), TICK_MS);
     this.pump();
   }
@@ -292,7 +295,7 @@ export class SongMetronome {
       this.next++;
       if (this.stopAt !== null && t > this.stopAt - 0.01) continue;
       const when = a.ctxTime + (t - a.mediaTime) / a.rate;
-      if (when < ctxNow - 0.01) continue; // missed it
+      if (when < ctxNow - LATE_SEC) continue; // missed it
       const last = this.sounded;
       if (last?.click === click && when - last.when < REPEAT_SEC) continue;
       const node = scheduleClick(

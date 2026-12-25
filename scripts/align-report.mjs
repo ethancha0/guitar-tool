@@ -11,7 +11,8 @@
  * A song without one gets `points: []`, which every reader treats as no map.
  *
  * Environment: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and optionally
- * ALIGN_ERROR_FILE (what align-song.mjs wrote: `{ message, reason, tabPath }`) and RUN_URL.
+ * ALIGN_ERROR_FILE (what align-song.mjs wrote: `{ message, reason, tabPath }`),
+ * ALIGN_STARTED ("true" when that script was the step that failed) and RUN_URL.
  */
 
 import { readFile } from "node:fs/promises";
@@ -30,8 +31,11 @@ const written = process.env.ALIGN_ERROR_FILE
 const { message, reason, tabPath } = written
   ? JSON.parse(written)
   : {
-      // Nothing written means it died before aligning, while installing.
-      message: "The alignment run failed before it could start aligning. Try again.",
+      // Nothing written means that it was stopped, or never got that far.
+      message:
+        process.env.ALIGN_STARTED === "true"
+          ? "Lining up the tab took too long and was stopped. Try again."
+          : "The alignment run failed before it could start aligning. Try again.",
       reason: "interrupted",
     };
 

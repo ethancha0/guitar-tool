@@ -68,13 +68,14 @@ describe("looking a song up", () => {
     expect((await findSongs("nirvana")).map((song) => song.songId)).toEqual([14]);
   });
 
-  it("asks our server when Songsterr turns the browser away", async () => {
-    serve({
-      "www.songsterr.com": { status: 429 },
-      "/api/songsterr/song": { json: { song: { songId: 14 } } },
-    });
+  it.each([403, 429])("doesn't try another way once Songsterr says no (%i)", async (status) => {
+    serve({ "www.songsterr.com": { status } });
 
-    expect((await lookUpSong("14")).song.songId).toBe(14);
+    const error = await lookUpSong("14").catch((err) => err);
+    expect(error.message).toBe(`Songsterr turned this app away (${status}).`);
+    // Only the player can still get to it, on Songsterr's own site.
+    expect(isUnreachable(error)).toBe(true);
+    expect(asked).toHaveLength(1);
   });
 
   it("says why when both are turned away, and that another way may work", async () => {

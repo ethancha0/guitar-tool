@@ -85,12 +85,12 @@ describe("drill notes for scoring", () => {
 });
 
 /** Plucks of a given loudness every second, one per note. */
-function plucks(amps: number[], sr = 8000): Int16Array {
-  const out = new Int16Array(Math.round((amps.length + 1) * sr));
+function plucks(amps: number[], sr = 8000): Float32Array {
+  const out = new Float32Array(Math.round((amps.length + 1) * sr));
   amps.forEach((amp, k) => {
     for (let i = 0; i < 0.9 * sr; i++) {
       const t = i / sr;
-      out[Math.round((0.5 + k) * sr) + i] = Math.round(32767 * amp * Math.exp(-t / 1.5) * Math.sin(2 * Math.PI * 82 * t));
+      out[Math.round((0.5 + k) * sr) + i] = amp * Math.exp(-t / 1.5) * Math.sin(2 * Math.PI * 82 * t);
     }
   });
   return out;

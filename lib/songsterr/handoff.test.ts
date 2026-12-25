@@ -80,7 +80,7 @@ describe("readHandoff", () => {
       tuning: undefined,
       difficulty: undefined,
     });
-    expect(result?.song.url).toBe("https://www.songsterr.com/a/wa/song?id=27");
+    expect(result?.song.url).toBe("https://www.songsterr.com/a/wsa/song-tab-s27");
     expect(result?.ref.trackIndex).toBeUndefined();
   });
 });

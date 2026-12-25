@@ -171,6 +171,14 @@ python align/stress.py align/fixtures/*   # the same after cutting, padding, spe
                                           # wrong song: is it refused, or misplaced?
 ```
 
+Both are only as good as that `truth.json`. `check_truth.py` compares it with the beats that
+madmom hears, a tracker that has nothing to do with this aligner. Its first lines say how to
+install madmom.
+
+Without any song at hand, `python -m unittest discover -s align` runs the second pass on
+made-up music: the wrong song, a part left out, long rests, another key, and places set by
+hand. It takes about a minute.
+
 ## Why the soundfont matters
 
 Not a nicety. Holding the recording, the DTW configuration and every downstream
@@ -281,7 +289,8 @@ that, so an existing map is never mistaken for the new one. A failed run writes
 `sync_map.lastRun = { state: "failed", message, at, url }` from the workflow's
 `if: failure()` step (`scripts/align-report.mjs`, which needs no installed
 packages, so it still reports a failed `npm ci`). The player shows that message
-within one poll instead of waiting for 20 minutes.
+within one poll instead of waiting for 20 minutes. A job that reaches its own limit of
+20 minutes reports nothing, which is why the steps have shorter ones.
 
 **Token expiry.** A fine-grained PAT expires (30 days unless you pick
 otherwise). When it does, GitHub answers 401 and the player says the token needs
@@ -338,7 +347,12 @@ solves each interval *between* consecutive anchors independently:
 That is what stops one confused region (repeated chorus, transcription error,
 quiet passage) from dragging the rest of the song out of alignment. SyncToolbox
 requires anchors strictly inside both signals and monotonically increasing;
-`parse_anchors()` filters and sorts to satisfy that.
+`parse_anchors()` filters and sorts to satisfy that. It also crashes on an interval
+without a single frame in it, so of two anchors that close only the first is used there.
+
+The second pass keeps to all of them. It holds the beats next to an anchor within 30 ms of
+it, also when it looks through the whole recording. So a few anchors help with a recording
+that leaves out part of the song, and don't get in the way of finding the rest.
 
 At playback time anchors are applied on top of the automatic curve by
 `SyncMap.withAnchors(...)`, which re-fits locally and keeps the result monotone —
@@ -368,18 +382,18 @@ A song with no map runs straight from one anchor to the next instead
 | `diagnostics.pathStability` | 1.0 = rock-steady local tempo; low = suspicious. Computed on a 1 s resampling so it stays comparable across `--grid-sec` settings |
 | `diagnostics.referenceRender` | `soundfont` or `sine-fallback` — check this first when accuracy is poor |
 | `diagnostics.snap*` | what the onset snapper did: candidates, measured, applied, rejected |
-| `diagnostics.refineMatch` | how well the tab and the recording match along the finished map. The status is decided on it |
-| `diagnostics.recordingSemitones` | how far the recording is above the tab, in semitones |
+| `diagnostics.refineMatch` | how well the tab and the recording match along the finished map. The status is decided on it. Beats with nothing of the tab to hear around them, as where a bass rests, don't count (`refineBeatsSilent`) |
+| `diagnostics.recordingSemitones` | how far the recording is above the tab, in semitones. The aligner guesses it (`key_shift` in `refine.py`), tries that and the tab as written, and takes another key only if the match is at least 0.03 better there |
 | `diagnostics.swingMs25`, `swingMs75` | how late the second and fourth sixteenth of the beat sound, where that is clear. From 12 ms the map gets points there, marked `swing`. `--swing off` leaves them out |
 | `diagnostics.refineBeatsLeftOut` | beats of the tab that the recording leaves out in the middle, as a TV-size opening does. In `points` they share 5 ms of the recording, and the player jumps over them |
-| `diagnostics.suspectRegions` | score-time spans that may be in the wrong place: they would match better some beats away (only on a map with more than 10% of those), or they lie between two jumps and match less than 0.16 by themselves |
+| `diagnostics.suspectRegions` | score-time spans that may be in the wrong place: they would match better some beats away (only on a map with more than 10% of those), or they lie between two jumps and match less than 0.17 by themselves |
 
-`align.py` **refuses** to emit a mapping when `refineMatch` is under 0.13, or
+`align.py` **refuses** to emit a mapping when `refineMatch` is under 0.14, or
 `refineElsewhereShare` over 0.25: a different song, or a very different version of it. It
 returns `status:"failed"` with `reason:"mismatch"`. The player keeps the previous map, or
 links to `/sync-debug/[songId]` for lining the song up by hand if there is none. Between
-0.13 and 0.16, and with suspect regions, the map is `low-confidence`. Of 234 pairings the
-right ones measured 0.176 or more, the wrong ones 0.109 or less.
+0.14 and 0.17, and with suspect regions, the map is `low-confidence`. Of 234 pairings the
+right ones measured 0.189 or more, the wrong ones 0.111 or less.
 
 ## Compare against the current method
 

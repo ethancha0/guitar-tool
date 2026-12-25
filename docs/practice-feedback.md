@@ -24,7 +24,9 @@ Rules the code depends on:
   `BarTimeline.beatSec`; `SongMetronome` maps each beat through the sync map, so
   the clicks follow the band's real tempo, like the cursor and the synth.
 - **Position from a settled `AudioClock`**, the one scoring and the synth use. A
-  position read as playback starts runs 50 ms or more ahead.
+  position read as playback starts runs 50 ms or more ahead. Clicks are scheduled from
+  its `forSounds()`, because they take the output's delay to come out and the recording
+  doesn't. Without that they came 36-64 ms late at the speakers.
 - **Scheduled on the audio clock, topped up by a timer.** The timer never decides
   when a click sounds. The queue runs 1 s ahead so a throttled background tab still
   clicks, and every seek, pause, speed change or refined position cancels the queue
@@ -32,7 +34,8 @@ Rules the code depends on:
 - **No clicks past the end of a loop.** The rewind comes a moment after the loop
   end, so the player would hear a stray click from the next bar.
 - **The count-in is separate** (`countIn.ts`). With both on, the count-in plays,
-  then the song starts and the metronome carries on from beat 1.
+  then the song starts and the metronome carries on from beat 1. The song is started
+  60 ms before that beat (`SONG_START_SEC`), which is what it takes to be heard.
 - **What counts as a click** is decided by `meterOf` in `counting.ts`, which the
   counting line uses too, so what you read is what you hear. The click is the
   time signature's bottom number (a quarter in 4/4, a half in 2/2), except in
@@ -194,7 +197,7 @@ are saved as a session.
 | --- | --- |
 | `features/progress/data/practiceSessions.ts` | A session's shape, saving, reading, and `usePracticeSessions` |
 | `features/progress/components/ProgressChart.tsx` | Notes good % and BPM over time, with a table view |
-| `features/progress/components/ProgressOverview.tsx` | `/progress`: one chart per drill and song |
+| `features/progress/components/ProgressOverview.tsx` | `/progress`: the practice heatmap ([practice-history.md](practice-history.md)), then one chart per drill and song |
 | `supabase/schema.sql` | The `practice_sessions` table |
 
 - **The device copy always counts.** Sessions go to localStorage (up to 400),

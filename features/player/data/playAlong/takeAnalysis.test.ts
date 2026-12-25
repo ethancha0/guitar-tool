@@ -21,7 +21,7 @@ interface Pluck {
 }
 
 /** A plucked bass: a decaying low tone, damped fast once stopped. */
-function render(durSec: number, plucks: Pluck[], noise = 1e-4): Int16Array {
+function render(durSec: number, plucks: Pluck[], noise = 1e-4): Float32Array {
   const out = new Float32Array(Math.round(durSec * SR));
   let seed = 1;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
@@ -37,7 +37,7 @@ function render(durSec: number, plucks: Pluck[], noise = 1e-4): Int16Array {
       out[i] += a * Math.sin(2 * Math.PI * f * t);
     }
   });
-  return Int16Array.from(out, (v) => Math.round(Math.max(-1, Math.min(1, v)) * 32767));
+  return out.map((v) => Math.max(-1, Math.min(1, v)));
 }
 
 /** `count` notes every `gap` seconds from 0.5 s, each written `len` long. */
@@ -89,7 +89,7 @@ describe("loudnessEnvelope", () => {
   });
 
   it("has one value per 5 ms", () => {
-    expect(loudnessEnvelope(new Int16Array(SR), SR)).toHaveLength(200);
+    expect(loudnessEnvelope(new Float32Array(SR), SR)).toHaveLength(200);
   });
 });
 

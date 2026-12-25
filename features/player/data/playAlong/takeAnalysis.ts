@@ -141,7 +141,7 @@ const toDb = (rms: number) => (rms > 1e-6 ? 20 * Math.log10(rms) : SILENT_DB);
 
 /** Band-passed loudness every `hopSec`, dB below full scale. */
 export function loudnessEnvelope(
-  samples: Int16Array,
+  samples: Float32Array,
   sampleRate: number,
   hopSec: number = ANALYSIS.hopSec,
 ): Float32Array {
@@ -155,7 +155,7 @@ export function loudnessEnvelope(
   let n = 0;
   let frame = 0;
   for (let i = 0; i < samples.length; i++) {
-    const x = samples[i] / 32768;
+    const x = samples[i];
     const h = hp.b0 * x + hp.b1 * hx1 + hp.b2 * hx2 - hp.a1 * hy1 - hp.a2 * hy2;
     hx2 = hx1; hx1 = x; hy2 = hy1; hy1 = h;
     const y = lp.b0 * h + lp.b1 * lx1 + lp.b2 * lx2 - lp.a1 * ly1 - lp.a2 * ly2;
@@ -233,11 +233,14 @@ function percentile(env: Float32Array, p: number): number {
   return s[Math.min(s.length - 1, Math.floor(p * s.length))];
 }
 
+/** A sample at full scale, or within rounding of it. */
+const CLIPPED = 0.998;
+
 /** Notes struck together share a start; this close counts as together. */
 const CHORD_SEC = 0.012;
 
 export function analyzeTake(input: {
-  samples: Int16Array;
+  samples: Float32Array;
   sampleRate: number;
   notes: readonly AnalysisNote[];
 }): TakeAnalysis {
@@ -308,7 +311,7 @@ export function analyzeTake(input: {
     let clipped = false;
     const s0 = Math.max(0, Math.floor(start * sampleRate));
     const s1 = Math.min(samples.length, Math.floor((start + ANALYSIS.peakWindowSec) * sampleRate));
-    for (let s = s0; s < s1 && !clipped; s++) if (samples[s] >= 32700 || samples[s] <= -32700) clipped = true;
+    for (let s = s0; s < s1 && !clipped; s++) if (Math.abs(samples[s]) >= CLIPPED) clipped = true;
 
     return { ...base, peakDb, peakFrame, heldSec, reachedNext, clipped };
   });

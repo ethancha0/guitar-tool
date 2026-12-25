@@ -1,5 +1,16 @@
 # Sync audit 4: how close the tab is to the bass you hear
 
+> **This is how the app was before the fixes.** The rest of the file stays as it was written.
+> What it found is fixed since, except for what [sync.md](sync.md#known-faults) still lists.
+> How each fix turned out is in the [fix plan](sync-fix-plan.md#progress), and how the system
+> works now in [sync-system.md](sync-system.md).
+>
+> **What it missed:** it compared playback with the position the browser reports, not with
+> what comes out of the speaker. So it didn't see that clicks, synth, takes and the count-in
+> came 36-64 ms late, that Chromium plays a slowed song further on than it says, or that a
+> slowed song was counted in off the beat. [The lab](../scripts/sync-lab/README.md) measures
+> the sound itself now.
+
 _Run 2026-12-25, following [the plan](sync-audit-4-plan.md). Nothing below is fixed
 yet and no app code changed. What to do about it is in the
 [fix plan](sync-fix-plan.md). One test tool was added, `align/stress.py`. The last

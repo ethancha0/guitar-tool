@@ -35,6 +35,8 @@ export interface RawSong {
   popularTrackGuitar?: number;
   popularTrackBass?: number;
   popularTrackDrum?: number;
+  /** False for a song that only has a chord sheet. */
+  hasPlayer?: boolean;
   tags?: string[];
   videos?: Array<{ videoId?: string; status?: string }>;
 }
@@ -61,9 +63,9 @@ function metaPath(ref: SongsterrRef): string {
     : `/api/meta/${ref.songId}`;
 }
 
-export function songsterrSongUrl(songId: number, trackIndex?: number): string {
-  const suffix = trackIndex === undefined ? "" : `t${trackIndex}`;
-  return `${SONGSTERR_ORIGIN}/a/wa/song?id=${songId}${suffix ? `&track=${trackIndex}` : ""}`;
+/** A song's page. Only the id counts: Songsterr redirects to the song's own name. */
+export function songsterrSongUrl(songId: number): string {
+  return `${SONGSTERR_ORIGIN}/a/wsa/song-tab-s${songId}`;
 }
 
 /** Where to find what was asked for on Songsterr's own site: a song's page, or a search. */
@@ -119,7 +121,10 @@ export function toSong(raw: RawSong): SongsterrSong | null {
   };
 }
 
-/** Search Songsterr's public catalogue for songs matching a free-text query. */
+/**
+ * Search Songsterr's catalogue for songs matching a free-text query, through the search
+ * it offers to other apps (https://www.songsterr.com/openapi.json).
+ */
 export async function searchSongsterr(
   query: string,
   options: { maxResults?: number } = {},
@@ -136,11 +141,12 @@ export async function searchSongsterr(
   }
 
   const size = Math.min(Math.max(options.maxResults ?? 10, 1), 25);
-  const raw = await getSongsterrJson<RawSong[]>(
-    `/api/songs?pattern=${encodeURIComponent(q)}&size=${size}`,
+  const answer = await getSongsterrJson<{ records?: RawSong[] } | null>(
+    `/api/search?pattern=${encodeURIComponent(q)}&size=${size}`,
   );
 
-  return (Array.isArray(raw) ? raw : [])
+  return (answer?.records ?? [])
+    .filter((raw) => raw.hasPlayer !== false)
     .map(toSong)
     .filter((song): song is SongsterrSong => Boolean(song))
     .slice(0, size);

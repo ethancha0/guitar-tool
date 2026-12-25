@@ -50,7 +50,7 @@ export function wavBlob(pcm: AudioBuffer): Blob {
 export function samplesToWav(data: readonly Float32Array[], sampleRate: number): Blob {
   const channels = data.length;
   const { length } = data[0];
-  const parts: BlobPart[] = [wavHeader(length, sampleRate, channels)];
+  const parts: BlobPart[] = [wavHeader(channels, sampleRate, length, 2)];
   for (let from = 0; from < length; from += CHUNK_FRAMES) {
     const frames = Math.min(CHUNK_FRAMES, length - from);
     // WAV is little-endian, and so is every machine a browser runs on.
@@ -69,12 +69,16 @@ export function samplesToWav(data: readonly Float32Array[], sampleRate: number):
   return new Blob(parts, { type: "audio/wav" });
 }
 
-/** `recording` in a form that plays where the browser says it does. Never rejects. */
-export async function toPlaybackAudio(recording: Blob): Promise<PlaybackAudio> {
-  // Re-wrapped so the object URL always carries a type the browser will decode.
-  const typed = recording.type.startsWith("audio/")
+/** The same bytes, in a blob whose URL always carries a type the browser will decode. */
+export function withAudioType(recording: Blob): Blob {
+  return recording.type.startsWith("audio/")
     ? recording
     : new Blob([recording], { type: "audio/mpeg" });
+}
+
+/** `recording` in a form that plays where the browser says it does. Never rejects. */
+export async function toPlaybackAudio(recording: Blob): Promise<PlaybackAudio> {
+  const typed = withAudioType(recording);
   try {
     const head = new Uint8Array(await typed.slice(0, 3).arrayBuffer());
     if (!isMp3(head) || typed.size > MAX_MP3_BYTES) return { blob: typed, durationSec: null };

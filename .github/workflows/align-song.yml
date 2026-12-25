@@ -33,7 +33,8 @@ jobs:
   align:
     runs-on: ubuntu-latest
     # gp-to-midi + a full DTW solve; the cap is a backstop, not a target. The app waits
-    # this long for the map (DISPATCH_TIMEOUT_MS in alignmentQueue.ts).
+    # this long for the map (DISPATCH_TIMEOUT_MS in alignmentQueue.ts). A job that hits it
+    # reports nothing, so each step that can get stuck has a limit of its own.
     timeout-minutes: 20
 
     steps:
@@ -50,6 +51,7 @@ jobs:
       # no token, which shared runners hit the rate limit on. Alignment never
       # uses yt-dlp.
       - name: Install Node dependencies
+        timeout-minutes: 5
         env:
           YOUTUBE_DL_SKIP_DOWNLOAD: "true"
         run: npm ci
@@ -67,53 +69,60 @@ jobs:
       #
       # The packages come from the cache when a run in the last week left them there.
       # Ubuntu's mirrors are sometimes very slow: one install took over nine minutes.
-      # Change the number at the end of the key along with the list of packages.
-      - name: Name the package cache after the Ubuntu release
-        id: ubuntu
+      # Change the number in the name along with the list of packages.
+      - name: Name the package cache after the runner's image
+        id: image
         run: |
           . /etc/os-release
-          echo "key=align-debs-$VERSION_ID-$(dpkg --print-architecture)-1" >> "$GITHUB_OUTPUT"
+          echo "family=align-debs-$VERSION_ID-$(dpkg --print-architecture)-1-" >> "$GITHUB_OUTPUT"
+          echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
 
+      # Those saved on another version of the image mostly fit as well.
       - name: Restore the packages
-        id: debs
         uses: actions/cache/restore@v4
         with:
           path: ~/align-debs
-          key: ${{ steps.ubuntu.outputs.key }}
+          key: ${{ steps.image.outputs.family }}${{ steps.image.outputs.version }}
+          restore-keys: ${{ steps.image.outputs.family }}
 
-      - name: Download fluidsynth, a GM soundfont and ffmpeg
-        if: steps.debs.outputs.cache-hit != 'true'
+      # From those files alone. It changes nothing when one is missing, or is older than
+      # what the runner already has.
+      - name: Install the saved packages
+        id: saved
+        continue-on-error: true
+        timeout-minutes: 4
         run: |
-          mkdir -p ~/align-debs
+          sudo apt-get install -y --no-install-recommends \
+            -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts=/dev/null \
+            ~/align-debs/*.deb
+
+      - name: Download and install fluidsynth, a GM soundfont and ffmpeg
+        if: steps.saved.outcome == 'failure'
+        timeout-minutes: 12
+        run: |
+          [ ! -d ~/align-debs ] || mv ~/align-debs ~/align-debs-old
+          mkdir -p ~/apt ~/align-debs
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends --download-only \
-            -o Dir::Cache::archives="$HOME/align-debs" \
+          sudo apt-get install -y --no-install-recommends \
+            -o Dir::Cache::archives="$HOME/apt" -o APT::Keep-Downloaded-Packages=true \
             fluidsynth fluid-soundfont-gm ffmpeg
-          sudo rm -rf ~/align-debs/lock ~/align-debs/partial
-          sudo chown -R "$(id -u)" ~/align-debs
+          cp ~/apt/*.deb ~/align-debs/
 
       # Saved here and not at the end, so a song that can't be aligned doesn't lose it.
       - name: Save the packages
-        if: steps.debs.outputs.cache-hit != 'true'
+        if: steps.saved.outcome == 'failure'
         uses: actions/cache/save@v4
         with:
           path: ~/align-debs
-          key: ${{ steps.ubuntu.outputs.key }}
-
-      - name: Install the packages
-        run: |
-          sudo dpkg -i ~/align-debs/*.deb || {
-            # The runner's own packages have moved on from the saved ones.
-            sudo apt-get update
-            sudo apt-get install -y --fix-broken --no-install-recommends
-            sudo apt-get install -y --no-install-recommends \
-              fluidsynth fluid-soundfont-gm ffmpeg
-          }
+          key: ${{ steps.image.outputs.family }}${{ steps.image.outputs.version }}
 
       - name: Install Python dependencies
+        timeout-minutes: 5
         run: pip install -r align/requirements.txt
 
       - name: Align
+        id: align
+        timeout-minutes: 12
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -130,6 +139,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           ALIGN_ERROR_FILE: ${{ runner.temp }}/align-error.txt
+          ALIGN_STARTED: ${{ steps.align.outcome == 'failure' }}
           SONG_ID: ${{ github.event.client_payload.songId || inputs.songId }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node scripts/align-report.mjs "$SONG_ID"

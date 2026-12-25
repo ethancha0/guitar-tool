@@ -52,6 +52,18 @@ def find_fixture(fixture: Path) -> tuple[Path, Path]:
     return gp, audio
 
 
+def convert(gp: Path, work: Path) -> tuple[Path, dict]:
+    """The tab as ``score.mid`` in `work`, and its ``bars.json`` parsed. What an earlier run
+    left there isn't used: the converter may have changed since, and it takes seconds."""
+    proc = subprocess.run(
+        ["node", str(_ALIGN_DIR / "gp-to-midi.mjs"), str(gp), str(work)],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(f"gp-to-midi failed: {proc.stderr.strip() or proc.stdout.strip()}")
+    return work / "score.mid", json.loads((work / "bars.json").read_text())
+
+
 def build_configs(quick: bool, tempo: float | None):
     """The grid.
 
@@ -108,7 +120,7 @@ def build_configs(quick: bool, tempo: float | None):
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fixture", required=True)
-    ap.add_argument("--work", default=None, help="Where to keep score.mid / bars.json / ref.wav.")
+    ap.add_argument("--work", default=None, help="Where to leave score.mid / bars.json / ref.wav.")
     ap.add_argument("--quick", action="store_true", help="Smaller grid.")
     ap.add_argument("--positions", choices=("bars", "beats"), default="beats")
     ap.add_argument(
@@ -144,27 +156,13 @@ def main() -> None:
         work = Path(tmp_holder.name)
 
     print(f"fixture   : {gp_path.name} + {audio_path.name}")
-    if (work / "score.mid").exists() and (work / "bars.json").exists():
-        print(f"gp-to-midi: reusing {work}")
-    else:
-        proc = subprocess.run(
-            ["node", str(_ALIGN_DIR / "gp-to-midi.mjs"), str(gp_path), str(work)],
-            capture_output=True, text=True,
-        )
-        if proc.returncode != 0:
-            raise SystemExit(f"gp-to-midi failed: {proc.stderr.strip() or proc.stdout.strip()}")
-        print(f"gp-to-midi: {proc.stdout.strip()}")
-
-    midi_path = str(work / "score.mid")
-    with open(work / "bars.json") as fh:
-        bars_doc = json.load(fh)
+    midi, bars_doc = convert(gp_path, work)
+    midi_path = str(midi)
     tempo = bars_doc.get("tempo")
     score_end = bars_doc.get("endSec")
 
     ref_wav = str(work / "ref.wav")
-    render = "reused" if Path(ref_wav).exists() else render_midi_to_wav(
-        midi_path, args.soundfont, ref_wav
-    )
+    render = render_midi_to_wav(midi_path, args.soundfont, ref_wav)
     print(f"reference : {render}")
     if render == "sine-fallback":
         print(

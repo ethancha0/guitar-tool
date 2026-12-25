@@ -118,13 +118,13 @@ function looksLikeSongsterrLink(value: string): boolean {
   return /songsterr\.com/i.test(raw) || /^\d+$/.test(raw);
 }
 
-/** Songsterr rates tabs 1-5; the library only models three bands. */
+/** Songsterr's own three levels: it rates tabs 1-8, and calls 1-2 easy and 6-8 hard. */
 function difficultyFromSongsterr(
   value?: number,
 ): Song["difficulty"] | undefined {
   if (value === undefined) return undefined;
   if (value <= 2) return "beginner";
-  if (value <= 3) return "intermediate";
+  if (value <= 5) return "intermediate";
   return "advanced";
 }
 
@@ -800,7 +800,7 @@ export function ImportSongDialog({ replaces, trigger, onOpenChange }: ImportSong
     setSongAwaitingTab({ id, title });
     const query = artist && artist !== NO_ARTIST ? `${artist} ${title}` : title;
     setSongsterrQuery(query);
-    searchSongsterr(query);
+    searchSongsterr(query, true);
   }
 
   function addAsNewSong() {
@@ -879,11 +879,14 @@ export function ImportSongDialog({ replaces, trigger, onOpenChange }: ImportSong
         setSongsterrResults([]);
         startSong(song, ref);
       },
-      // Finding the recording doesn't need Songsterr.
-      () => {
-        if (!target) startYoutubeSearch(name);
-      },
+      () => findRecordingAnyway(name),
     );
+  }
+
+  /** Songsterr didn't answer, but finding the recording doesn't need it. */
+  function findRecordingAnyway(query: string, hasRecording = target !== null) {
+    if (hasRecording || audioFiles.length || youtubeDownloadingId) return;
+    startYoutubeSearch(query);
   }
 
   function handleSongsterrLookup() {
@@ -894,7 +897,7 @@ export function ImportSongDialog({ replaces, trigger, onOpenChange }: ImportSong
     else searchSongsterr(q);
   }
 
-  function searchSongsterr(q: string) {
+  function searchSongsterr(q: string, hasRecording = target !== null) {
     void askSongsterr(
       songsterrPageFor(q),
       () => findSongs(q),
@@ -904,6 +907,7 @@ export function ImportSongDialog({ replaces, trigger, onOpenChange }: ImportSong
         setSongsterrResults(results);
         if (!results.length) setSongsterrError("No Songsterr results found.");
       },
+      () => findRecordingAnyway(q, hasRecording),
     );
   }
 
@@ -1253,7 +1257,7 @@ export function ImportSongDialog({ replaces, trigger, onOpenChange }: ImportSong
                                     {tuningLabel(songsterrTrack.tuning) ??
                                       "No tuning"}
                                     {songsterrTrack.difficulty
-                                      ? ` · Difficulty ${songsterrTrack.difficulty} of 5`
+                                      ? ` · Difficulty ${songsterrTrack.difficulty} of 8`
                                       : ""}
                                   </p>
                                 )}

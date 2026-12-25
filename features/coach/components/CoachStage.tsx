@@ -32,6 +32,7 @@ import { ringTails } from "../data/analyzeTake";
 import { takeResult } from "../data/passing";
 import { MiniTab } from "./MiniTab";
 import { ReferenceNotes } from "./ReferenceNotes";
+import { usePracticeTime } from "@/features/progress/data/practiceLog";
 import { AfterLesson, SongOverview } from "./SongProgress";
 import { GoalForm, PartsEditor } from "./SongSetup";
 
@@ -78,6 +79,7 @@ export function CoachStage() {
     cameraLive: camera.status === "live",
   });
   const running = coach.phase !== "off";
+  usePracticeTime({ key: "coach", input: d.input, inputLive: d.status === "live" });
   useEffect(() => setSessionOn(running), [running]);
 
   // Tab mode: any song in the library, ?song=<id> to open one directly.

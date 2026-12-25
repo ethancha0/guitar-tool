@@ -113,6 +113,7 @@ export function useDrillRun(input: BassInput, latencySec: () => number) {
 
       const offs = [
         input.onSamples((samples, time) => recorder.push(samples, time)),
+        input.holdChannelWhile(() => recorder.busy),
         // Timing only: every attack counts, whatever the note.
         input.onOnset((time) => {
           if (audio.paused) return;
@@ -172,8 +173,10 @@ export function useDrillRun(input: BassInput, latencySec: () => number) {
         });
         // Samples keep arriving for the take's tail; stop listening after it.
         const keep = input.onSamples((samples, time) => recorder.push(samples, time));
+        const letGo = input.holdChannelWhile(() => recorder.busy);
         setTimeout(() => {
           keep();
+          letGo();
           recorder.flush();
         }, 2500);
       };

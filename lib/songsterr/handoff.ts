@@ -45,7 +45,7 @@ function readTrack(value: unknown): RawTrack {
       tuning.every((note) => wholeNumber(note, 0, 127))
         ? tuning
         : undefined,
-    difficulty: wholeNumber(raw.difficulty, 1, 5) ? raw.difficulty : undefined,
+    difficulty: wholeNumber(raw.difficulty, 1, 8) ? raw.difficulty : undefined,
   };
 }
 

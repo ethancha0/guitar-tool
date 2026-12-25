@@ -11,11 +11,11 @@
  * way the panel does, with no second copy of that logic.
  */
 
+import { videoBits } from "./cameraQuality";
 import { EXPORT_TYPES, pickVideoType, videoTimeAt, type RecordingVideo } from "./videoTake";
 
 /** Longest side of the saved picture. */
-const MAX_SIDE = 1280;
-const EXPORT_BITS_PER_SEC = 4_000_000;
+const MAX_SIDE = 1920;
 /** How far the picture may drift from the sound before it is moved back. */
 export const VIDEO_DRIFT_SEC = 0.12;
 /** How long to wait for the take to start sounding. */
@@ -41,7 +41,7 @@ export class VideoExportCancelled extends Error {
 }
 
 /** Keeps a `<video>` at the take position `takeSec`. */
-export function followTake(el: HTMLVideoElement, video: Pick<RecordingVideo, "startSec">, takeSec: number, playing: boolean): void {
+export function followTake(el: HTMLVideoElement, video: Pick<RecordingVideo, "startSec">, takeSec: number, playing: boolean, speed = 1): void {
   const t = videoTimeAt(video, takeSec);
   if (t === null || !playing) {
     if (!el.paused) el.pause();
@@ -53,6 +53,7 @@ export function followTake(el: HTMLVideoElement, video: Pick<RecordingVideo, "st
     if (!el.paused) el.pause();
     return;
   }
+  if (el.playbackRate !== speed) el.playbackRate = speed;
   if (Math.abs(el.currentTime - t) > VIDEO_DRIFT_SEC) el.currentTime = t;
   if (el.paused) void el.play().catch(() => undefined);
 }
@@ -107,7 +108,7 @@ export async function exportVideo(o: VideoExportOptions): Promise<{ blob: Blob; 
     const mimeType = pickVideoType(EXPORT_TYPES);
     const rec = new MediaRecorder(stream, {
       ...(mimeType ? { mimeType } : {}),
-      videoBitsPerSecond: EXPORT_BITS_PER_SEC,
+      videoBitsPerSecond: videoBits(canvas),
     });
     const chunks: Blob[] = [];
     rec.ondataavailable = (e) => {
