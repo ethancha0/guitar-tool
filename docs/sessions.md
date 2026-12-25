@@ -80,7 +80,7 @@ what counts as playing.
 In Chromium with a pretend input and camera: recorded through a pause, a jump and a
 slower speed, the song within 5 ms of the element (35 ms when slowed, where the element
 itself is off by about 24, see `heardAheadSec`); a clip across a pause and a jump
-opened in the viewer and the editor; the page reloaded in the middle; input and camera
+opened in the viewer and the editor, which saved it as a video; the page reloaded in the middle; input and camera
 lost and back; delete gave the room back. A made-up 45-minute session (sound) opened in under
 a second and saved a clip in 0.4 s; a 45-minute film in 35 pieces jumped anywhere in
 15 ms.
