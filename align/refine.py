@@ -23,13 +23,13 @@ against the audio itself:
    recording can still be followed.
 5. **Again**: a DTW path that is wrong for part of the song leaves the right
    place outside the search. So the search is repeated from its own result, and
-   wherever another place within 32 beats fits better, from there. Started from
-   404 made-up bad paths on seven songs, it got all but two right: whole songs
-   64 beats out, which is further than it looks.
+   wherever another place within 32 beats fits better, from there.
 6. **Everywhere**: a recording that leaves out part of the song, like a TV-size
    opening, gives a path that is wrong nearly everywhere. When the result so far
    isn't clearly right, a coarse search puts every beat somewhere in the whole
    recording, and steps 3 to 5 start from there too. The better match wins.
+   With both, all of 404 made-up bad paths on seven songs came out right, up to
+   whole songs 64 beats out.
 
 Places set by hand hold the beats next to them in every one of these searches.
 
