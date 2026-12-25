@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { searchSongsterr } from "./api";
+import { searchSongsterr, songsterrPageFor } from "./api";
 
 function mockJson(payload: unknown) {
   vi.stubGlobal(
@@ -43,5 +43,16 @@ describe("searchSongsterr track normalisation", () => {
 
     const [song] = await searchSongsterr("t");
     expect(song.tracks.map((t) => t.family)).toEqual(["vocals", "bass", "drums"]);
+  });
+});
+
+describe("songsterrPageFor", () => {
+  it.each([
+    ["14", "https://www.songsterr.com/a/wa/song?id=14"],
+    ["songsterr.com/a/wsa/x-tab-s14?revision=7", "https://songsterr.com/a/wsa/x-tab-s14?revision=7"],
+    ["https://www.songsterr.com/a/wsa/x-tab-s14", "https://www.songsterr.com/a/wsa/x-tab-s14"],
+    [" red hot & blue ", "https://www.songsterr.com/?pattern=red%20hot%20%26%20blue"],
+  ])("finds %s", (input, page) => {
+    expect(songsterrPageFor(input)).toBe(page);
   });
 });

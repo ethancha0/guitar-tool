@@ -80,3 +80,15 @@ export function parseSongsterrUrl(input: string): SongsterrRef {
     revisionId,
   };
 }
+
+/**
+ * The artist and title as far as a link spells them out, to search with when Songsterr
+ * can't be asked: `…/nirvana-come-as-you-are-bass-tab-s14` -> "nirvana come as you are".
+ */
+export function songNameFromLink(input: string): string {
+  const slug = input.trim().replace(/[?#].*$/, "").replace(/\/+$/, "").split("/").pop() ?? "";
+  const name = slug.match(
+    /^(.+?)(?:-(?:bass|guitar|drums?|vocals?))?-(?:tabs?|chords|sheet|backing-track)-s\d+/,
+  )?.[1];
+  return name?.replace(/-/g, " ") ?? "";
+}

@@ -3,16 +3,20 @@
  * on a CloudFront bucket keyed by song, revision and a per-revision image hash.
  * Fetching every part gives us the whole score, which `gp7.ts` turns into a
  * Guitar Pro file.
+ *
+ * This runs in the player's browser. The bucket lets any site read it, and it is the
+ * way songsterr-downloader takes too, since Songsterr turns servers away.
  */
 
-import { metaPath } from "./api";
-import { getSongsterrJson, isTimeoutError, songsterrFetch } from "./http";
-import { SongsterrError } from "./types";
-import { parseSongsterrUrl, type SongsterrRef } from "./url";
+import { isTimeoutError } from "./http";
+import { SongsterrError, type SongsterrSong } from "./types";
 
-const PART_TIMEOUT_MS = 8_000;
-const PRIMARY_CDN = "https://dqsljvtekg760.cloudfront.net";
-const FALLBACK_CDN = "https://d3d3l6a6rcgkaf.cloudfront.net";
+const PART_TIMEOUT_MS = 15_000;
+/** Tried in this order for each part. */
+const CDNS = [
+  "https://dqsljvtekg760.cloudfront.net",
+  "https://d3d3l6a6rcgkaf.cloudfront.net",
+];
 
 /** Songsterr's sentinel instrument id for percussion tracks. */
 export const DRUM_INSTRUMENT_ID = 1024;
@@ -135,194 +139,80 @@ export interface ConversionWarning {
   bars?: number[];
 }
 
-/**
- * A `status` failure means the CDN answered and refused us, so a different CDN
- * host may still have the file. `timeout` and `error` mean we never got an
- * answer at all, and a second full fan-out would most likely stall the same way.
- */
-interface PartFetchFailure {
-  partId: number;
-  kind: "status" | "timeout" | "error";
-  status?: number;
-}
-
 export interface FetchPartsResult {
   parts: SongsterrPart[];
+  /** One `part_missing` for each track that could not be downloaded. */
   warnings: ConversionWarning[];
 }
 
-interface RawRevisionMeta {
-  songId?: number;
-  revisionId?: number;
-  image?: string;
-  title?: string;
-  artist?: string;
-  tracks?: Array<{
-    instrumentId?: number;
-    instrument?: string;
-    name?: string;
-    tuning?: number[];
-  }>;
-}
-
-/**
- * Resolve a Songsterr link or song ID to the revision metadata the CDN paths
- * are built from.
- *
- * Songsterr's own page embeds this as a `#state` script tag and the community
- * downloaders scrape it, but `/api/meta` returns the same `revisionId` and
- * `image` without parsing HTML. The one field the JSON API omits is each
- * track's `partId`, which is simply its position in the list.
- */
-export async function resolveRevisionMeta(
-  input: string,
-): Promise<{ meta: SongsterrRevisionMeta; ref: SongsterrRef }> {
-  const ref = parseSongsterrUrl(input);
-  const raw = await getSongsterrJson<RawRevisionMeta>(metaPath(ref));
-
-  if (!raw?.songId || !raw.revisionId || !raw.image) {
-    throw new SongsterrError(
-      "NOT_FOUND",
-      "Songsterr has no downloadable revision for that song.",
-    );
+/** What a looked-up song's part payloads are addressed by. */
+export function revisionMeta(song: SongsterrSong): SongsterrRevisionMeta {
+  if (!song.revisionId || !song.image || song.tracks.length === 0) {
+    throw new SongsterrError("NOT_FOUND", "Songsterr has no tab to download for that song.");
   }
-
-  const tracks: SongsterrPartMeta[] = (raw.tracks ?? []).map((track, partId) => ({
-    partId,
-    instrumentId: track.instrumentId,
-    name: track.name || track.instrument,
-    tuning: track.tuning,
-    isDrums: track.instrumentId === DRUM_INSTRUMENT_ID,
-  }));
-
-  if (tracks.length === 0) {
-    throw new SongsterrError("NOT_FOUND", "That Songsterr revision has no tracks.");
-  }
-
   return {
-    meta: {
-      songId: raw.songId,
-      revisionId: raw.revisionId,
-      image: raw.image,
-      title: raw.title || "Song",
-      artist: raw.artist || "Unknown Artist",
-      tracks,
-    },
-    ref,
+    songId: song.songId,
+    revisionId: song.revisionId,
+    image: song.image,
+    title: song.title,
+    artist: song.artist,
+    tracks: song.tracks.map((track) => ({
+      partId: track.index,
+      instrumentId: track.instrumentId < 0 ? undefined : track.instrumentId,
+      name: track.name,
+      tuning: track.tuning,
+      isDrums: track.instrumentId === DRUM_INSTRUMENT_ID,
+    })),
   };
 }
 
-export function partPayloadUrl({
-  songId,
-  revisionId,
-  image,
-  partId,
-  cdnBaseUrl = PRIMARY_CDN,
-}: {
-  songId: number;
-  revisionId: number;
-  image: string;
-  partId: number;
-  cdnBaseUrl?: string;
-}): string {
-  return `${cdnBaseUrl}/${songId}/${revisionId}/${image}/${partId}.json`;
-}
-
-async function fetchPartsFrom(
-  meta: SongsterrRevisionMeta,
-  cdnBaseUrl: string,
-): Promise<FetchPartsResult & { failures: PartFetchFailure[] }> {
-  const warnings: ConversionWarning[] = [];
-  const failures: PartFetchFailure[] = [];
-
-  const settled = await Promise.all(
-    meta.tracks.map(async (trackMeta) => {
-      const url = partPayloadUrl({
-        songId: meta.songId,
-        revisionId: meta.revisionId,
-        image: meta.image,
-        partId: trackMeta.partId,
-        cdnBaseUrl,
+/** Fetches one part, or gives the reason it could not be had. */
+async function fetchPart(
+  { songId, revisionId, image }: SongsterrRevisionMeta,
+  partId: number,
+): Promise<{ payload: SongsterrPartPayload } | { reason: string }> {
+  let reason = "";
+  for (const cdn of CDNS) {
+    try {
+      const response = await fetch(`${cdn}/${songId}/${revisionId}/${image}/${partId}.json`, {
+        signal: AbortSignal.timeout(PART_TIMEOUT_MS),
       });
-
-      try {
-        const response = await songsterrFetch(url, { timeoutMs: PART_TIMEOUT_MS });
-        if (!response.ok) {
-          warnings.push({
-            code: "part_fetch_failed",
-            message: `Failed to fetch part ${trackMeta.partId} (${response.status}).`,
-            location: `part:${trackMeta.partId}`,
-          });
-          failures.push({
-            partId: trackMeta.partId,
-            kind: "status",
-            status: response.status,
-          });
-          return null;
-        }
-
-        const payload = (await response.json()) as SongsterrPartPayload;
-        return { trackMeta, payload };
-      } catch (err) {
-        const timedOut = isTimeoutError(err);
-        warnings.push({
-          code: timedOut ? "part_fetch_timeout" : "part_fetch_error",
-          message: timedOut
-            ? `Timed out fetching part ${trackMeta.partId} after ${PART_TIMEOUT_MS}ms.`
-            : `Error fetching part ${trackMeta.partId}: ${String(err)}`,
-          location: `part:${trackMeta.partId}`,
-        });
-        failures.push({
-          partId: trackMeta.partId,
-          kind: timedOut ? "timeout" : "error",
-        });
-        return null;
-      }
-    }),
-  );
-
-  return {
-    parts: settled.filter((part): part is SongsterrPart => part !== null),
-    warnings,
-    failures,
-  };
+      if (response.ok) return { payload: ((await response.json()) ?? {}) as SongsterrPartPayload };
+      reason = `status ${response.status}`;
+    } catch (err) {
+      reason = isTimeoutError(err) ? "timed out" : String(err);
+    }
+  }
+  return { reason };
 }
 
-/** Fetch every track's payload, retrying on the alternate CDN when it can help. */
+/** Fetches every track of a revision. A track that fails gives a warning; all of them, an error. */
 export async function fetchRevisionParts(
   meta: SongsterrRevisionMeta,
 ): Promise<FetchPartsResult> {
-  const primary = await fetchPartsFrom(meta, PRIMARY_CDN);
-  if (primary.parts.length > 0) {
-    return { parts: primary.parts, warnings: primary.warnings };
-  }
+  const parts: SongsterrPart[] = [];
+  const warnings: ConversionWarning[] = [];
 
-  // Only worth a second fan-out when the primary CDN actually answered. If the
-  // parts timed out, retrying spends another full round of the request budget
-  // on a path that is already not responding.
-  const everyFailureWasAStatus =
-    primary.failures.length > 0 &&
-    primary.failures.every((failure) => failure.kind === "status");
+  const results = await Promise.all(meta.tracks.map((track) => fetchPart(meta, track.partId)));
+  results.forEach((result, index) => {
+    const trackMeta = meta.tracks[index];
+    if ("reason" in result) {
+      warnings.push({
+        code: "part_missing",
+        message: `"${trackMeta.name}" could not be downloaded: ${result.reason}.`,
+        partId: trackMeta.partId,
+      });
+    } else {
+      parts.push({ trackMeta, payload: result.payload });
+    }
+  });
 
-  if (!everyFailureWasAStatus) {
+  if (parts.length === 0) {
     throw new SongsterrError(
       "UPSTREAM_FAILED",
-      "Songsterr's tab server did not respond.",
-      primary.warnings[0]?.message,
+      "The tab could not be downloaded from Songsterr.",
+      warnings[0]?.message,
     );
   }
-
-  const fallback = await fetchPartsFrom(meta, FALLBACK_CDN);
-  if (fallback.parts.length === 0) {
-    throw new SongsterrError(
-      "NOT_FOUND",
-      "Songsterr has no tab data for that revision.",
-      fallback.warnings[0]?.message,
-    );
-  }
-
-  return {
-    parts: fallback.parts,
-    warnings: [...primary.warnings, ...fallback.warnings],
-  };
+  return { parts, warnings };
 }

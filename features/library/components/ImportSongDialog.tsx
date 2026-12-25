@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type DragEvent } from "react";
 import { useRouter } from "next/navigation";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
@@ -32,11 +32,16 @@ import { SignInButton } from "@/components/auth/SignInButton";
 import { queueAlignment } from "@/features/player/data/alignmentQueue";
 import { Select } from "@/components/ui/Select";
 import type { YouTubeSearchResult } from "@/lib/youtube/types";
+import { pickBassTrack, songsterrPageFor } from "@/lib/songsterr/api";
+import { downloadTab, findSongs, isUnreachable, lookUpSong } from "@/lib/songsterr/client";
+import { readHandoff } from "@/lib/songsterr/handoff";
 import type { SongsterrSong, SongsterrTrack } from "@/lib/songsterr/types";
+import { songNameFromLink, type SongsterrRef } from "@/lib/songsterr/url";
 import { tuningLabel } from "@/lib/songsterr/tuning";
 import { readScoreTempo } from "@/features/player/data/trackSynth";
 import type { Song } from "../types/song";
 import { formatDuration } from "./formatDuration";
+import { SongsterrBookmark } from "./SongsterrBookmark";
 
 const overlayVariants = {
   hidden: { opacity: 0 },
@@ -130,13 +135,8 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-/** `X-Songsterr-Part-Ids` is the Songsterr track index of each track in the GP file. */
-function parsePartIds(header: string | null): number[] {
-  if (!header?.trim()) return [];
-  return header
-    .split(",")
-    .map((value) => Number(value.trim()))
-    .filter((value) => Number.isInteger(value));
+function errorText(err: unknown, fallback: string): string {
+  return err instanceof Error ? err.message : fallback;
 }
 
 function uploadErrorMessage(err: unknown): string {
@@ -221,6 +221,8 @@ function SourceSection({
     <section
       aria-label={title}
       onDragOver={(e: DragEvent) => {
+        // The Songsterr bookmark is dragged out of here, and is not a file.
+        if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setDragging(true);
       }}
@@ -525,12 +527,16 @@ export function ImportSongDialog() {
   );
   const [songsterrLoading, setSongsterrLoading] = useState(false);
   const [songsterrError, setSongsterrError] = useState<string | null>(null);
+  /** The page to open on Songsterr when it couldn't be asked from here. */
+  const [songsterrPage, setSongsterrPage] = useState<string | null>(null);
   const [tabDownloading, setTabDownloading] = useState(false);
   const [tabError, setTabError] = useState<string | null>(null);
   /** Songsterr track index of each track in the downloaded Guitar Pro file. */
   const [tabPartIds, setTabPartIds] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Goes up with each question, so a late answer to an earlier one is ignored. */
+  const songsterrQuestionRef = useRef(0);
   /** Ignore a download that finished after the user picked a different song. */
   const songsterrDownloadIdRef = useRef<number | null>(null);
 
@@ -555,9 +561,11 @@ export function ImportSongDialog() {
     setSongsterrTrackIndex(null);
     setSongsterrLoading(false);
     setSongsterrError(null);
+    setSongsterrPage(null);
     setTabDownloading(false);
     setTabError(null);
     setTabPartIds([]);
+    songsterrQuestionRef.current += 1;
     songsterrDownloadIdRef.current = null;
     setBusy(false);
     setError(null);
@@ -688,29 +696,18 @@ export function ImportSongDialog() {
     }
   }
 
-  /** Resolve a Songsterr link/id to its current revision and pick a track. */
-  async function resolveSongsterr(input: string) {
-    const response = await fetch(
-      `/api/songsterr/song?url=${encodeURIComponent(input)}`,
-    );
-    const body = (await response.json()) as {
-      song?: SongsterrSong;
-      suggestedTrack?: SongsterrTrack | null;
-      error?: string;
-    };
-    if (!response.ok || !body.song) {
-      throw new Error(body.error ?? "Songsterr lookup failed.");
-    }
+  /** A song was found: pick its bass part, and get the tab and the recordings. */
+  function startSong(song: SongsterrSong, ref: SongsterrRef) {
+    setSongsterrSong(song);
+    setSongsterrTrackIndex(pickBassTrack(song, ref)?.index ?? null);
+    startYoutubeSearch(`${song.artist} ${song.title}`);
+    void downloadSongsterrTab(song);
+  }
 
-    setSongsterrSong(body.song);
-    setSongsterrTrackIndex(body.suggestedTrack?.index ?? null);
-
-    // Songsterr's artist/title is a far better YouTube query than the raw
-    // input, so the audio half of the import can run straight off it.
-    const query = `${body.song.artist} ${body.song.title}`;
+  function startYoutubeSearch(query: string) {
+    if (!query) return;
     setYoutubeQuery(query);
     void runYoutubeSearch(query);
-    void downloadSongsterrTab(body.song);
   }
 
   async function downloadSongsterrTab(song: SongsterrSong) {
@@ -721,44 +718,16 @@ export function ImportSongDialog() {
     setTabPartIds([]);
 
     try {
-      const response = await fetch("/api/songsterr/download", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ songId: song.songId }),
-      });
-
+      const tab = await downloadTab(song);
       if (songsterrDownloadIdRef.current !== song.songId) return;
-
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        throw new Error(
-          body?.error ?? `Download failed with ${response.status}.`,
-        );
-      }
-
-      const blob = await response.blob();
-      if (songsterrDownloadIdRef.current !== song.songId) return;
-      if (blob.size < 100) {
-        throw new Error("Songsterr returned an empty tab file.");
-      }
-
-      const fileName =
-        fileNameFromContentDisposition(
-          response.headers.get("Content-Disposition"),
-        ) ?? `${song.artist} ${song.title}.gp`;
       setTabFiles([
-        new File([blob], fileName, {
-          type: blob.type || "application/gp",
-        }),
+        // Copied: as typed, the bytes could be shared memory, which a File can't take.
+        new File([new Uint8Array(tab.data)], tab.fileName, { type: "application/gp" }),
       ]);
-      setTabPartIds(parsePartIds(response.headers.get("X-Songsterr-Part-Ids")));
+      setTabPartIds(tab.partIds);
     } catch (err) {
       if (songsterrDownloadIdRef.current !== song.songId) return;
-      setTabError(
-        err instanceof Error ? err.message : "Songsterr tab download failed.",
-      );
+      setTabError(errorText(err, "Songsterr tab download failed."));
     } finally {
       if (songsterrDownloadIdRef.current === song.songId) {
         setTabDownloading(false);
@@ -766,60 +735,107 @@ export function ImportSongDialog() {
     }
   }
 
-  async function handleSongsterrLookup() {
+  /**
+   * Puts one question to Songsterr. `page` is where the player can go on its own site
+   * when it can't be asked from here.
+   */
+  async function askSongsterr<T>(
+    page: string,
+    question: () => Promise<T>,
+    onAnswer: (answer: T) => void,
+    onFail?: () => void,
+  ) {
+    const id = ++songsterrQuestionRef.current;
+    setSongsterrLoading(true);
+    setSongsterrError(null);
+    setSongsterrPage(null);
+
+    let finish: () => void;
+    try {
+      const answer = await question();
+      finish = () => onAnswer(answer);
+    } catch (err) {
+      finish = () => {
+        setSongsterrError(errorText(err, "Songsterr lookup failed."));
+        if (isUnreachable(err)) setSongsterrPage(page);
+        onFail?.();
+      };
+    }
+    // Meanwhile the dialog was closed, or the bookmark brought a song.
+    if (songsterrQuestionRef.current !== id) return;
+    setSongsterrLoading(false);
+    finish();
+  }
+
+  /** Looks up a link, or a song picked from the results. `name` is what is known of it. */
+  function lookUpSongsterr(input: string, page: string, name: string) {
+    void askSongsterr(
+      page,
+      () => lookUpSong(input),
+      ({ song, ref }) => {
+        setSongsterrResults([]);
+        startSong(song, ref);
+      },
+      // Finding the recording doesn't need Songsterr.
+      () => startYoutubeSearch(name),
+    );
+  }
+
+  function handleSongsterrLookup() {
     const q = songsterrQuery.trim();
     if (!q || songsterrLoading) return;
-    setSongsterrLoading(true);
-    setSongsterrError(null);
+    setSongsterrResults([]);
 
-    try {
-      if (looksLikeSongsterrLink(q)) {
-        setSongsterrResults([]);
-        await resolveSongsterr(q);
-        return;
-      }
-
-      const response = await fetch(
-        `/api/songsterr/search?q=${encodeURIComponent(q)}`,
-      );
-      const body = (await response.json()) as {
-        results?: SongsterrSong[];
-        error?: string;
-      };
-      if (!response.ok)
-        throw new Error(body.error ?? "Songsterr search failed.");
-
-      setSongsterrSong(null);
-      setSongsterrTrackIndex(null);
-      setSongsterrResults(body.results ?? []);
-      if (!body.results?.length) {
-        setSongsterrError("No Songsterr results found.");
-      }
-    } catch (err) {
-      setSongsterrResults([]);
-      setSongsterrError(
-        err instanceof Error ? err.message : "Songsterr lookup failed.",
-      );
-    } finally {
-      setSongsterrLoading(false);
+    if (looksLikeSongsterrLink(q)) {
+      lookUpSongsterr(q, songsterrPageFor(q), songNameFromLink(q));
+      return;
     }
+    void askSongsterr(
+      songsterrPageFor(q),
+      () => findSongs(q),
+      (results) => {
+        setSongsterrSong(null);
+        setSongsterrTrackIndex(null);
+        setSongsterrResults(results);
+        if (!results.length) setSongsterrError("No Songsterr results found.");
+      },
+    );
   }
 
-  async function handleSongsterrPick(song: SongsterrSong) {
+  function handleSongsterrPick(song: SongsterrSong) {
     if (songsterrLoading) return;
-    setSongsterrLoading(true);
-    setSongsterrError(null);
-    try {
-      await resolveSongsterr(String(song.songId));
-      setSongsterrResults([]);
-    } catch (err) {
-      setSongsterrError(
-        err instanceof Error ? err.message : "Songsterr lookup failed.",
-      );
-    } finally {
-      setSongsterrLoading(false);
-    }
+    lookUpSongsterr(String(song.songId), song.url, `${song.artist} ${song.title}`);
   }
+
+  /** Opens the song that the Songsterr bookmark put in the page's address. */
+  const receiveHandoff = useEffectEvent(() => {
+    if (stage !== "compose") return;
+    let handedOver: ReturnType<typeof readHandoff> = null;
+    let problem: string | null = null;
+    try {
+      handedOver = readHandoff(window.location.hash);
+    } catch (err) {
+      problem = errorText(err, "That Songsterr link could not be read.");
+    }
+    if (!handedOver && !problem) return;
+
+    // Taken out of the address, or a reload would open it again.
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    reset();
+    setOpen(true);
+    setSongsterrError(problem);
+    if (handedOver) startSong(handedOver.song, handedOver.ref);
+  });
+
+  const canImport = account.status === "signed-in" || account.status === "unconfigured";
+  useEffect(() => {
+    if (!canImport) return;
+    const listener = () => receiveHandoff();
+    listener();
+    // Fires when the bookmark is used again and the library is still open.
+    window.addEventListener("hashchange", listener);
+    return () => window.removeEventListener("hashchange", listener);
+  }, [canImport]);
 
   async function handleYoutubeSearch() {
     await runYoutubeSearch(youtubeQuery);
@@ -1004,7 +1020,7 @@ export function ImportSongDialog() {
                               placeholder="Songsterr song or link"
                               value={songsterrQuery}
                               onChange={setSongsterrQuery}
-                              onSubmit={() => void handleSongsterrLookup()}
+                              onSubmit={handleSongsterrLookup}
                               loading={songsterrLoading}
                             />
 
@@ -1013,6 +1029,8 @@ export function ImportSongDialog() {
                                 {songsterrError}
                               </p>
                             )}
+
+                            {songsterrPage && <SongsterrBookmark page={songsterrPage} />}
 
                             {songsterrLoading &&
                               songsterrResults.length === 0 && (
@@ -1029,9 +1047,7 @@ export function ImportSongDialog() {
                                     <button
                                       key={result.songId}
                                       type="button"
-                                      onClick={() =>
-                                        void handleSongsterrPick(result)
-                                      }
+                                      onClick={() => handleSongsterrPick(result)}
                                       className={RESULT_ROW}
                                     >
                                       <ResultText

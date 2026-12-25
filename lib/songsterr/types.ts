@@ -26,6 +26,8 @@ export interface SongsterrSong {
   artistId?: number;
   /** Present on `/api/meta` lookups; absent on search hits. */
   revisionId?: number;
+  /** That revision's content hash. Its tracks can't be downloaded without it. */
+  image?: string;
   tracks: SongsterrTrack[];
   /** Index of the track Songsterr defaults to. */
   defaultTrack?: number;

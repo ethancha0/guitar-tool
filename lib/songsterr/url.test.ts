@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSongsterrUrl } from "./url";
+import { parseSongsterrUrl, songNameFromLink } from "./url";
 import { SongsterrError } from "./types";
 
 describe("parseSongsterrUrl", () => {
@@ -56,5 +56,19 @@ describe("parseSongsterrUrl", () => {
 
   it("rejects empty input", () => {
     expect(() => parseSongsterrUrl("   ")).toThrow(SongsterrError);
+  });
+});
+
+describe("songNameFromLink", () => {
+  it.each([
+    ["https://www.songsterr.com/a/wsa/nirvana-come-as-you-are-tab-s14t5", "nirvana come as you are"],
+    ["https://www.songsterr.com/a/wsa/nirvana-come-as-you-are-bass-tab-s14", "nirvana come as you are"],
+    ["songsterr.com/a/wsa/nirvana-come-as-you-are-sheet-s14/?revision=8611143", "nirvana come as you are"],
+    // A title that ends in an instrument loses it. The search still finds the song.
+    ["https://www.songsterr.com/a/wsa/meghan-trainor-all-about-that-bass-tab-s4", "meghan trainor all about that"],
+    ["https://www.songsterr.com/a/wa/song?id=14", ""],
+    ["14", ""],
+  ])("reads the name in %s", (link, name) => {
+    expect(songNameFromLink(link)).toBe(name);
   });
 });

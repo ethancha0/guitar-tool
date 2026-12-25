@@ -26,7 +26,7 @@ recording with an alignment pipeline built for real-song tempo drift.
 
 ```text
 Library / ImportSongDialog
-  -> Songsterr API routes resolve metadata and convert revisions to .gp files
+  -> the browser asks Songsterr for songs and tracks and builds a .gp file from them
   -> YouTube API routes use yt-dlp + ffprobe/ffmpeg for search and audio import
   -> tab bytes are stored as song metadata; audio bytes are cached in IndexedDB
   -> tab/audio files upload to Supabase Storage and metadata to Postgres, then the song is added
@@ -56,8 +56,9 @@ Alignment / align/
   `ffprobe` for YouTube search, download, validation, duration checks, and audio
   normalization. Deployment uses npm-bundled binaries, with env-var overrides
   available for custom hosts.
-- **Tab import:** Songsterr lookup/download helpers resolve current revisions
-  and convert fetched parts into Guitar Pro data for alphaTab.
+- **Tab import:** `lib/songsterr/` looks songs up, downloads their tracks and
+  converts them into Guitar Pro data for alphaTab, all in the browser. When
+  Songsterr won't answer, a bookmark sends the song over from its own site.
 - **Persistence:** IndexedDB for large local audio files (as bytes, since iOS Safari can refuse Blobs), localStorage for small
   preferences/sync metadata, and Supabase Auth + Postgres + private Storage for
   imports (optional in local development).
