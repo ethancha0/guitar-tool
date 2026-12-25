@@ -6,15 +6,15 @@ import type { SongCut } from "../data/cutTypes";
 /** What is on screen: one of the tab's parts for the whole song, or a cut. */
 export type Shown = { track: number } | { cutId: string };
 
-/** A cut's tab, filling the page. Without `cutId`, the page where cuts are made. */
-export const cutHref = (songId: string, cutId?: string) =>
-  `/cuts/${encodeURIComponent(songId)}${cutId ? `?play=${encodeURIComponent(cutId)}` : ""}`;
+/** A cut in the player. */
+export const cutHref = (songId: string, cutId: string) =>
+  `/player/${encodeURIComponent(songId)}?cut=${encodeURIComponent(cutId)}`;
 
 const valueOf = (shown: Shown) => ("cutId" in shown ? `cut:${shown.cutId}` : `track:${shown.track}`);
 
 /**
- * The menu beside the back button, the same in the player and on a cut: the tab's parts, then
- * the song's cuts. An empty cut has no tab to show, so it is left out.
+ * The menu beside the back button in the player: the tab's parts for the whole song, then
+ * its cuts. An empty cut has no tab to show, so it is left out.
  */
 export function PartMenu({
   trackNames,

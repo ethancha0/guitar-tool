@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Copy, FolderDown, Maximize2, Pencil, Plus, Sparkles, Trash2, Undo2 } from "lucide-react";
+import { Copy, FolderDown, Music, Pencil, Plus, Sparkles, Trash2, Undo2 } from "lucide-react";
 
-import { setPreferredTrackIndex } from "@/features/library/data/songStore";
 import { getAudioContext } from "@/features/player/data/audioEngine";
 import { scheduleClick } from "@/features/player/data/clickTrack";
 import { samplesToWav } from "@/features/player/data/playbackAudio";
@@ -20,6 +19,7 @@ import { cn } from "@/lib/cn";
 import { download, fileName } from "@/lib/download";
 import { findCleanJoin } from "../data/autoNudge";
 import { renderCut } from "../data/cutMix";
+import { cutTabParts } from "../data/cutPlayback";
 import type { CutTab } from "../data/cutTab";
 import { DEFAULT_ENDING, FADE_LIMIT_SEC, newCut, newId, type EndingType, type SongCut, type SongSection } from "../data/cutTypes";
 import {
@@ -52,7 +52,7 @@ import { CutRow } from "./CutRow";
 import { CutScore, printTab, type ScoreHandle } from "./CutScore";
 import { FilesDialog } from "./FilesDialog";
 import { JoinPanel } from "./JoinPanel";
-import { cutHref, PartMenu } from "./PartMenu";
+import { cutHref } from "./PartMenu";
 import { PracticePanel } from "./PracticePanel";
 import { blockClass, blockStyle, formatTime } from "./SectionBlock";
 import { SectionPanel } from "./SectionPanel";
@@ -86,50 +86,15 @@ export function CutsView({
 }) {
   const state = useCutSong(songId, tabData);
   const cuts = useSongCuts(songId);
-  const router = useRouter();
-  const playId = useSearchParams().get("play");
-  /** The cut whose tab fills the page. Without one, the page is for making cuts. */
-  const playing = cuts?.doc.cuts.find((c) => c.id === playId && c.entries.length > 0);
-  // Without the router, so the page keeps its state and the sound goes on.
-  const open = useCallback(
-    (cutId?: string) => window.history.pushState(null, "", cutHref(songId, cutId)),
-    [songId],
-  );
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-ground">
-      <SongBar
-        songId={songId}
-        {...heading}
-        mobileSubtitle={playing?.name}
-        leading={
-          playing &&
-          state.status === "ready" && (
-            <PartMenu
-              trackNames={state.song.timeline.trackNames}
-              cuts={cuts?.doc.cuts ?? []}
-              shown={{ cutId: playing.id }}
-              onTrack={(index) => {
-                setPreferredTrackIndex(songId, index);
-                router.push(`/player/${encodeURIComponent(songId)}`);
-              }}
-              onCut={open}
-            />
-          )
-        }
-      />
+      <SongBar songId={songId} {...heading} />
       {state.status === "error" ? (
         <Message title={state.title} detail={state.detail} backToLibrary />
       ) : state.status === "loading" || !cuts ? (
         <Message title="Loading the recording…" />
       ) : (
-        <Editor
-          key={songId}
-          song={state.song}
-          cuts={cuts}
-          title={heading.title}
-          playingId={playing?.id ?? null}
-          onOpen={open}
-        />
+        <Editor key={songId} song={state.song} cuts={cuts} title={heading.title} />
       )}
     </div>
   );
@@ -144,20 +109,7 @@ interface Drag {
   y: number;
 }
 
-function Editor({
-  song,
-  cuts,
-  title,
-  playingId,
-  onOpen,
-}: {
-  song: CutSong;
-  cuts: SongCutsHandle;
-  title: string;
-  /** Set when only this cut's tab is shown, for playing along. */
-  playingId: string | null;
-  onOpen: (cutId?: string) => void;
-}) {
+function Editor({ song, cuts, title }: { song: CutSong; cuts: SongCutsHandle; title: string }) {
   const { songId, grid, facts, tab, builder, buffer, trackIndex } = song;
   const { doc, update, fresh, fillIn } = cuts;
   const { sections } = doc;
@@ -165,9 +117,9 @@ function Editor({
 
   // --- the cut on screen ----------------------------------------------------
 
-  const [activeId, setActiveId] = useState<string | null>(null);
-  // Going back to editing stays on the cut that was played.
-  if (playingId && activeId !== playingId) setActiveId(playingId);
+  const router = useRouter();
+  // Coming from the player, on the cut that was played there.
+  const [activeId, setActiveId] = useState(useSearchParams().get("cut"));
   const [draft] = useState(() => newCut(songId, "My cut"));
   const cut = doc.cuts.find((c) => c.id === activeId) ?? doc.cuts[0] ?? draft;
   const timeline = useMemo(
@@ -377,14 +329,6 @@ function Editor({
     else transport.pause();
   }, [transport, listener]);
 
-  // The space bar should play, not press again what opened or closed the full tab.
-  const playButton = useRef<HTMLButtonElement>(null);
-  const openedId = useRef(playingId);
-  useEffect(() => {
-    if (openedId.current !== playingId) playButton.current?.focus({ preventScroll: true });
-    openedId.current = playingId;
-  }, [playingId]);
-
   function listenTo(s: SongSection) {
     if (!listener) return;
     if (!listener.paused) return listener.pause();
@@ -414,25 +358,20 @@ function Editor({
       if (e.code === "Space") {
         e.preventDefault();
         toggle();
-      } else if (!playingId && e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
+      } else if (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
         e.preventDefault();
         cuts.undo();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggle, cuts, playingId]);
+  }, [toggle, cuts]);
 
   // --- the cut's tab --------------------------------------------------------
 
   const tabParts = useMemo(
     () =>
-      JSON.stringify(
-        timeline.parts.map((p, i) => {
-          const bars = timeline.bars.filter((b) => b.entry === i);
-          return { name: p.section.name, startBar: bars[0].songBar, endBar: bars[bars.length - 1].songBar + 1 };
-        }),
-      ),
+      JSON.stringify(cutTabParts(timeline)),
     [timeline],
   );
   const [cutTab, setCutTab] = useState<CutTab | null>(null);
@@ -539,12 +478,7 @@ function Editor({
         )}
       </div>
 
-      <div
-        className={cn(
-          "flex max-h-[58dvh] shrink-0 flex-col gap-3 overflow-y-auto border-t border-rule bg-paper px-3 py-3 md:px-5",
-          playingId && "hidden",
-        )}
-      >
+      <div className="flex max-h-[58dvh] shrink-0 flex-col gap-3 overflow-y-auto border-t border-rule bg-paper px-3 py-3 md:px-5">
         {!grid.synced && (
           <p role="status" className="rounded-md bg-accent-wash px-4 py-2 text-sm text-accent">
             This song isn’t lined up with its recording yet, so bar lines, and joins with them, can be off. Open it in the player to line it up.
@@ -730,7 +664,7 @@ function Editor({
         </section>
       </div>
 
-      <CutBar transport={transport} state={state} duration={timeline.duration} onToggle={toggle} playRef={playButton}>
+      <CutBar transport={transport} state={state} duration={timeline.duration} onToggle={toggle}>
         {noBassFile && (
           <Button
             variant={noBassWanted ? "default" : "secondary"}
@@ -741,24 +675,15 @@ function Editor({
             No bass
           </Button>
         )}
-        {playingId ? (
-          <Button variant="secondary" size="sm" onClick={() => onOpen()}>
-            <Pencil className="h-3.5 w-3.5" /> Edit cut
-          </Button>
-        ) : (
-          <Button
-            variant="secondary"
-            size="sm"
-            title="Show only the tab, to play along"
-            disabled={!timeline.parts.length}
-            onClick={() => {
-              listener?.pause();
-              onOpen(cut.id);
-            }}
-          >
-            <Maximize2 className="h-3.5 w-3.5" /> Full tab
-          </Button>
-        )}
+        <Button
+          variant="secondary"
+          size="sm"
+          title="Play this cut with everything the player has"
+          disabled={!timeline.parts.length}
+          onClick={() => router.push(cutHref(songId, cut.id))}
+        >
+          <Music className="h-4 w-4" /> Open in player
+        </Button>
         <Button variant="secondary" size="sm" onClick={() => setFilesOpen(true)}>
           <FolderDown className="h-4 w-4" /> Files
         </Button>

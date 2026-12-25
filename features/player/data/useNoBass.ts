@@ -32,14 +32,18 @@ export function useNoBassSwitch({
   isPlaying,
   pause,
   resume,
+  instead,
 }: {
   songId: string;
   audioRef: React.RefObject<HTMLAudioElement | null>;
   isPlaying: () => boolean;
   pause: () => void;
   resume: () => void;
+  /** For a cut: its own version, null while there is none. */
+  instead?: Blob | null;
 }): { available: boolean; on: boolean; toggle: () => void } {
-  const file = useNoBassFile(songId);
+  const songs = useNoBassFile(songId);
+  const file = instead === undefined ? songs : instead;
   /** The recording's own source, for switching back. Set while the other one is playing. */
   const original = useRef<string | null>(null);
   const [on, setOn] = useState(false);

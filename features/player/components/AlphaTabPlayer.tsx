@@ -142,7 +142,8 @@ import { soundTip } from "@/features/player/data/playAlong/soundTip";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { cutHref, PartMenu } from "@/features/cuts/components/PartMenu";
-import { useCutList } from "@/features/cuts/data/cutsStore";
+import { barsInSong, recordingOnSong, type CutPlayback } from "@/features/cuts/data/cutPlayback";
+import { useCutsDoc } from "@/features/cuts/data/cutsStore";
 import { usePlayhead } from "@/features/player/data/playAlong/usePlayhead";
 import { takeRate } from "@/features/player/data/playAlong/takeRecorder";
 import {
@@ -262,8 +263,13 @@ function LoadingScoreOverlay({
 interface AlphaTabPlayerProps {
   /** Song id, used to load the backing track and remember per-song settings. */
   songId: string;
-  /** Base64-encoded Guitar Pro / PowerTab file bytes. */
+  /** Base64-encoded Guitar Pro / PowerTab file bytes: the cut's own, with `cut`. */
   tabData: string;
+  /**
+   * Play this cut of the song instead (docs/song-cuts.md). Another cut, or a changed one,
+   * needs a player of its own.
+   */
+  cut?: CutPlayback;
   /**
    * Reports score metadata the masthead shows (tuning, metre). Only alphaTab
    * knows these, and they arrive asynchronously as the score loads.
@@ -300,6 +306,7 @@ export interface ScoreMeta {
 export function AlphaTabPlayer({
   songId,
   tabData,
+  cut,
   onScoreMeta,
   heading,
   songInfo,
@@ -315,6 +322,8 @@ export function AlphaTabPlayer({
   const backingAudioRef = useRef<HTMLAudioElement>(null);
   /** Where the recording's own file is, for takes made before its jumps were exact. */
   const songFileUrl = useRef<string | null>(null);
+  /** On a cut, the whole song as it is played, for recordings. */
+  const wholeSongUrl = useRef<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const apiRef = useRef<any>(null);
   // The loaded alphaTab module, kept for its enums after setup.
@@ -408,7 +417,7 @@ export function AlphaTabPlayer({
   const [mixerOpen, setMixerOpen] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   // Development, `NEXT_PUBLIC_SYNC_DIAGNOSTICS=1`, or `?diag=1` in this browser.
-  const diagEnabled = useSyncDiagnosticsEnabled();
+  const diagEnabled = useSyncDiagnosticsEnabled() && !cut;
   const [hasBacking, setHasBacking] = useState(false);
   const [backingVol, setBackingVol] = useState(0.85);
   const [backingMuted, setBackingMuted] = useState(false);
@@ -476,6 +485,13 @@ export function AlphaTabPlayer({
     },
     [songId],
   );
+
+  /** The levels are the song's; a cut brings its own sync, which is never saved. */
+  const cutSync = cut?.sync;
+  const readSync = useCallback((): AudioSyncSettings | undefined => {
+    const sync = getAudioSync(songId);
+    return cutSync ? { ...sync, syncMap: cutSync, offsetMs: 0, dtwStatus: undefined } : sync;
+  }, [songId, cutSync]);
 
   const { syncMap, syncSource, syncWarning, anchors } = useMemo(() => {
     return buildPlaybackSyncMap({
@@ -861,6 +877,7 @@ export function AlphaTabPlayer({
   }
 
   // Load the imported mp3 backing track + persisted per-song settings.
+  const cutAudio = cut?.audio;
   useEffect(() => {
     let url: string | undefined;
     let cancelled = false;
@@ -869,7 +886,7 @@ export function AlphaTabPlayer({
 
     setSyncSettingsLoaded(false);
     setDecodedDurationSec(0);
-    const sync = getAudioSync(songId);
+    const sync = readSync();
     const storedDurationKnown = (sync?.syncMap?.audioDurationSec ?? 0) > 0;
     if (sync) {
       setOffsetMs(sync.offsetMs ?? 0);
@@ -889,7 +906,7 @@ export function AlphaTabPlayer({
     }
     setSyncSettingsLoaded(true);
 
-    getBackingAudio(songId).then(async (stored) => {
+    (cutAudio ? Promise.resolve(cutAudio) : getBackingAudio(songId)).then(async (stored) => {
       if (cancelled) return;
       if (!stored || !backingAudioRef.current) {
         // No recording stored (e.g. a legacy import) — nothing to wait for.
@@ -900,7 +917,7 @@ export function AlphaTabPlayer({
       const audio = backingAudioRef.current;
       if (cancelled || !audio) return;
       url = URL.createObjectURL(playback.blob);
-      songFileUrl.current = URL.createObjectURL(withAudioType(stored));
+      if (!cutAudio) songFileUrl.current = URL.createObjectURL(withAudioType(stored));
       audio.src = url;
       setPreservesPitch(audio);
       audio.load();
@@ -945,6 +962,15 @@ export function AlphaTabPlayer({
       metaTimer = setTimeout(readDuration, 4000);
     });
 
+    if (cutAudio) {
+      void getBackingAudio(songId).then(async (song) => {
+        const played = song && !cancelled && (await toPlaybackAudio(song));
+        if (!played || cancelled) return;
+        songFileUrl.current = URL.createObjectURL(withAudioType(song));
+        wholeSongUrl.current = URL.createObjectURL(played.blob);
+      });
+    }
+
     return () => {
       cancelled = true;
       if (metaTimer) clearTimeout(metaTimer);
@@ -952,8 +978,10 @@ export function AlphaTabPlayer({
       if (url) URL.revokeObjectURL(url);
       if (songFileUrl.current) URL.revokeObjectURL(songFileUrl.current);
       songFileUrl.current = null;
+      if (wholeSongUrl.current) URL.revokeObjectURL(wholeSongUrl.current);
+      wholeSongUrl.current = null;
     };
-  }, [songId]);
+  }, [songId, cutAudio, readSync]);
 
   // The sync-debug page writes anchors and DTW maps to the same store. Arriving
   // back here by navigation remounts the player, which re-reads them — but a
@@ -967,7 +995,7 @@ export function AlphaTabPlayer({
   useEffect(() => {
     const reload = () => {
       if (selfWritingSyncRef.current) return;
-      const sync = getAudioSync(songId);
+      const sync = readSync();
       setOffsetMs(sync?.offsetMs ?? 0);
       setStoredSyncMap(sync?.syncMap ?? null);
       setDtwStatus(sync?.dtwStatus);
@@ -983,18 +1011,19 @@ export function AlphaTabPlayer({
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(AUDIO_SYNC_EVENT, reload);
     };
-  }, [songId]);
+  }, [readSync]);
 
   // Make sure an opened song ends up with a real mapping: the account's, or a
   // run that never happened. Once per song, and nothing here cancels it; see
   // `recoverAlignment` for why that matters.
   const syncRecoveryRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!syncSettingsLoaded || !hasBacking || !tabData) return;
+    // A cut goes by the song's map, and this tab isn't the song's.
+    if (cutSync || !syncSettingsLoaded || !hasBacking || !tabData) return;
     if (syncRecoveryRef.current === songId) return;
     syncRecoveryRef.current = songId;
     void recoverAlignment(songId, () => base64ToBytes(tabData));
-  }, [songId, tabData, hasBacking, syncSettingsLoaded]);
+  }, [songId, tabData, hasBacking, syncSettingsLoaded, cutSync]);
 
   // Alignment progress reaches the UI through the same message channel as the
   // manual controls, so whichever acted last is what the panel shows.
@@ -1545,6 +1574,7 @@ export function AlphaTabPlayer({
     enabled: playAlongOn,
     recording: recordArmed,
     songId,
+    onSong: cut && ((rec) => recordingOnSong(rec, cut)),
     cameraRef,
     prepare: setupOpen,
     tabData,
@@ -1574,13 +1604,14 @@ export function AlphaTabPlayer({
   usePracticeTime({ key: `song:${songId}`, input: pa.input, inputLive: pa.inputStatus === "live", playing });
 
   // Reviewing a take: hearing back what was just played.
-  const takePlayer = useTakePlayer(backingAudioRef, synthTone, songFileUrl);
+  const takePlayer = useTakePlayer(backingAudioRef, synthTone, songFileUrl, cut && wholeSongUrl);
   const noBass = useNoBassSwitch({
     songId,
     audioRef: backingAudioRef,
     isPlaying: () => backingAudioRef.current?.paused === false,
     pause: () => apiRef.current?.pause(),
     resume: () => apiRef.current?.play(),
+    instead: cut?.noBass,
   });
   const [reviewId, setReviewId] = useState<number | null>(null);
   const [reviewNote, setReviewNote] = useState<TakeNote | null>(null);
@@ -1595,7 +1626,7 @@ export function AlphaTabPlayer({
   const takeAnalyses = useTakeAnalyses(pa.takes);
   const reviewPlayhead = usePlayhead(takePlayer.position, takePlayer.sounding !== null);
   const router = useRouter();
-  const cuts = useCutList(songId);
+  const { cuts } = useCutsDoc(songId).doc;
   // The take that ended the coach's current attempt, and how it sounded.
   const attemptTake = pa.attempt ? pa.takes.find((t) => t.attemptId === pa.attempt!.id) : undefined;
   const attemptAnalysis = attemptTake ? takeAnalyses.get(attemptTake.id) : undefined;
@@ -1629,7 +1660,7 @@ export function AlphaTabPlayer({
           songId,
           bpm: heard ?? first.meta.bpm * rate,
           speedPercent: Math.round(rate * 100),
-          bars: take.bars,
+          bars: cut ? barsInSong(cut.songBars, take.bars) : take.bars,
           title: songInfo?.title ?? heading.title,
         }),
       );
@@ -1659,8 +1690,9 @@ export function AlphaTabPlayer({
 
   const coachContext = useMemo<CoachContext>(
     () => ({
-      songId,
-      song: { title: songInfo?.title ?? heading.title, artist: songInfo?.artist ?? "" },
+      // Its bars are numbered differently, so the song's history would mislead.
+      songId: cut ? `${songId} ${cut.id}` : songId,
+      song: { title: (songInfo?.title ?? heading.title) + (cut ? ` (a shorter cut, “${cut.name}”)` : ""), artist: songInfo?.artist ?? "" },
       track: pa.trackInfo,
       sync: syncMap?.diagnostics
         ? { method: syncMap.diagnostics.method, suspectRegions: syncMap.diagnostics.suspectRegions }
@@ -1671,7 +1703,7 @@ export function AlphaTabPlayer({
     }),
     // deviceKey reads the live device; the settings object changes when it does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [songId, songInfo?.title, songInfo?.artist, heading.title, pa.trackInfo, syncMap, pa.settings],
+    [songId, cut?.id, cut?.name, songInfo?.title, songInfo?.artist, heading.title, pa.trackInfo, syncMap, pa.settings],
   );
 
   /** A coach button: only ever runs on the player's click. */
@@ -1756,7 +1788,7 @@ export function AlphaTabPlayer({
     audioRef: backingAudioRef,
     camera: camera.stream,
     latencySec: pa.latencySec,
-    song: { id: songId, title: takeTitle, track: selectedTrack },
+    song: { id: songId, title: takeTitle, track: selectedTrack, places: cut?.places },
     onStopped: stopSession,
   });
   const markSession = session.mark;
@@ -1918,6 +1950,12 @@ export function AlphaTabPlayer({
       setSetupPurpose("play-along");
       setSetupOpen(true);
     }
+  }
+
+  /** From the part menu, whose parts are the whole song's. */
+  function openWholeSong(index: number) {
+    setPreferredTrackIndex(songId, index);
+    router.push(`/player/${encodeURIComponent(songId)}`);
   }
 
   function selectTrack(index: number) {
@@ -2138,13 +2176,14 @@ export function AlphaTabPlayer({
             songId={songId}
             {...heading}
             view="score"
+            cutId={cut?.id}
             leading={
               trackNames.length > 0 && (
                 <PartMenu
                   trackNames={trackNames}
                   cuts={cuts}
-                  shown={{ track: selectedTrack }}
-                  onTrack={selectTrack}
+                  shown={cut ? { cutId: cut.id } : { track: selectedTrack }}
+                  onTrack={cut ? openWholeSong : selectTrack}
                   onCut={(id) => router.push(cutHref(songId, id))}
                 />
               )
@@ -2287,14 +2326,21 @@ export function AlphaTabPlayer({
               playAlongOn && "top-[calc(env(safe-area-inset-top)+148px)]",
             )}
           >
-            <AlignmentStatus
-              songId={songId}
-              syncSource={syncSource}
-              waiting={overlayVisible}
-              onRetry={() => void handleDtwAlign()}
-            />
+            {!cut ? (
+              <AlignmentStatus
+                songId={songId}
+                syncSource={syncSource}
+                waiting={overlayVisible}
+                onRetry={() => void handleDtwAlign()}
+              />
+            ) : cut.guessed && !overlayVisible ? (
+              <p role="status" className="glass max-w-md rounded-xl px-4 py-2.5 text-sm">
+                This song isn’t lined up with its recording yet, so the cut can be off. Open the whole song to line it up.
+              </p>
+            ) : null}
             {/* Without a sign of damage, only a doubtful sync makes it worth asking. */}
             {damage &&
+              !cut &&
               songInfo &&
               (lookingForTab || (!overlayVisible && (damage !== "unknown" || syncInDoubt))) && (
                 <TabDamageNotice
@@ -2657,6 +2703,7 @@ export function AlphaTabPlayer({
             onAutoAlign={handleAutoAlign}
             autoAligning={autoAligning}
             hasBacking={hasBacking}
+            canMoveTab={!cut}
             noBass={noBass.available && hasBacking ? noBass : undefined}
             backing={backingVol}
             backingMuted={backingMuted}

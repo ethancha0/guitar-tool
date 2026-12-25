@@ -11,6 +11,7 @@ import {
   AlphaTabPlayer,
   type ScoreMeta,
 } from "@/features/player/components/AlphaTabPlayer";
+import { CutPlayer } from "@/features/cuts/components/CutPlayer";
 import { SongBar } from "@/components/layout/SongBar";
 import { Message } from "@/components/ui/Message";
 
@@ -22,6 +23,8 @@ export default function PlayerPage({
   const { songId } = use(params);
   const song = useSongById(songId);
   const searchParams = useSearchParams();
+  /** A cut to play instead of the whole song. */
+  const cutId = searchParams.get("cut");
   const initialLoopRange = useMemo(() => {
     const startBar = Number(searchParams.get("loopStart"));
     const endBar = Number(searchParams.get("loopEnd"));
@@ -32,7 +35,7 @@ export default function PlayerPage({
     // isn't one from inside the player) shouldn't re-trigger the one-shot
     // apply in AlphaTabPlayer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [songId]);
+  }, [songId, cutId]);
   const [hydrated, setHydrated] = useState(false);
   const [checkingAccount, setCheckingAccount] = useState(false);
   const [accountChecked, setAccountChecked] = useState(false);
@@ -125,7 +128,17 @@ export default function PlayerPage({
       {/* The player draws the bar itself, with its own controls in it. */}
       {!song.tabData && <SongBar songId={songId} {...heading} view="score" />}
 
-      {song.tabData ? (
+      {song.tabData && cutId ? (
+        <CutPlayer
+          key={`${songId} ${cutId}`}
+          cutId={cutId}
+          songId={songId}
+          tabData={song.tabData}
+          onScoreMeta={handleScoreMeta}
+          heading={heading}
+          songInfo={songInfo}
+        />
+      ) : song.tabData ? (
         <AlphaTabPlayer
           // Another tab needs a player of its own: this one is wired to the score it loaded.
           key={song.tabData}

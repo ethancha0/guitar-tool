@@ -93,6 +93,8 @@ export function useTakePlayer(
   written?: { settled: SettledSound; tone: SynthTone },
   /** The song's file itself, for takes that aren't `exactSong`. */
   songFile?: RefObject<string | null>,
+  /** The player has a cut in it: what recordings play over instead, the whole song they are timed by. */
+  wholeSong?: RefObject<string | null>,
 ) {
   const writtenRef = useRef(written);
   writtenRef.current = written;
@@ -193,11 +195,19 @@ export function useTakePlayer(
     [],
   );
 
+  const playedOver = useCallback(
+    (take: Take): string | null | undefined =>
+      // Recordings count down from -1; the ones above 0 are Play Along's, of what the player has.
+      wholeSong && take.id < 0
+        ? wholeSong.current
+        : recordingRef.current?.currentSrc || recordingRef.current?.src,
+    [recordingRef, wholeSong],
+  );
+
   /** The song's own element, made on first use; null without a recording. */
   const songElement = useCallback(
     (ctx: AudioContext, take: Take): HTMLAudioElement | null => {
-      const played = recordingRef.current?.currentSrc || recordingRef.current?.src;
-      const src = (!take.exactSong && songFile?.current) || played;
+      const src = (!take.exactSong && songFile?.current) || playedOver(take);
       if (!src) return null;
       let el = song.current;
       if (!el) {
@@ -215,7 +225,7 @@ export function useTakePlayer(
       if (el.src !== src) el.src = src;
       return el;
     },
-    [recordingRef, songFile],
+    [playedOver, songFile],
   );
 
   /**
@@ -248,7 +258,7 @@ export function useTakePlayer(
   /** Null when there is no song here, or it can't be read. */
   const laySong = useCallback(
     async (ctx: AudioContext, take: Take, speed: number): Promise<AudioBuffer | null> => {
-      const src = recordingRef.current?.currentSrc || recordingRef.current?.src;
+      const src = playedOver(take);
       if (!src) return null;
       const have = laid.current;
       if (have?.takeId === take.id && have.src === src && have.speed === speed) return have.buffer;
@@ -267,7 +277,7 @@ export function useTakePlayer(
         return null;
       }
     },
-    [recordingRef],
+    [playedOver],
   );
 
   const play = useCallback(

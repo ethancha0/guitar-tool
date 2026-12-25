@@ -17,14 +17,12 @@ export function CutBar({
   state,
   duration,
   onToggle,
-  playRef,
   children,
 }: {
   transport: CutTransport;
   state: CutPlayerState;
   duration: number;
   onToggle: () => void;
-  playRef?: React.Ref<HTMLButtonElement>;
   children?: React.ReactNode;
 }) {
   const [scrub, setScrub] = useState<number | null>(null);
@@ -42,7 +40,6 @@ export function CutBar({
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-rule bg-paper px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 md:px-5">
       <Button
-        ref={playRef}
         size="icon"
         className="h-12 w-12"
         aria-label={state.playing ? "Pause" : "Play the cut"}

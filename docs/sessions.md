@@ -58,6 +58,8 @@ for Record video, and the rest is copying to disk.
   paused, and before it began. Without it (every take) nothing changed: a take ends at a
   pause and the song is laid to both its ends. In the viewer a clip's song is laid out
   beforehand (`laySong`), as an `<audio>` element would lag at each jump.
+- **A session over a cut** keeps the cut's times in `markers` and where they are in the song in
+  `places`; `takeOf` puts the two together ([song-cuts.md](song-cuts.md#a-cut-in-the-player)).
 - **The picture follows the computer's clock, the sound the interface's.** They drift
   apart, by 0.3 s in 45 minutes at 100 ppm, so each piece of sound saves both (`clocks`).
 - **A clip's picture is copied, not compressed again,** from the key frame before it, at

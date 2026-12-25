@@ -39,8 +39,8 @@ export interface TakeAudio {
    */
   exactSong?: true;
   /**
-   * A clip from a session: the song may stop, jump or loop inside it, and is silent
-   * where it was paused. A take made with Record never spans a jump.
+   * A clip from a session, or a take over a cut: the song may stop, jump or loop inside
+   * it, and is silent where it was paused. Any other take made with Record never spans a jump.
    */
   jumps?: true;
 }

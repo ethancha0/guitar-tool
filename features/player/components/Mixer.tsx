@@ -67,6 +67,8 @@ interface MixerProps {
   onAutoAlign: () => void;
   autoAligning?: boolean;
   hasBacking: boolean;
+  /** Moving the tab against the recording. Not on a cut, which goes by the whole song's. */
+  canMoveTab: boolean;
   backing: number;
   backingMuted: boolean;
   onBacking: (v: number) => void;
@@ -214,6 +216,7 @@ export function Mixer({
   onAutoAlign,
   autoAligning,
   hasBacking,
+  canMoveTab,
   backing,
   backingMuted,
   onBacking,
@@ -367,7 +370,7 @@ export function Mixer({
         </div>
       </PanelSection>
 
-      {hasBacking && (
+      {hasBacking && canMoveTab && (
         <PanelSection title="Timing">
           <AudioOffsetControl
             offsetMs={offsetMs}

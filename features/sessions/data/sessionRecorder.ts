@@ -34,7 +34,7 @@ export class SessionRecorder {
 
   constructor(
     private readonly sink: SessionSink,
-    info: Pick<Session, "id" | "songId" | "songTitle" | "track" | "startedAt" | "sampleRate" | "latencySec">,
+    info: Pick<Session, "id" | "songId" | "songTitle" | "track" | "startedAt" | "sampleRate" | "latencySec" | "places">,
     /** Both clocks, read together. */
     private readonly now: () => ClockPair,
     private readonly onEnd: (why: SessionEnd) => void,

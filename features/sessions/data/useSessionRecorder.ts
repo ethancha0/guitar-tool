@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { AudioClock } from "@/features/player/data/audioClock";
 import { getAudioContext } from "@/features/player/data/audioEngine";
 import type { BassInput } from "@/features/player/data/playAlong/bassInput";
+import type { SongPlace } from "@/features/player/data/playAlong/songPlaces";
 import { askToPersist } from "@/features/player/data/playAlong/recordingStore";
 import { filmSession } from "./film";
 import type { Session } from "./session";
@@ -26,7 +27,8 @@ export function useSessionRecorder(o: {
   audioRef: RefObject<HTMLAudioElement | null>;
   camera: MediaStream | null;
   latencySec: () => number;
-  song: { id: string; title: string; track: number };
+  /** `places` when it is a cut of the song that plays. */
+  song: { id: string; title: string; track: number; places?: readonly SongPlace[] };
   /** It stopped by itself: turn `on` off. */
   onStopped: () => void;
 }) {
@@ -57,6 +59,7 @@ export function useSessionRecorder(o: {
         songId: song.id,
         songTitle: song.title,
         track: song.track,
+        ...(song.places && { places: song.places }),
         startedAt,
         sampleRate: ctx.sampleRate,
         latencySec: now.current.latencySec(),

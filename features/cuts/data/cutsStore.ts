@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
-import { parseCut, parseSection, type SongCut } from "./cutTypes";
+import { parseCut, parseSection } from "./cutTypes";
 import { docForSong, EMPTY_DOC, parseDoc, sortSections, type CutsDoc } from "./cutsDoc";
 import { cutText, mergeDocs, sameDoc, sectionText } from "./cutsMerge";
 
@@ -266,27 +266,37 @@ export interface SongCutsHandle {
   fresh: boolean;
 }
 
-const NO_CUTS: SongCut[] = [];
+export interface SongCuts {
+  doc: CutsDoc;
+  /** The account has answered, or there is none. */
+  settled: boolean;
+}
 
-/** A song's cuts, to choose from: this browser's at once, then with the account's added. */
-export function useCutList(songId: string): SongCut[] {
-  const [list, setList] = useState<{ songId: string; cuts: SongCut[] } | null>(null);
+const NOT_READ: SongCuts = { doc: EMPTY_DOC, settled: false };
+
+/** A song's cuts to choose from and play: this browser's at once, then with the account's added. */
+export function useCutsDoc(songId: string): SongCuts {
+  const [read, setRead] = useState<{ songId: string; cuts: SongCuts } | null>(null);
   useEffect(() => {
     let cancelled = false;
-    const show = (doc: CutsDoc | null) => !cancelled && setList({ songId, cuts: doc?.cuts ?? NO_CUTS });
-    const read = () => show(readKept(songId)?.doc ?? null);
+    let settled = false;
+    const show = (doc: CutsDoc | null | undefined) =>
+      !cancelled && setRead({ songId, cuts: { doc: doc ?? EMPTY_DOC, settled } });
     const onStorage = (e: StorageEvent) => {
-      if (e.key === KEY) read();
+      if (e.key === KEY) show(readKept(songId)?.doc);
     };
-    read();
-    void syncSongCuts(songId).then(({ doc }) => show(doc));
+    show(readKept(songId)?.doc);
+    void syncSongCuts(songId).then(({ doc }) => {
+      settled = true;
+      show(doc);
+    });
     window.addEventListener("storage", onStorage);
     return () => {
       cancelled = true;
       window.removeEventListener("storage", onStorage);
     };
   }, [songId]);
-  return list?.songId === songId ? list.cuts : NO_CUTS;
+  return read?.songId === songId ? read.cuts : NOT_READ;
 }
 
 /** A song's sections and cuts, or null while they load. */

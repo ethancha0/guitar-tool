@@ -51,10 +51,8 @@ recording) → **sections** (bar ranges on the grid) → **cut** (sections in or
 - **Tab.** A Guitar Pro file is made of the cut's bars, and a second alphaTab draws it. That
   alphaTab follows the transport and can't drive it (`CutScore.tsx`). The file format keeps the
   bars of every track in one list, so ids must be unique across tracks, or their notes mix.
-- **Playing a cut.** `/cuts/<song>?play=<cut id>` hides the editor, so the cut's tab fills the page.
-  It is reached from the part menu in the player (`PartMenu.tsx`, which lists the tab's parts, then
-  the cuts that have something in them) and from **Full tab** on the cuts page. The tab shows the part
-  last chosen in the player. The player's own tools (record, Play Along, metronome, loops) aren't there.
+- **Playing a cut** happens in the normal player: `/player/<song>?cut=<cut id>`, from the part menu
+  there (`PartMenu.tsx`) or **Open in player** on the cuts page. See the next section.
 - **Saving.** `cutsStore.ts`: on the device always, and in `song_sections` and `song_cuts` for a
   song in the account. If the tables aren't there it stays on the device and says so.
   **A new table also needs its line in the `grant` at the end of `supabase/schema.sql`:** since
@@ -70,6 +68,29 @@ recording) → **sections** (bar ranges on the grid) → **cut** (sections in or
   written bars. The ones that had to be guessed come back as drafts.
 - **A recording can leave out bars in the middle** (`SyncMap.holds`). They stay in the cut's tab
   and pass at once, as in the player. A section with nothing recorded is left out of the cut.
+
+## A cut in the player
+
+The owner wants a cut to have everything a song has there, so there is no second, smaller player.
+(There was one for a day: the cuts page with its editor hidden.) `useCutPlayback.ts` renders the
+cut to a WAV (`renderCut`), makes its Guitar Pro file, and turns `cutSyncPoints` into a sync map.
+`AlphaTabPlayer` gets the three in its `cut` prop and plays them as it would a song. The cut's
+sound is made again each time and never stored.
+
+- **`songId` stays the real song's,** so levels, part, practice time and recordings are shared.
+- **The cut's sync must never be saved to the song.** `readSync` puts it in place of the stored one.
+  Everything that writes a map (offset, auto-align, the aligner, sync diagnostics) is hidden on a cut.
+- **Recordings are kept in the whole song's time.** `recordingOnSong` moves each marker from the cut to
+  the song and adds one at every join (`songPlaces.ts`), with `jumps: true`. So the library, the
+  editor and a saved video work as for any take, also after the cut is changed or deleted. A session
+  keeps `places` beside its markers, and `takeOf` does the same.
+  In the player they then play over the whole song's recording (`wholeSong` in `useTakePlayer.ts`),
+  while Play Along's own takes play over the cut.
+- Such a take isn't kept as scored: its notes were timed and numbered by the cut. The review right after
+  playing does have them. Its bars are the lowest and highest it touched, so a take over the
+  last chorus and then the first verse says "Bars 5–24".
+- The coach keeps no history for a cut, since bar numbers differ.
+- Another cut, a changed one, or a new sync for the song starts the player over (`key`). A new volume doesn't.
 
 ## Suggestions and join scores
 
@@ -145,6 +166,9 @@ In Chromium, on made-up sounds: live playback is the same as the rendered cut to
 within 0.0004 of full scale, for every ending. At 50% and 75% notes land within 2 ms and the
 pitch within 1 Hz of 110. The cursor is within 20 ms of the sound. Not tried: Safari, a real phone.
 Exported cuts with and without the bass line up to one sample.
+In the player, with a pretend input: a take recorded across a join has the song under it within 0.02 ms of
+where the cut had it, on both sides. Loop, count-in, speed, mixer, no-bass, Play Along, a filmed session and
+its clip in the editor all work on a cut. Not tried with a real bass.
 
 **Why `signalsmith-stretch`**: MIT, 110 kB, no dependencies, takes a live input. SoundTouch's
 ports are LGPL or MPL, Rubber Band is GPL, and Tone.js is a whole framework. The page loads it only

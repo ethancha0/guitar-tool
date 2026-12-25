@@ -59,6 +59,14 @@ describe("the song under a part of a session", () => {
     expect(pieces(5, 15, { ...session, latencySec: 0.5 } as Session)[0]).toMatchObject({ from: 5.5, media: 5 });
   });
 
+  it("is the whole song's place when a cut was played", () => {
+    const over = { ...session, places: [{ cutSec: 0, songSec: 100 }, { cutSec: 10, songSec: 50 }] } as Session;
+    expect(pieces(12, 20, over)).toEqual([
+      { from: 0, to: 3, media: 107, rate: 1 },
+      { from: 3, to: 8, media: 50, rate: 1 },
+    ]);
+  });
+
   it("says the same however the session is divided", () => {
     const at = (from: number, to: number, sec: number) => {
       const p = pieces(from, to).find((x) => sec - from >= x.from && sec - from < x.to);

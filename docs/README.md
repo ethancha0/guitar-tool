@@ -22,7 +22,7 @@ alone does not show.
 | Voice coach ideas: five worked out, fifteen set aside, with sources | [coach-ideas.md](coach-ideas.md) | Any new coach feature: check it isn't already weighed here |
 | Voice coach plan: what "best" means, what to build, research | [ai-coach-plan.md](ai-coach-plan.md) | Any new coach feature, voice, model or camera work |
 | **Sync and imports: read this first** | [sync.md](sync.md) | `align/`, `SyncMap`, anchors, alphaTab sync points, how a recording is loaded for playback, `lib/songsterr/`, `lib/youtube/`, `services/yt-dlp-worker/` |
-| Song cuts: sections, shortened arrangements, how they play and join | [song-cuts.md](song-cuts.md) | `features/cuts/`, `app/cuts/`, `noBass.ts`, `scripts/mac-audio/`, the `song_sections` and `song_cuts` tables |
+| Song cuts: sections, shortened arrangements, how they play and join | [song-cuts.md](song-cuts.md) | `features/cuts/`, `app/cuts/`, `cut` in `AlphaTabPlayer.tsx`, `songPlaces.ts`, `noBass.ts`, `scripts/mac-audio/`, the `song_sections` and `song_cuts` tables |
 | Sync and imports, in depth: how the parts work together, what is stored where, recipes, traps | [sync-system.md](sync-system.md) | Changing something `sync.md` only touches on |
 | Sync: checking the 2026-12 rebuild independently | [sync-handoff.md](sync-handoff.md) | A chat that didn't build it. It has the claims, how to test them, what is untested, and the text to start with |
 | Sync: the evidence, and what is planned | [sync-audit.md](sync-audit.md), [2](sync-audit-2.md), [3](sync-audit-3.md), [4: scored on real bass lines](sync-audit-4.md) ([its plan](sync-audit-4-plan.md)), [fix plan](sync-fix-plan.md) | Auditing again, or doubting a number in `sync.md` |

@@ -25,6 +25,7 @@ export function SongBar({
   subtitle,
   mobileSubtitle,
   view,
+  cutId,
   leading,
   actions,
 }: {
@@ -34,10 +35,13 @@ export function SongBar({
   mobileSubtitle?: string;
   /** Which of the switch's two pages this is. None on the cuts page, so neither is lit. */
   view?: View;
+  /** The cut in the player, so the cuts page opens on it. */
+  cutId?: string;
   leading?: React.ReactNode;
   /** Icon buttons, drawn together in one glass capsule. */
   actions?: React.ReactNode;
 }) {
+  const cutsHref = `/cuts/${encodeURIComponent(songId)}${cutId ? `?cut=${encodeURIComponent(cutId)}` : ""}`;
   return (
     <header className="relative z-20 grid shrink-0 grid-cols-[48px_minmax(0,1fr)_48px] items-center gap-3 px-3 pb-2 pt-[calc(env(safe-area-inset-top)+10px)] md:grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] md:px-5 md:pt-3">
       <div className="flex min-w-0 items-center gap-2.5">
@@ -72,7 +76,7 @@ export function SongBar({
 
       {/* On a phone there is room for one: the cuts, or the way back from them. */}
       <Link
-        href={`/${view ? "cuts" : "player"}/${encodeURIComponent(songId)}`}
+        href={view ? cutsHref : `/player/${encodeURIComponent(songId)}`}
         aria-label={view ? "Cuts of this song" : "Whole song"}
         className={buttonVariants({ variant: "glass", size: "icon", className: "h-12 w-12 md:hidden" })}
       >
@@ -87,11 +91,11 @@ export function SongBar({
         )}
         {view && (
           <Link
-            href={`/cuts/${encodeURIComponent(songId)}`}
-            title="Make a shorter version of this song"
+            href={cutsHref}
+            title={cutId ? "Edit this cut" : "Make a shorter version of this song"}
             className={buttonVariants({ variant: "glass", className: "h-12 px-[18px] text-sm font-semibold" })}
           >
-            Cuts
+            {cutId ? "Edit cut" : "Cuts"}
           </Link>
         )}
         <Link

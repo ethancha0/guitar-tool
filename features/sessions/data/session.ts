@@ -6,6 +6,7 @@
  * Times are seconds from the session's first sample, unless they say context time.
  */
 
+import { markersOnSong, type SongPlace } from "@/features/player/data/playAlong/songPlaces";
 import type { TakeAudio, TakeMarker } from "@/features/player/data/playAlong/takeRecorder";
 
 /** Loudest sample in each 20 ms, kept beside the sound so an hour is drawn without reading it. */
@@ -64,6 +65,8 @@ export interface Session {
   latencySec: number;
   /** Where the song was, one for every play, pause, jump and change of speed. */
   markers: TakeMarker[];
+  /** It was played over a cut, and `markers` are in the cut's time. */
+  places?: readonly SongPlace[];
   /** Moments marked as good while playing. */
   marks: number[];
   clocks: ClockPair[];
@@ -80,7 +83,7 @@ export interface Span {
 
 export const sessionSec = (s: Pick<Session, "sampleCount" | "sampleRate">) => s.sampleCount / s.sampleRate;
 
-type Timed = Pick<Session, "startCtx" | "latencySec" | "markers">;
+type Timed = Pick<Session, "startCtx" | "latencySec" | "markers" | "places">;
 
 /** The part of a session from `from` to `to` as a take, to play, or to keep as a clip. */
 export function takeOf(
@@ -90,15 +93,16 @@ export function takeOf(
   to = from + samples.length / s.sampleRate,
 ): TakeAudio {
   const secOf = (m: TakeMarker) => m.ctxTime - s.startCtx + s.latencySec;
+  const markers = s.places ? markersOnSong(s.markers, s.places) : s.markers;
   /** What the song was doing as it begins. */
   let first = 0;
-  while (first + 1 < s.markers.length && secOf(s.markers[first + 1]) <= from) first += 1;
+  while (first + 1 < markers.length && secOf(markers[first + 1]) <= from) first += 1;
   return {
     sampleRate: s.sampleRate,
     samples,
     startCtx: s.startCtx + from,
     endCtx: s.startCtx + to,
-    markers: s.markers.slice(first).filter((m, i) => secOf(m) < to && (i > 0 || m.running)),
+    markers: markers.slice(first).filter((m, i) => secOf(m) < to && (i > 0 || m.running)),
     latencySec: s.latencySec,
     exactSong: true,
     jumps: true,
