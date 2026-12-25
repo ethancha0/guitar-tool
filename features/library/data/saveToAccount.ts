@@ -1,5 +1,6 @@
 "use client";
 
+import { moveSongCuts } from "@/features/cuts/data/cutsStore";
 import {
   deleteBackingAudio,
   getBackingAudio,
@@ -84,6 +85,8 @@ export async function saveSongToAccount(songId: string): Promise<string> {
   }
   const track = getPreferredTrackIndex(songId);
   if (track !== undefined) setPreferredTrackIndex(id, track);
+
+  moveSongCuts(songId, id);
 
   removeImportedSong(songId);
   await deleteBackingAudio(songId).catch((err) =>

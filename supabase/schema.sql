@@ -273,3 +273,56 @@ create policy "Users manage their coach song plans"
   to authenticated
   using (user_id = (select auth.uid()))
   with check (user_id = (select auth.uid()));
+
+-- Song cuts (docs/song-cuts.md): named sections of a song, and cuts made from them.
+-- Only the recipe is kept, never audio. Bars count from 0 in the order they are
+-- played, repeats written out. The ids are made in the browser.
+create table if not exists public.song_sections (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id text not null,
+  song_id text not null,
+  name text not null,
+  start_bar integer not null check (start_bar >= 0),
+  end_bar integer not null,
+  source text not null default 'manual' check (source in ('manual', 'tab', 'detected')),
+  draft boolean not null default false,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, id),
+  check (end_bar > start_bar)
+);
+
+create index if not exists song_sections_user_song on public.song_sections (user_id, song_id);
+
+alter table public.song_sections enable row level security;
+
+drop policy if exists "Users manage their song sections" on public.song_sections;
+create policy "Users manage their song sections"
+  on public.song_sections for all
+  to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+-- `entries` is the ordered list of sections with how each is joined; `ending` is how
+-- the cut stops (features/cuts/data/cutTypes.ts).
+create table if not exists public.song_cuts (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id text not null,
+  song_id text not null,
+  name text not null,
+  position integer not null default 0,
+  entries jsonb not null default '[]'::jsonb,
+  ending jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, id)
+);
+
+create index if not exists song_cuts_user_song on public.song_cuts (user_id, song_id);
+
+alter table public.song_cuts enable row level security;
+
+drop policy if exists "Users manage their song cuts" on public.song_cuts;
+create policy "Users manage their song cuts"
+  on public.song_cuts for all
+  to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));

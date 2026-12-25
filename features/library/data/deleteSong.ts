@@ -1,6 +1,7 @@
 "use client";
 
 import { deleteSongPlan } from "@/features/coach/data/songPlanStore";
+import { deleteSongCuts } from "@/features/cuts/data/cutsStore";
 import { deleteBackingAudio } from "@/features/player/data/audioStore";
 import { deviceRecordingStore } from "@/features/player/data/playAlong/recordingStore";
 import { deleteSongSessions } from "@/features/progress/data/practiceSessions";
@@ -30,6 +31,11 @@ export async function deleteSong(songId: string): Promise<void> {
     await deleteSongPlan(songId);
   } catch (err) {
     console.error("[deleteSong] could not delete the coach's plan", err);
+  }
+  try {
+    await deleteSongCuts(songId);
+  } catch (err) {
+    console.error("[deleteSong] could not delete the song's cuts", err);
   }
   try {
     await deleteBackingAudio(songId);
