@@ -86,7 +86,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 SR = 22050
@@ -98,10 +98,16 @@ SR = 22050
 #:   2  threshold_rec 1e6
 #:   3  beat-level refinement (refine.py) and ambiguity-based confidence
 ALIGNER_VERSION = 3
-#: Share of beats the audio cannot tell from an offset a beat away, above which
-#: the map is marked low-confidence (refine.py). On nine reference songs the
-#: correct ones measured 0-14% and the one with a wrong section 34%.
-AMBIGUOUS_SHARE_LIMIT = 0.2
+#: The finished map is judged on `refineMatch`, how well the tab and the recording match
+#: along it. Under this they aren't the same music, or the map is in the wrong place, and
+#: there is no map. Of 234 pairings the 106 right ones scored 0.176 or more, and the 128
+#: wrong ones 0.105 or less. The closest were two songs with the same tempo.
+MATCH_LIMIT = 0.13
+#: Under this the map comes with a warning. None of those pairings fell in between.
+SURE_MATCH = 0.16
+#: Share of beats that would match better some beats earlier or later
+#: (`refineElsewhereShare`). Up to 5% in a right map.
+ELSEWHERE_LIMIT = 0.1
 DEFAULT_FEATURE_RATE = 50  # Hz, SyncToolbox's working rate
 #: Feature rate used above FAST_BPM — 10 ms frames instead of 20.
 FAST_FEATURE_RATE = 100
@@ -385,6 +391,34 @@ def extract_features(audio, config: AlignConfig, tuning_offset: float | None = N
     return Features(chroma=chroma, dlnco=dlnco, tuning=tuning, peaks=peaks)
 
 
+# --- key ---------------------------------------------------------------------
+
+
+def key_shift(ref: Features, rec: Features, feature_rate: int) -> int:
+    """How many semitones the recording is above the tab, -6 to 5."""
+    from synctoolbox.dtw.utils import compute_optimal_chroma_shift
+    from synctoolbox.feature.chroma import quantized_chroma_to_CENS
+
+    # One smoothed frame per second is plenty: a key is a matter of minutes.
+    coarse = [
+        quantized_chroma_to_CENS(f.chroma, 4 * feature_rate + 1, feature_rate, feature_rate)[0]
+        for f in (ref, rec)
+    ]
+    down = int(compute_optimal_chroma_shift(*coarse))
+    return (-down + 6) % 12 - 6
+
+
+def transpose(feats: Features, semitones: int) -> Features:
+    """The DTW features of the same music, `semitones` higher."""
+    import numpy as np
+
+    return replace(
+        feats,
+        chroma=np.roll(feats.chroma, semitones, axis=0),
+        dlnco=np.roll(feats.dlnco, semitones, axis=0),
+    )
+
+
 # --- DTW ---------------------------------------------------------------------
 
 
@@ -579,26 +613,6 @@ def diagnose(points, method: str = "dtw:mrmsdtw") -> dict:
     med = float(np.median(local)) if local.size else 1.0
     stability = float(np.mean(np.abs(local - med) < 0.15)) if local.size else 0.0
 
-    # Suspect regions: |residual| > 120 ms.
-    suspect = []
-    over = np.abs(residual) > 0.120
-    i = 0
-    while i < len(over):
-        if over[i]:
-            j = i
-            while j + 1 < len(over) and over[j + 1]:
-                j += 1
-            suspect.append(
-                {
-                    "scoreStart": round(float(s[i]), 2),
-                    "scoreEnd": round(float(s[min(j + 1, len(s) - 1)]), 2),
-                    "reason": f"{int(np.max(np.abs(residual[i:j + 1])) * 1000)} ms from global linear fit",
-                }
-            )
-            i = j + 1
-        else:
-            i += 1
-
     return {
         "method": method,
         "globalTempoRatio": round(float(slope), 5),
@@ -607,7 +621,6 @@ def diagnose(points, method: str = "dtw:mrmsdtw") -> dict:
         "residualMaxMs": round(float(np.max(np.abs(residual)) * 1000), 1),
         "pathStability": round(stability, 3),
         "pathCoverageScoreSec": round(float(dense_s[-1] - dense_s[0]), 2),
-        "suspectRegions": suspect[:20],
     }
 
 
@@ -652,17 +665,17 @@ def parse_anchors(raw: str | None, ref_len: float, rec_len: float):
 
 
 def apply_refine(points, method, ref_audio, rec_audio, bars_doc, tempo, anchor_pairs,
-                 score_end, rec_len, feats=None):
+                 score_end, rec_len, feats=None, semitones=0):
     """Re-decide every beat against the audio (refine.py). Returns
     ``(points, method, report)``; the DTW points unchanged when there is
     nothing to refine."""
-    from refine import refine
+    from refine import features, refine, transposed
 
     beats = bars_doc.get("beats") or []
     anchors = [{"scoreTime": float(s), "audioTime": float(a)} for s, a in (anchor_pairs or [])]
-    ref_feats, rec_feats = feats if feats else (None, None)
-    result = refine(ref_audio, rec_audio, beats, tempo or 120.0, points, anchors,
-                    ref_feats=ref_feats, rec_feats=rec_feats)
+    ref_feats, rec_feats = feats if feats else (features(ref_audio), features(rec_audio))
+    result = refine(transposed(ref_feats, semitones), rec_feats, beats, tempo or 120.0,
+                    points, anchors)
     if result is None:
         return points, method, {"refineSkipped": "too few beats inside the recording"}
     beat_s, beat_a, _evidence, report = result
@@ -867,6 +880,11 @@ def main() -> None:
                         refine_feats = tuple(job.result() for job in refine_jobs)
                     except Exception:  # noqa: BLE001
                         refine_feats = None  # refinement retries, or reports why
+            # A recording in another key matches the tab moved by that many
+            # semitones. Both are tried, because this is only a guess.
+            keys = [0]
+            if args.refine == "on":
+                keys.append(key_shift(ref_feats, rec_feats, config.feature_rate))
         except Exception as exc:  # noqa: BLE001
             die(args.out, f"feature extraction failed: {exc}\n{traceback.format_exc()}", "features")
 
@@ -874,89 +892,97 @@ def main() -> None:
         rec_len = rec_audio.size / SR
         anchor_pairs = parse_anchors(args.anchors, ref_len, rec_len)
 
-        try:
-            wp, method = run_dtw(ref_feats, rec_feats, config, anchor_pairs)
-        except Exception as exc:  # noqa: BLE001
-            die(args.out, f"MrMsDTW failed: {exc}", "dtw")
-
-        points, _t_score, _t_audio = build_points(
-            wp, config.feature_rate, bars_doc, config.grid_sec
-        )
-        if len(points) < 2:
-            die(args.out, "warping path collapsed to < 2 points", "dtw")
-
-        # The DTW path lives in *rendered reference* time, which runs past the
-        # score end by the synth's release tail, and its final frames are often a
-        # degenerate near-vertical run. Repair both, and keep every point inside
-        # the recording.
         score_end = args.score_duration_sec or bars_doc.get("endSec")
-        if score_end:
-            points = clip_to_score_end(points, float(score_end), rec_len)
+
+        def solve(semitones: int):
+            """Both passes, with the tab moved by `semitones`. Returns ``(points,
+            method, first pass usable?, second pass's report)``."""
+            wp, method = run_dtw(
+                transpose(ref_feats, semitones), rec_feats, config, anchor_pairs
+            )
+            points, _t_score, _t_audio = build_points(
+                wp, config.feature_rate, bars_doc, config.grid_sec
+            )
+            # The DTW path lives in *rendered reference* time, which runs past the
+            # score end by the synth's release tail, and its final frames are often a
+            # degenerate near-vertical run. Repair both, and keep every point inside
+            # the recording.
+            if score_end:
+                points = clip_to_score_end(points, float(score_end), rec_len)
             if len(points) < 2:
-                die(args.out, "no alignment points inside the score range", "dtw")
+                raise ValueError("no alignment points inside the score range")
+            usable = not unreliable(diagnose(points, method))
 
-        # Judge DTW on its own before refining. Refinement only searches near
-        # the DTW path, so it can fix beats but not a path that is wrong as a
-        # whole; on one such song (BRB, a recording 1.4% faster than the tab)
-        # it smoothed an unusable path into a plausible-looking wrong one.
-        dtw_diag = diagnose(points, method)
-        dtw_unreliable = unreliable(dtw_diag)
+            report: dict = {}
+            if args.refine == "on":
+                try:
+                    points, method, report = apply_refine(
+                        points, method, ref_audio, rec_audio, bars_doc, tempo, anchor_pairs,
+                        float(score_end) if score_end else None, rec_len, refine_feats,
+                        semitones,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    # The DTW map may still be good; keep it rather than fail the run.
+                    report = {"refineSkipped": f"refinement failed: {exc}"}
+            return points, method, usable, report
 
-        refine_report: dict = {}
-        if args.refine == "on" and not dtw_unreliable:
+        solved = []
+        for semitones in dict.fromkeys(keys):
             try:
-                points, method, refine_report = apply_refine(
-                    points, method, ref_audio, rec_audio, bars_doc, tempo, anchor_pairs,
-                    float(score_end) if score_end else None, rec_len, refine_feats,
-                )
+                solved.append((semitones, *solve(semitones)))
             except Exception as exc:  # noqa: BLE001
-                # The DTW map is still good; keep it rather than fail the run.
-                refine_report = {"refineSkipped": f"refinement failed: {exc}"}
+                error = f"MrMsDTW failed: {exc}"
+        if not solved:
+            die(args.out, error, "dtw")
+        semitones, points, method, usable, refine_report = max(
+            solved, key=lambda s: s[-1].get("refineMatch", -1)
+        )
 
         points, snap_stats = apply_snap(points, rec_audio, bars_doc, args.midi, config, tempo)
 
         diag = diagnose(points, method)
-        regions = refine_report.pop("refineAmbiguousRegions", [])
+        misplaced = refine_report.pop("refineElsewhereRegions", [])
         diag.update(refine_report)
-        if regions:
-            diag["suspectRegions"] = (
-                [dict(r, reason="the audio fits a beat or more away about as well") for r in regions]
-                + diag.get("suspectRegions", [])
-            )[:20]
+        diag["recordingSemitones"] = semitones
         diag["referenceRender"] = reference_render
         diag.update(config.as_diagnostics())
         diag.update(snap_stats)
 
+        # Judge the finished map, not the first pass: the second one repairs most of
+        # what goes wrong there, and its match tells a wrong song from a bad start.
+        match = diag.get("refineMatch")
+        if match is None:
+            refused = not usable or unreliable(diag)
+        else:
+            refused = match < MATCH_LIMIT
+
         status = "ok"
         message = f"{len(points)} points; RMS {diag['residualRmsMs']} ms from linear fit."
-        if reference_render == "sine-fallback":
-            status = "low-confidence"
-            message = (
-                f"Aligned with sine-fallback reference (no soundfont; drums are "
-                f"silent and there are no attack transients). Set ALIGN_SOUNDFONT "
-                f"for better accuracy. {message}"
-            )
         # Obvious-failure guards: refuse to emit a misleading map.
-        if dtw_unreliable or unreliable(diag):
+        if refused:
             status = "failed"
             # Shown in the player as it is.
             message = (
                 f"The tab ({clock(score_end or ref_len)}) and the recording "
                 f"({clock(rec_len)}) don't match. They may be different versions."
             )
-        elif diag.get("refineAmbiguousShare", 0) > AMBIGUOUS_SHARE_LIMIT:
+        elif diag.get("refineElsewhereShare", 0) > ELSEWHERE_LIMIT:
             status = "low-confidence"
-            share = round(diag["refineAmbiguousShare"] * 100)
-            message = (
-                f"Aligned, but {share}% of beats sit in passages that repeat so "
-                f"closely the timing could be a beat or more out. Check the "
-                f"flagged sections and add an anchor where it is."
-            )
-        elif diag["residualRmsMs"] > 250 or diag["pathStability"] < 0.6:
+            diag["suspectRegions"] = [
+                dict(r, reason="matches better some beats away") for r in misplaced
+            ]
+            share = round(diag["refineElsewhereShare"] * 100)
+            message = f"Aligned, but {share}% of beats would match better some beats away."
+        elif match is None or match < SURE_MATCH:
+            status = "low-confidence"
+            found = "wasn't checked" if match is None else f"is weak ({match})"
+            message = f"Aligned, but the match between the tab and the recording {found}."
+        elif reference_render == "sine-fallback":
             status = "low-confidence"
             message = (
-                f"Aligned, but with low confidence (RMS {diag['residualRmsMs']} ms, "
-                f"stability {diag['pathStability']}). Review flagged sections."
+                f"Aligned with sine-fallback reference (no soundfont; drums are "
+                f"silent and there are no attack transients). Set ALIGN_SOUNDFONT "
+                f"for better accuracy. {message}"
             )
 
         doc = {

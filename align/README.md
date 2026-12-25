@@ -367,12 +367,16 @@ A song with no map runs straight from one anchor to the next instead
 | `diagnostics.pathStability` | 1.0 = rock-steady local tempo; low = suspicious. Computed on a 1 s resampling so it stays comparable across `--grid-sec` settings |
 | `diagnostics.referenceRender` | `soundfont` or `sine-fallback` — check this first when accuracy is poor |
 | `diagnostics.snap*` | what the onset snapper did: candidates, measured, applied, rejected |
-| `diagnostics.suspectRegions` | score-time spans to review manually |
+| `diagnostics.refineMatch` | how well the tab and the recording match along the finished map. The status is decided on it |
+| `diagnostics.recordingSemitones` | how far the recording is above the tab, in semitones |
+| `diagnostics.suspectRegions` | score-time spans that would match better some beats away. Only on a map with more than 10% of them |
 
-`align.py` **refuses** to emit a mapping when the warp path is badly unstable
-(likely a different song / very different arrangement) — it returns
-`status:"failed"` with `reason:"mismatch"`. The player keeps the previous map, or
-links to `/sync-debug/[songId]` for lining the song up by hand if there is none.
+`align.py` **refuses** to emit a mapping when `refineMatch` is under 0.13: a different
+song, or a very different version of it. It returns `status:"failed"` with
+`reason:"mismatch"`. The player keeps the previous map, or links to
+`/sync-debug/[songId]` for lining the song up by hand if there is none. Between 0.13
+and 0.16, and with suspect regions, the map is `low-confidence`. Of 234 pairings the
+right ones measured 0.176 or more, the wrong ones 0.105 or less.
 
 ## Compare against the current method
 

@@ -116,8 +116,15 @@
           "type": "number",
           "description": "Mean absolute applied snap shift, ms."
         },
+        "recordingSemitones": {
+          "type": "integer",
+          "minimum": -6,
+          "maximum": 5,
+          "description": "How many semitones the recording is above the tab. 0 when they are in the same key."
+        },
         "suspectRegions": {
           "type": "array",
+          "description": "Score-time spans that may be some beats out. Only when refineElsewhereShare is above ELSEWHERE_LIMIT.",
           "items": {
             "type": "object",
             "properties": {
@@ -197,16 +204,20 @@
           "type": "number",
           "description": "Half-width of the onset search, derived from the score tempo."
         },
+        "refineMatch": {
+          "type": "number",
+          "description": "How well the tab and the recording match along the map: the correlation between the rendered score and the recording, averaged over the beats, less what the map's jumps cost (refine.py). Under MATCH_LIMIT (0.13) there is no map, under SURE_MATCH (0.16) it is low-confidence."
+        },
         "refineEvidenceMedian": {
           "type": "number",
-          "description": "Median correlation between the rendered score and the recording at the chosen offset of each beat (refine.py). Below ~0.15 the audio says little."
+          "description": "The median of that correlation over the beats, without the jumps."
         },
         "refineEvidenceP10": {
           "type": "number"
         },
-        "refineAmbiguousShare": {
+        "refineElsewhereShare": {
           "type": "number",
-          "description": "Share of beats whose audio fits an offset a beat or more away about as well as the chosen one. Above AMBIGUOUS_SHARE_LIMIT (0.2) the map is low-confidence; those spans are listed first in suspectRegions."
+          "description": "Share of beats whose surroundings would match better some beats earlier or later. Above ELSEWHERE_LIMIT (0.1) the map is low-confidence."
         },
         "refineDtwDisagreeShare": {
           "type": "number",
@@ -224,6 +235,10 @@
         },
         "refineBeats": {
           "type": "integer"
+        },
+        "refineRounds": {
+          "type": "integer",
+          "description": "How often the search started again from a better result."
         },
         "refineSkipped": {
           "type": "string",

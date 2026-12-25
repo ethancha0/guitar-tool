@@ -27,7 +27,9 @@ align alignmentQueue.ts -> /api/align (dev), or GitHub Actions align-song.yml (l
         gp-to-midi.mjs   tab -> score.mid + bars.json. A MIDI channel per instrument,
                          and every bass a fretless one, because that starts on time
         align.py         renders the tab, finds a rough path (first pass)
-        refine.py        re-decides every beat near that path (second pass)
+        refine.py        re-decides every beat near that path (second pass), listening to
+                         the bass register by itself too. How well the result matches
+                         decides whether there is a map
 map   points (tab time, recording time) -> songs.sync_map -> buildPlaybackSyncMap
 play  <audio> is the clock. alphaTab's cursor follows it through the map.
       playbackAudio.ts swaps an mp3 for a WAV copy first, so jumps land exactly.
@@ -41,23 +43,33 @@ play on. "Run the aligner again" on that page starts from them, on the live site
 
 ## How good it is
 
-Three real songs, against bass notes timed without the aligner:
+Seven real songs, against their own beat and against bass notes timed without the aligner:
 
-| | MIRROR | あの夢をなぞって | KICK BACK |
+| Median, 90% within (ms) | At beats | At bass notes | `truth.json`: offsetSec, tempoPpm |
 | --- | --- | --- | --- |
-| Map at beats: median, 90% within (ms) | 1.3, 3.9 | 5.5, 12 | 4.9, 30 |
-| At bass notes: median, 90% within (ms) | 11.6, 54 | 15.5, 34 | 13.4, 45 |
+| MIRROR | 2.4, 5.3 | 11, 51 | 1.286, 0 |
+| あの夢をなぞって | 3.1, 9.4 | 8.4, 25 | 0.0937, 0 |
+| KICK BACK | 2.4, 9.2 | 9.5, 43 | 0.324, 4902 |
+| Nemo (bass-only tab) | 4.5, 16 | 17, 41 | 1.509, 0 |
+| Grammy (bass-only tab) | 4.4, 5.8 | 8.5, 31 | 0.045, 0 |
+| DISTANCE (bass-only tab) | 1.1, 3.0 | 5.0, 21 | 0.410, 0 |
+| If I Don't Text You First (bass-only tab) | 3.5, 8.3 | 14, 50 | 0.169, 980 |
 
-Targets at bass notes: median 10, 90% within 25. alphaTab follows the map within 0.5 ms,
-and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60 loose.
+Targets at bass notes: median 10, 90% within 25. In the last four, what is left there is
+the player's own timing, which the tab shouldn't follow. alphaTab follows the map within
+0.5 ms, and the cursor is drawn 11-15 ms behind the sound. The coach calls 25 ms tight, 60
+loose.
+
+The tab can be quite wrong. With a fifth of its notes at a wrong pitch, a fifth moved and a
+fifth missing, all seven still lined up, two of them with 4-5% of the beats out. An intro of
+75 s doesn't matter either.
 
 ## Known faults
 
 | Fault | Plan |
 | --- | --- |
-| Good recordings refused: an intro, a missing start or end | 3.1 |
+| A recording with a part of the song cut out (a TV-size opening, a radio edit) is refused, or gets a map that is partly off | 3.9 |
 | Songs imported from Songsterr before 2026-12-26 lack repeats, and notes after a grace note come late, until their tab is fetched again. The player offers that where it sees the damage (`lib/songsterr/origin.ts`) | 1.1 |
-| Recording in another key: refused or misplaced | 3.3 |
 | Swing the tab doesn't show: the tab is early between beats | 3.4 |
 | Refused songs are never retried after an aligner update | 3.7 |
 | "May be a beat off" and unreliable bars shown on good songs | 4.1 |
@@ -82,11 +94,12 @@ Songsterr lets another site's pages search it. If not, the import dialog offers 
   playback starts runs 25-88 ms ahead of the sound, and stays there.
 - **Sync points go through `compensateFlatSyncPoints`.** alphaTab cuts each gap to whole
   milliseconds, which adds up to half a second over a song.
-- **The second pass searches near the first.** Searching the whole recording jumped one
-  song 8 s to the wrong place.
+- **The second pass looks near the first, then up to 32 beats from its own result.**
+  Searching the whole recording at once jumped one song 8 s to the wrong place.
 - **A run that was cut off is not a refusal** (`dtwReason`: `interrupted` or `mismatch`).
   The first is tried again on the next open. The second would only end the same way.
-- **A wrong map is worse than none.** Never loosen what is refused without running
+- **A wrong map is worse than none.** Under `MATCH_LIMIT` (`align.py`) there is none. Right
+  songs match 0.18 or more, wrong ones 0.11 or less. Before changing any of that, run
   `stress.py`, which also tries wrong songs.
 
 ## Dead ends
@@ -94,7 +107,9 @@ Songsterr lets another site's pages search it. If not, the import dialog offers 
 - Share of "ambiguous" beats as a sign of a bad map: right maps reach 0.82, wrong songs
   start at 0.80.
 - Marking single bars by how badly they match: 12% of the marks were right.
-- Moving the map by whole beats and comparing: finds a shifted map, not a wrong song.
+- Moving the map by whole beats and comparing: finds a shifted map (`_elsewhere` in
+  `refine.py`), not a wrong song. Neither does the typical match along the map alone: a
+  wrong song finds beats that match by jumping around, so the jumps have to count too.
 - Tuning by the distance to the nearest attack (`evaluate.py`): a map a whole beat out
   still scores well. Snapping points to attacks (`--snap`) brought nothing.
 

@@ -20,7 +20,8 @@ import { useAccount } from "@/lib/supabase/useAccount";
 type Status =
   | { kind: "improving" }
   | { kind: "approximate"; reason: string; action: "retry" | "by-hand" | null }
-  | { kind: "low-confidence" };
+  | { kind: "low-confidence" }
+  | { kind: "other-key"; semitones: number };
 
 /** The settings this reads, as a string so the snapshot compares by value. */
 function readSettings(songId: string): string {
@@ -31,6 +32,7 @@ function readSettings(songId: string): string {
     s?.dtwReason,
     s?.syncMap?.status,
     s?.syncMap?.anchors?.length,
+    s?.syncMap?.diagnostics?.recordingSemitones,
   ]);
 }
 
@@ -73,9 +75,8 @@ export function AlignmentStatus({
     () => readSettings(songId),
     () => "[]",
   );
-  const [dtwStatus, dtwMessage, dtwReason, mapStatus, places] = JSON.parse(
-    settings,
-  ) as [string?, string?, string?, string?, number?];
+  const [dtwStatus, dtwMessage, dtwReason, mapStatus, places, semitones] =
+    JSON.parse(settings) as [string?, string?, string?, string?, number?, number?];
   const job = useAlignmentJob(songId);
   const capability = useAlignCapability();
   const account = useAccount();
@@ -114,6 +115,8 @@ export function AlignmentStatus({
     };
   } else if (syncSource === "dtw" && mapStatus === "low-confidence") {
     status = { kind: "low-confidence" };
+  } else if (syncSource === "dtw" && semitones) {
+    status = { kind: "other-key", semitones };
   }
 
   // Hiding one message should not hide the next, different one.
@@ -139,14 +142,26 @@ export function AlignmentStatus({
       ) : status.kind === "low-confidence" ? (
         <>
           <span className="min-w-0">
-            <span className="font-semibold">Timing may be a beat off in places.</span>{" "}
+            <span className="font-semibold">Timing may be off in places.</span>{" "}
             <span className="text-ink-muted">
-              Parts of this song repeat so closely the aligner couldn&rsquo;t be
-              sure.
+              The tab and the recording only partly match.
             </span>
           </span>
           <ByHandLink songId={songId}>Check</ByHandLink>
         </>
+      ) : status.kind === "other-key" ? (
+        <span className="min-w-0">
+          <span className="font-semibold">
+            This recording is {interval(status.semitones)}{" "}
+            {status.semitones < 0 ? "lower" : "higher"} than the tab.
+          </span>{" "}
+          <span className="text-ink-muted">
+            {status.semitones < 0
+              ? `To match it, tune down ${interval(status.semitones)}.`
+              : `To match it, tune up ${interval(status.semitones)}.`}{" "}
+            Play Along can then only check your timing, not your notes.
+          </span>
+        </span>
       ) : (
         <span className="line-clamp-2 min-w-0" title={status.reason}>
           <span className="font-semibold text-accent">Approximate timing.</span>{" "}
@@ -177,6 +192,11 @@ export function AlignmentStatus({
       </Button>
     </div>
   );
+}
+
+function interval(semitones: number): string {
+  const n = Math.abs(semitones);
+  return n === 1 ? "a semitone" : `${n} semitones`;
 }
 
 /** The page where notes of the tab are matched to the recording by hand. */

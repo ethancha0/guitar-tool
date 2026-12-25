@@ -6,7 +6,9 @@ numbered item is its own commit with its own tests._
 
 ## The short version
 
-Phases 1 and 2 can start now, in either order. Phase 3 needs one song first (BRB).
+Phases 1 and 2 can start now, in either order. Phase 3 needed one song first (BRB). It
+came on 2026-12-25 with three more, all with AI-made tabs of just the bass, and showed one
+more fault: [3.8](#38-tabs-with-only-a-bass).
 
 | Phase | What changes for the player | Needed first |
 | --- | --- | --- |
@@ -30,8 +32,11 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | 2.1 Jumps in mp3s | 40 jumps and 12 loop passes while playing, in two variable-bitrate songs: all within 1 ms. It was up to 1.1 s |
 | 2.2 Practice view clock | Within 2 ms after each of 20 starts. Without the fix it ran 67-91 ms ahead in the same test |
 | 2.3 Reference synth | 25 starts and jumps in the player: 0.2 ms from the recording, 95% within 10, from a third of a second in. Before that, typically 3 ms, but up to 80 on the slow test machine |
+| 3.1 Judge the finished map | A song is refused when its finished map matches badly, whatever the first pass looked like. The map's jumps count against it, because the median match the plan named also came out high for wrong songs that jump around. A second pass that starts in the wrong place now finds its way back. Tried on 234 pairings of a tab and a recording, seven of them real songs with an intro, a missing start or end, or a change of speed or key: all 106 right ones are accepted and all 128 wrong ones refused. One accepted map is bad: a made-up live band whose tempo wanders by 5%, with 28% of its beats half a beat out |
 | 3.2 The right instruments | Tracks get a channel each, but only in a tab where two different instruments would share one. KICK BACK: 90% of beats within 30 ms, from 78, and 1.7% more than 60 ms out, from 12.8%. At its bass notes 90% are within 45 ms, from 48, but the median went from 10 to 13 |
+| 3.3 Recordings in another key | The aligner tries the tab as written and moved to its best guess of the recording's key, and keeps the better match. All 24 recordings moved by half a semitone to three semitones line up, 90% of beats within 3-31 ms. The player says how far off the recording is, and that Play Along can then only check the timing |
 | 3.5 Tempo changes inside a bar | Every beat lands within 1 ms of where alphaTab plays it, in the aligner and in the player's own beat grid. A pickup bar no longer counts beats it doesn't have, which came a second time in the next bar |
+| 3.8 Tabs with only a bass | The four new songs are right from start to end, 90% of beats within 3-16 ms. The other three got better too: KICK BACK from 30 to 9. The tab can be quite wrong: with a fifth of the notes at a wrong pitch, a fifth moved and a fifth missing, all seven songs still line up |
 | 4.2 A refused song | The player gives the reason with both lengths ("The tab (2:57) and the recording (3:14) don't match") and links to lining it up by hand. That page didn't work for a song with no map: a place set by hand moved only two seconds either side of it, and never reached the account. Now the tab runs straight from one place to the next. In the app, on MIRROR, two clicks took it from 1.3 s out to within 45 ms, and running the aligner from there to within 5 |
 | 4.3 A dropped connection | It isn't stored as a failure any more and is tried again on the next open. It no longer uses up the one re-run after an aligner update either. Tested with a stand-in aligner and Supabase |
 | 4.4 Slow runs | The player waits 20 minutes. The packages are kept between runs, for a week after the last one. Installing them took 10 s in a clean Ubuntu, without asking the mirrors for anything. **Not run on GitHub yet**: check the second run there |
@@ -43,9 +48,9 @@ Built and tested on the branch. Nothing here is live until the branch is merged.
 | --- | --- | --- |
 | a | On the live site, note the exact error for one Songsterr search, one YouTube search and one YouTube download. Open the worker's `/health` page | Which of 1.2 and 1.3 is the real cause |
 | b | With the app open, run the line below in the browser console | Which form 1.2 takes |
-| c | Send BRB: the tab and the recording | Whether 3.1 can ship |
+| c | ~~Send BRB: the tab and the recording~~ Sent, and it lines up | Whether 3.1 can ship |
 | d | Send the older test songs from `align/fixtures/` on your computer, or run `bench.py` there before and after | That phase 3 breaks nothing |
-| e | Send 2-4 more songs: one live, one with repeats or tempo changes, one swung, one slapped | 3.4, 5.3 to 5.5, 5.8 |
+| e | Send 2-4 more songs: one live, one with repeats or tempo changes, one with a strong swing or shuffle, one slapped | 5.3 to 5.5, 5.8 |
 | f | Listen to the three ear-check clips (sent in the chat, not in the repo). Is every click on a bass note? | Whether the bass-note scores can be trusted |
 
 ```js
@@ -219,6 +224,23 @@ once, not six times.
   (`alignmentQueue.ts:389`), so a better aligner wouldn't reach the songs that need it
   most. Save the version with the failure and retry once per version.
 - Stamp the version on maps made with "Re-run DTW" (`SyncAnchorEditor.tsx:110`).
+
+### 3.8 Tabs with only a bass
+
+- **Problem:** such a tab has little in common with a whole band. Its notes match the
+  drums as well half a beat off. Version 3 put "If I Don't Text You First" 0.3 s early for
+  its first minute and a half, and 38 s of "DISTANCE" a whole beat out.
+- **Fix:** compare the bass register by itself too (`features` in `refine.py`). Play the
+  tab's bass with a sound that starts on time, because the old one was 18 ms late.
+- **Done when:** the four new songs are right from start to end.
+
+### 3.9 Recordings with a part cut out
+
+- **Problem:** a TV-size opening or a radio edit leaves out part of the song. The first
+  pass has to fit the whole tab into it and gets lost. Of 10 made-up TV sizes all are
+  refused. With 16 bars out of the middle, some are refused and some partly off.
+- **Fix:** before giving up on a song, look for each part of the tab in the whole
+  recording. Only if that lets no wrong song through.
 
 ### Phase 3 is done when
 

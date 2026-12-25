@@ -122,7 +122,7 @@ def main() -> None:
 
     rows = []
     print(f"{'fixture':14s} {'status':15s} {'median':>7s} {'p90':>6s} {'worst':>6s} "
-          f"{'>1/2 16th':>9s} {'>1/2 beat':>9s} {'ambiguous':>9s} {'time':>5s}")
+          f"{'>1/2 16th':>9s} {'>1/2 beat':>9s} {'match':>6s} {'time':>5s}")
     for name in args.fixtures:
         fixture = Path(name).resolve()
         if not fixture.is_dir():
@@ -167,17 +167,17 @@ def main() -> None:
 
         rec_len = load_audio(str(recording)).size / SR
         result = score(doc.get("points") or [], bars, truth, rec_len) if doc.get("points") else {}
-        amb = doc.get("diagnostics", {}).get("refineAmbiguousShare")
+        match = doc.get("diagnostics", {}).get("refineMatch")
         rows.append({"fixture": fixture.name, "status": doc.get("status"), "truth": truth,
                      "truthSource": source, "seconds": round(took, 1),
-                     "ambiguousShare": amb, **result})
+                     "match": match, **result})
         if not result:
             print(f"{fixture.name:14s} {doc.get('status', '?'):15s} no points to score")
             continue
         print(f"{fixture.name:14s} {doc['status']:15s} {result['medianMs']:5.1f}ms "
               f"{result['p90Ms']:4.0f}ms {result['worstMs']:4.0f}ms "
               f"{result['offSubdivisionPct']:8.1f}% {result['offBeatPct']:8.1f}% "
-              f"{'-' if amb is None else f'{amb * 100:.0f}%':>9s} {took:4.0f}s"
+              f"{'-' if match is None else f'{match:.3f}':>6s} {took:4.0f}s"
               f"{'' if source == 'truth.json' else '  (truth estimated)'}")
 
     if args.json:
